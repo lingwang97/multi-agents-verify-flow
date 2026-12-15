@@ -40,7 +40,7 @@ Ask via AskUserQuestion: (a) adopt the full pipeline; (b) adopt with named stage
 
 ## After stage 1 - partition, config and register table
 
-Partition choice: one AskUserQuestion (single select), one option per spec2json proposal, the recommended one first; each option's `preview` is that proposal's `config_view.py` output, copied verbatim from the report (never redrawn), so the user compares the structures side by side. Say in the question that subsystems are planning-only (no generator support). Ask spec2json to shortlist when it returned more than 4.
+Partition choice: one AskUserQuestion (single select), one option per spec2json proposal, the recommended one first; each option's `preview` is that proposal's `config_view.py` text diagram, copied verbatim from the report (never redrawn), so the user compares the structures side by side. Before asking, list each proposal's SVG level diagram (`sim/spec2json_proposals/<letter>.svg`) so the user can open them in a browser. Say in the question that subsystems are planning-only (no generator support). Ask spec2json to shortlist when it returned more than 4.
 
 Then AskUserQuestion on spec2json's config proposal, including the top-level `enable_ral` / `has_top_if_cfg` (registry owner spec2json). If `enable_ral` is true, ask `reg_table`: candidates from `NP scan` (CSVs carrying the RalGen columns), current value, "defer"; `NP set reg_table=...` and `NP apply --stage verification` (writes `WSIM_REG_TABLE`). spec2json then writes the approved config; `NP check --stage verification` compares the top-level values.
 

@@ -59,7 +59,7 @@ bash ../verify/script/file_manage.sh     # deploys sim/wsim_oeda next to sim/wsi
 ```bash
 # from script/
 python gen_uvm_env.py --gcfg                          # emit a config template
-python3 config_view.py [-c <cfg>] [--mermaid] [--files]  # what a config generates + rule check (writes nothing)
+python3 config_view.py [-c <cfg>] [--svg <f>] [--mermaid] [--files]  # level diagram of a config + rule check
 python gen_uvm_env.py -c uvm_env_config_template.json --guvc [--overwrite]  # generate UVCs + base_seq + base_test
 python gen_uvc.py -n <name> -o <dir> [-t <bus_type>]  # single UVC (adapter only with -t; -p overrides parent dir)
 python gen_uvm_env.py -c ... --prune [--yes]         # list/delete files of modules gone from the config
