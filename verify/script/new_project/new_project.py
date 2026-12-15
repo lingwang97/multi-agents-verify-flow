@@ -516,6 +516,71 @@ def _hdl_dirs(repo, maxdepth=3):
     return out
 
 
+# ------------------------------------------------------------------ shell setup
+SHELL_TAG = "# verification-flow toolchain (added by /new-project)"
+
+
+def _home_rel(path):
+    """$HOME-relative form for shell rc lines. '~' and '$HOME' prefixes are normalized textually
+    (never resolved against the user running new_project.py); a path under the real home is
+    folded to $HOME, any other absolute path is kept as-is."""
+    p = _posix(str(path).strip())
+    if p.startswith("~"):
+        p = "$HOME/" + p.lstrip("~").lstrip("/")
+    elif not p.startswith("$HOME") and not p.startswith("/"):
+        home = _posix(os.path.expanduser("~")).rstrip("/") + "/"
+        ap = _posix(os.path.abspath(p))
+        p = ("$HOME/" + ap[len(home):]) if ap.startswith(home) else ap
+    return re.sub(r"//+", "/", p)
+
+
+def shell_setup_lines(shell, entries):
+    """rc lines for the entries: [('env', NAME, VALUE), ('source', '', FILE), ('path', '', DIR)].
+    csh/tcsh: setenv + the suite bin/ on path (the OSS CAD Suite `environment` is a POSIX-sh
+    script and cannot be sourced from csh); bash/zsh: export + source."""
+    out = ["", SHELL_TAG]
+    for kind, a, b in entries:
+        if kind == "env":
+            out.append('setenv %s "%s"' % (a, b) if shell == "csh" else 'export %s="%s"' % (a, b))
+        elif kind == "source":
+            out.append('source "%s"' % b)
+        elif kind == "path":
+            out.append('set path = ( "%s" $path )' % b if shell == "csh" else 'export PATH="%s:$PATH"' % b)
+    return out
+
+
+def _rc_line_present(line, existing):
+    """True when an equivalent line is already in the rc file (same variable / same path)."""
+    m = re.match(r'(?:setenv|export)\s+(\w+)=?', line.strip().replace('set path = (', 'export PATH=')) or \
+        re.match(r'export\s+(\w+)=', line) or re.match(r'setenv\s+(\w+)\s', line)
+    if m and re.search(r"(?:setenv\s+%s\s|export\s+%s=|set\s+path)" % (m.group(1), m.group(1)), existing, re.M):
+        return True
+    for q in re.findall(r'"?\$?HOME/?[^";]*"?', line):
+        p = q.strip('"')
+        if len(p) > 3 and p in existing:
+            return True
+    return False
+
+
+def write_shell_setup(entries, shell_override, doit):
+    """Append the tool-env lines to the login shell rc: ~/.bashrc for bash/zsh, ~/.cshrc for
+    csh/tcsh and whenever the shell is unknown (user decision). Dry-run by default: returns
+    (rc_file, add_lines, skipped); writes only with doit=True. Never touches existing lines."""
+    shell = shell_override or (os.environ.get("SHELL") or "").rsplit("/", 1)[-1].lower()
+    kind = "csh" if ("csh" in shell or "tcsh" in shell or not shell or
+                     ("bash" not in shell and "zsh" not in shell)) else "bash"
+    rc = os.path.expanduser("~/.cshrc" if kind == "csh" else "~/.bashrc")
+    lines = shell_setup_lines(kind, [(k, a, _home_rel(v)) for k, a, v in entries])
+    existing = read_text(rc)[0] if os.path.isfile(rc) else ""
+    add, skipped = [], []
+    for l in lines:
+        (skipped if (l == SHELL_TAG or l == "" or _rc_line_present(l, existing)) else add).append(l)
+    if doit and add:
+        with open(rc, "a", encoding="utf-8", newline="") as f:
+            f.write("\n".join(add) + "\n")
+    return rc, add, skipped
+
+
 # ------------------------------------------------------------- oEDA toolchain
 # Recommended versions: docs/ops/oeda_local_setup.md "Recommended toolchain" (single home).
 VERILATOR_RECOMMENDED = (5, 54)
@@ -565,21 +630,51 @@ def uvm_info(path):
     return {"path": path, "version": ver, "origin": origin}
 
 
+def _oss_bin_dir():
+    """bin/ of the OSS CAD Suite that provides verilator (its environment also ships surfer/gtkwave)."""
+    v = verilator_info()
+    if v and os.path.isdir(os.path.dirname(v["path"])):
+        return os.path.dirname(v["path"])
+    return None
+
+
+def _viewer_version(path):
+    """'surfer x.y' / 'gtkwave [v]x.y[.z]' or '' - best effort, empty on failure."""
+    name = os.path.basename(path).lower()
+    rc, out = _run([path, "--version" if "surfer" in name else "-V"], timeout=30)
+    m = re.search(r"(\d+\.\d+(\.\d+)?)", out or "")
+    return m.group(1) if m else ""
+
+
+def _vcs_version():
+    """VCS version from `vcs -platform` (no license needed); '' when vcs is absent or silent."""
+    if not _which("vcs"):
+        return ""
+    rc, out = _run(["vcs", "-platform"], timeout=120)
+    m = re.search(r"([A-Za-z_]*VCS)?\s*[vV]?(\d+[A-Za-z]\.\d[\w.-]*)", out or "")
+    return (m.group(2) if m else out.strip().split("\n")[0]) if rc == 0 and out.strip() else ""
+
+
 def link_probe(libs):
-    """True/False whether the C++ compiler links an empty program against libs, None when no compiler.
-    Verilator links FST tracing with -llz4 -lz (verilated.mk), so a missing lz4/zlib development package
-    makes every waved oEDA build fail at link time while -nowave builds still pass."""
+    """(ok, versions) whether the C++ compiler compiles AND links a program including the
+    headers against libs (None when no compiler); versions = reported library versions.
+    Verilator links FST tracing with -llz4 -lz (verilated.mk), so a missing lz4/zlib development
+    package makes every waved oEDA build fail at link time while -nowave builds still pass."""
     cxx = _which("c++") or _which("g++") or _which("clang++")
     if not cxx:
-        return None
+        return None, ""
     import tempfile
     d = tempfile.mkdtemp(prefix="np_link_")
     try:
         src, out = os.path.join(d, "t.cpp"), os.path.join(d, "t.out")
         with open(src, "w") as f:
-            f.write("int main() { return 0; }\n")
-        rc, _ = _run([cxx, src, "-o", out] + list(libs), timeout=60)
-        return rc == 0
+            f.write('#include <lz4.h>\n#include <zlib.h>\n#include <cstdio>\n'
+                    'int main() { printf("%d %s", LZ4_versionNumber(), zlibVersion()); return 0; }\n')
+        rc, o = _run([cxx, src, "-o", out] + list(libs), timeout=60)
+        if rc != 0:
+            return False, ""
+        rc, o = _run([out], timeout=20)
+        return True, o.strip()
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -632,22 +727,41 @@ def toolchain_findings():
     if not v:
         out["lz4"] = ("WARN", "not probed - Verilator not found (FST waveforms need the lz4 and zlib development packages, %s)" % doc)
     else:
-        ok = link_probe(["-llz4", "-lz"])
+        ok, ver = link_probe(["-llz4", "-lz"])
         if ok is None:
             out["lz4"] = ("WARN", "not probed - no C++ compiler on PATH (Verilator needs one to build simv)")
         elif ok:
-            out["lz4"] = ("READY", "lz4 + zlib link (FST waveform builds)")
+            out["lz4"] = ("READY", "lz4 + zlib headers and link%s (FST waveform builds)" % (" - " + ver if ver else ""))
         else:
-            out["lz4"] = ("WARN", "lz4/zlib development libraries missing: every waved oEDA build fails at link time "
-                          "(-nowave still passes) - install liblz4-dev + zlib1g-dev (Debian/Ubuntu) or lz4-devel + "
-                          "zlib-devel (RHEL/CentOS/Rocky) - %s" % doc)
+            out["lz4"] = ("WARN", "lz4/zlib development headers or libraries missing: every waved oEDA build fails at link "
+                          "time or compile time (-nowave still passes) - install liblz4-dev + zlib1g-dev (Debian/Ubuntu) or "
+                          "lz4-devel + zlib-devel (RHEL/CentOS/Rocky) - %s" % doc)
     # waveform viewers: optional GUIs (the OSS CAD Suite ships both); a headless server views waves elsewhere
-    found = [(t, _which(t)) for t in WAVE_VIEWERS if _which(t)]
+    found = []
+    for t in WAVE_VIEWERS:
+        p = _which(t)
+        if p:
+            found.append((t, p, True))
+        else:
+            b = _oss_bin_dir()
+            p = os.path.join(b, t) if b and os.path.isfile(os.path.join(b, t)) else None
+            if p:
+                found.append((t, p, False))
     if found:
-        out["wave_viewer"] = ("READY", ", ".join("%s (%s)" % f for f in found))
+        parts = []
+        for t, p, on in found:
+            ver = _viewer_version(p)
+            parts.append("%s%s (%s%s)" % (t, " " + ver if ver else "", p,
+                                          "on PATH" if on else "in the OSS CAD Suite bin - source its environment for PATH"))
+        out["wave_viewer"] = ("READY" if any(f[2] for f in found) else "WARN", "; ".join(parts))
     else:
-        out["wave_viewer"] = ("WARN", "no FST viewer on PATH (surfer / gtkwave; both ship with the OSS CAD Suite) - "
-                              "optional: only needed to look at waveforms; a headless server can view them elsewhere")
+        hint = " (the OSS CAD Suite at %s ships both)" % _oss_bin_dir() if _oss_bin_dir() else " (both ship with the OSS CAD Suite)"
+        out["wave_viewer"] = ("WARN", "no FST viewer found (surfer / gtkwave%s) - "
+                              "optional: only needed to look at waveforms; a headless server can view them elsewhere" % hint)
+    if _which("vcs"):
+        out["vcs"] = ("READY", "vcs on PATH%s" % ((" - " + _vcs_version()) if _vcs_version() else ""))
+    else:
+        out["vcs"] = ("WARN", "vcs not on PATH - the VCS flow then runs as a command list for the user (debug_agent)")
     return out
 
 
@@ -674,6 +788,10 @@ def detect(root, stage=None):
         elif how.startswith("path:"):
             w = _which(how[5:])
             d["candidates"] = [{"value": w, "note": "on PATH"}] if w else []
+            if var["id"] == "vcs":
+                ver = _vcs_version()
+                if ver:
+                    d["version"] = ver
         elif how == "python":
             d["candidates"] = _python_candidates()
         elif how == "design_root":
@@ -1745,6 +1863,14 @@ def main():
     rs.add_argument("--delete", action="append", default=[], help="repo-relative file removed in the framework: delete it (user-confirmed)")
     rs.add_argument("--base", help="framework commit the project last synced to (default: answers.json synced_from / bootstrapped_from)")
     rs.add_argument("--markdown", action="store_true")
+    sh = sub.add_parser("shell-setup",
+                        help="append the tool env lines to the login shell rc (~/.cshrc for csh/tcsh or an unknown "
+                             "shell, ~/.bashrc for bash/zsh); dry-run unless --doit")
+    sh.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="variable to set (repeatable)")
+    sh.add_argument("--source", action="append", default=[], metavar="FILE", help="environment script to source (bash rc only; the OSS CAD Suite environment is POSIX sh)")
+    sh.add_argument("--path", action="append", default=[], metavar="DIR", help="directory to prepend to PATH (repeatable)")
+    sh.add_argument("--shell", choices=("csh", "bash"), help="override the shell detected from $SHELL (unknown shells default to csh)")
+    sh.add_argument("--doit", action="store_true", help="write (default: print what would be added)")
     args = ap.parse_args()
     if not args.cmd:
         ap.print_help()
@@ -1768,6 +1894,20 @@ def main():
         cmd_audit(args.markdown)
     elif args.cmd == "resync":
         cmd_resync(root, args.dry_run, set(args.delete), args.base, args.markdown)
+    elif args.cmd == "shell-setup":
+        entries = [("env",) + tuple(e.split("=", 1)) for e in args.env]
+        entries += [("source", "", e) for e in args.source] + [("path", "", e) for e in args.path]
+        rc, add, skipped = write_shell_setup(entries, args.shell, args.doit)
+        print("shell rc: %s%s" % (rc, " - %d line(s) added" % len(add) if args.doit and add else
+                                  " - DRY RUN, rerun with --doit to write"))
+        for l in add:
+            if l and l != SHELL_TAG:
+                print("  + " + l)
+        for l in skipped:
+            if l and l != SHELL_TAG:
+                print("  = already present: " + l)
+        if args.shell is None and args.doit:
+            print("(shell from $SHELL=%r; an unknown shell defaults to ~/.cshrc)" % os.environ.get("SHELL", ""))
 
 
 if __name__ == "__main__":
