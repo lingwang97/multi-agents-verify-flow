@@ -3164,30 +3164,37 @@ def parse_config(config_file):
         return json.load(f)
 
 
-def check_config(config):
-    """The reg2<bus> adapter converts uvm_reg front-door access to bus transactions;
-    it is meaningless without the RAL model, so adapter_type implies enable_ral."""
+def config_errors(config):
+    """Generator-enforced config rules, as a list of messages (empty = valid). Also used by
+    config_view.py. The reg2<bus> adapter converts uvm_reg front-door access to bus
+    transactions; it is meaningless without the RAL model, so adapter_type implies enable_ral."""
+    errs = []
     for module in config.get('modules', []):
         name = module.get('name', '?')
         adapter_type = module.get('adapter_type', '')
         enable_ral = module.get('enable_ral', True)
         if adapter_type and not enable_ral:
-            print("ERROR: module '%s' sets adapter_type='%s' but enable_ral=false; "
-                  "an adapter without a RAL model is not supported. "
-                  "Set adapter_type to \"\", or enable_ral to true." % (name, adapter_type))
-            sys.exit(1)
+            errs.append("module '%s' sets adapter_type='%s' but enable_ral=false; "
+                        "an adapter without a RAL model is not supported. "
+                        "Set adapter_type to \"\", or enable_ral to true." % (name, adapter_type))
     if not config.get('enable_ral', True):
         for module in config.get('modules', []):
             name = module.get('name', '?')
             if module.get('enable_ral', True):
-                print("ERROR: config top-level enable_ral is false but module '%s' sets "
-                      "enable_ral=true; the system flow has one chip-level model, a module "
-                      "cannot keep RAL when the chip has none." % name)
-                sys.exit(1)
+                errs.append("config top-level enable_ral is false but module '%s' sets "
+                            "enable_ral=true; the system flow has one chip-level model, a module "
+                            "cannot keep RAL when the chip has none." % name)
             if module.get('adapter_type', ''):
-                print("ERROR: config top-level enable_ral is false but module '%s' sets "
-                      "adapter_type='%s'; set adapter_type to \"\"." % (name, module.get('adapter_type')))
-                sys.exit(1)
+                errs.append("config top-level enable_ral is false but module '%s' sets "
+                            "adapter_type='%s'; set adapter_type to \"\"." % (name, module.get('adapter_type')))
+    return errs
+
+
+def check_config(config):
+    errs = config_errors(config)
+    if errs:
+        print("ERROR: " + errs[0])
+        sys.exit(1)
 
 
 if __name__ == '__main__':

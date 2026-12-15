@@ -138,7 +138,7 @@ flowchart LR
 | ✋ Checkpoint | What you confirm |
 |---|---|
 | intake | which stages run; spec location (doc mode) or none (pre-research on RTL) |
-| after spec2json | module partition, config, register-table location |
+| after spec2json | module partition (each proposal shown as a structure view of its config, side by side), config, register-table location |
 | design inputs | RTL / include / IP / macro lists proposed from a scan of the design root |
 | feature list | the module's feature points before development starts |
 | reference model | the plan before any model code is written |
@@ -164,6 +164,7 @@ Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge
 | `python script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |
 | `python script/new_project/new_project.py audit` | framework repo only: run before committing a framework change |
 | `python .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
+| `python3 script/config_view.py [-c <cfg>] [--mermaid] [--files]` | what a config generates (levels, knobs, files, register-table need) + generator rule check; writes nothing |
 
 ## 8. Rules of thumb
 
