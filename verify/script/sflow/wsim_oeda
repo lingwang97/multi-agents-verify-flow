@@ -112,6 +112,12 @@ fi
 command -v verilator >/dev/null || die "verilator not on PATH. source ~/tools/oss-cad-suite/environment first"
 command -v python3   >/dev/null || die "python3 not found"
 : "${UVM_HOME:=$HOME/tools/uvm-1.2}"
+# Machine-level, optional: extra compiler flags for the waved model build. Needed when the
+# C++ compiler on PATH carries its own sysroot (conda/pip compilers) and therefore does not
+# search /usr/include + /usr/lib64, where the OS lz4/zlib development packages live:
+#   export WSIM_OEDA_CXXFLAGS=-I/usr/include WSIM_OEDA_LDFLAGS=-L/usr/lib64
+: "${WSIM_OEDA_CXXFLAGS:=}"
+: "${WSIM_OEDA_LDFLAGS:=}"
 [ -f "$UVM_HOME/src/uvm_pkg.sv" ] || die "UVM library not found at $UVM_HOME (export UVM_HOME=...)"
 (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3) )) || die "bash >= 4.3 required (wait -n)"
 
@@ -291,7 +297,7 @@ function src_stamp() {
 ################################################################################
 function compile() {
     local trace_opts="" cov_opts="" build_key
-    build_key="$(verilator --version)|UVM=$UVM_HOME|PID=$PID_VALUE|$WL_DEFINES|$OPTS_DUMPWAVE|$OPTS_COVRPT|$(cksum "$BUILD_DIR/uvm_oeda.f" 2>/dev/null)|$(src_stamp)"
+    build_key="$(verilator --version)|UVM=$UVM_HOME|PID=$PID_VALUE|$WL_DEFINES|$OPTS_DUMPWAVE|$OPTS_COVRPT|CXXF=$WSIM_OEDA_CXXFLAGS|LDF=$WSIM_OEDA_LDFLAGS|$(cksum "$BUILD_DIR/uvm_oeda.f" 2>/dev/null)|$(src_stamp)"
     if [ -x "$BUILD_DIR/obj_dir/simv" ] && [ "$(cat "$BUILD_DIR/.build_key" 2>/dev/null)" == "$build_key" ]; then
         echo "****$me****: [$BUILD_TAG] build inputs unchanged, reusing obj_dir"
         return 0
@@ -314,6 +320,8 @@ function compile() {
         "$database_path/verify/tb_top/macro/tb_define.sv" \
         "$database_path/verify/utils/dpi_func.c" \
         $trace_opts $cov_opts \
+        ${WSIM_OEDA_CXXFLAGS:+--CFLAGS "$WSIM_OEDA_CXXFLAGS"} \
+        ${WSIM_OEDA_LDFLAGS:+--LDFLAGS "$WSIM_OEDA_LDFLAGS"} \
         --Mdir obj_dir -o simv \
         > "$BUILD_DIR/compile.log" 2>&1
     if [ $? -ne 0 ]; then
@@ -324,6 +332,11 @@ function compile() {
             echo "****$me****: HINT: FST waveform tracing needs the lz4 and zlib development libraries - install"
             echo "****$me****:       liblz4-dev + zlib1g-dev (Debian/Ubuntu) or lz4-devel + zlib-devel (RHEL/Rocky),"
             echo "****$me****:       or rerun with -nowave (verify/docs/ops/oeda_local_setup.md)"
+            if [ -e /usr/include/lz4.h ] || [ -e /usr/include/x86_64-linux-gnu/lz4.h ]; then
+                echo "****$me****:       they ARE installed: your C++ compiler likely has its own sysroot (conda/pip compiler)"
+                echo "****$me****:       and skips /usr/include - export WSIM_OEDA_CXXFLAGS=-I/usr/include and"
+                echo "****$me****:       WSIM_OEDA_LDFLAGS=-L/usr/lib64 (Debian: -L/usr/lib/x86_64-linux-gnu), then rerun"
+            fi
         fi
         return 1
     fi

@@ -14,6 +14,7 @@
 - UVM-1.2 library: `export UVM_HOME=<path>/uvm-1.2` (`wsim_oeda` default: `$HOME/tools/uvm-1.2`). Use a plain Accellera UVM-1.2 source tree - a simulator-bundled UVM can carry vendor code Verilator cannot parse.
 - Python 3 with openpyxl for RalGen: `WSIM_PYTHON` in `script/sflow/flow_env.sh`, else `/usr/bin/python3` (the OSS CAD Suite python has no openpyxl).
 - lz4 and zlib development libraries: Verilator links FST waveform tracing with `-llz4 -lz`, so they are required for the default (waved) build - `liblz4-dev zlib1g-dev` (Debian/Ubuntu) or `lz4-devel zlib-devel` (RHEL/CentOS/Rocky). The C++ compiler Verilator uses must find them.
+- Compiler with its own sysroot: a conda/pip compiler on PATH (e.g. conda-forge gcc 14) searches only its sysroot, not `/usr/include` + `/usr/lib64`, so the waved build fails to find `lz4.h` even with the OS packages installed - while `-nowave` passes and `new_project.py check` reports "installed but the compiler cannot see them". Fix: `export WSIM_OEDA_CXXFLAGS=-I/usr/include WSIM_OEDA_LDFLAGS=-L/usr/lib64` (Debian: `-L/usr/lib/x86_64-linux-gnu`) in the same rc file as the rest of the tool env; keep the newer compiler - an older system gcc may not serve Verilator `--timing`.
 - Waveforms: an FST viewer - Surfer or GTKWave, both shipped in the OSS CAD Suite `bin/` (on PATH once its `environment` is sourced). Optional: a headless server can leave viewing to another machine.
 
 ## Pitfalls

@@ -550,13 +550,16 @@ def shell_setup_lines(shell, entries):
 
 
 def _rc_line_present(line, existing):
-    """True when an equivalent line is already in the rc file (same variable / same path)."""
-    m = re.match(r'(?:setenv|export)\s+(\w+)=?', line.strip().replace('set path = (', 'export PATH=')) or \
-        re.match(r'export\s+(\w+)=', line) or re.match(r'setenv\s+(\w+)\s', line)
-    if m and re.search(r"(?:setenv\s+%s\s|export\s+%s=|set\s+path)" % (m.group(1), m.group(1)), existing, re.M):
+    """True when an equivalent line is already in the rc file: the same variable set (comment
+    lines do not count), the same quoted path, or the same dir already on PATH."""
+    m = re.match(r"setenv\s+(\w+)\s", line) or re.match(r"export\s+(\w+)=", line)
+    if m and re.search(r"^\s*(?:setenv\s+%s\s|export\s+%s=)" % (m.group(1), m.group(1)), existing, re.M):
         return True
-    for q in re.findall(r'"?\$?HOME/?[^";]*"?', line):
-        p = q.strip('"')
+    for q in re.findall(r'"([^"]*)"', line):
+        if len(q) > 3 and q in existing:
+            return True
+    if line.startswith("export PATH="):
+        p = line[len("export PATH="):].strip().strip('"').split(":")[0]
         if len(p) > 3 and p in existing:
             return True
     return False
@@ -638,6 +641,23 @@ def _oss_bin_dir():
     return None
 
 
+SUITE_BIN_GUESS = ("~/tools/oss-cad-suite/bin", "/opt/oss-cad-suite/bin", "/tools/oss-cad-suite/bin",
+                   "/usr/local/oss-cad-suite/bin")
+
+
+def _suite_bin_dirs():
+    """Candidate bin/ dirs of an installed OSS CAD Suite: the dir that provides verilator
+    first, then the usual locations and ~/*/oss-cad-suite*/bin. A viewer is 'installed' when
+    it sits in any of them even if the session's PATH does not include them (the session shell
+    rarely has the suite environment sourced)."""
+    out = []
+    for p in [_oss_bin_dir()] + [os.path.expanduser(g) for g in SUITE_BIN_GUESS] + \
+            sorted(glob.glob(os.path.expanduser("~/*/oss-cad-suite*/bin"))):
+        if p and os.path.isdir(p) and p not in out:
+            out.append(p)
+    return out
+
+
 def _viewer_version(path):
     """'surfer x.y' / 'gtkwave [v]x.y[.z]' or '' - best effort, empty on failure."""
     name = os.path.basename(path).lower()
@@ -655,11 +675,33 @@ def _vcs_version():
     return (m.group(2) if m else out.strip().split("\n")[0]) if rc == 0 and out.strip() else ""
 
 
+def _cxx_name():
+    """The C++ compiler Verilator will use (first on PATH): 'path' plus a short version tag."""
+    cxx = _which("c++") or _which("g++") or _which("clang++")
+    if not cxx:
+        return None, ""
+    rc, o = _run([cxx, "--version"], timeout=30)
+    tag = (o or "").strip().split("\n")[0][:60] if rc == 0 else ""
+    return cxx, tag
+
+
+def _sys_lz4_headers():
+    """True when the OS lz4/zlib development headers are installed where compilers normally
+    find them (/usr/include, Debian multiarch)."""
+    for p in ("/usr/include/lz4.h", "/usr/include/x86_64-linux-gnu/lz4.h", "/usr/include/zlib.h",
+              "/usr/include/x86_64-linux-gnu/zlib.h"):
+        if os.path.isfile(p):
+            return True
+    return False
+
+
 def link_probe(libs):
     """(ok, versions) whether the C++ compiler compiles AND links a program including the
     headers against libs (None when no compiler); versions = reported library versions.
     Verilator links FST tracing with -llz4 -lz (verilated.mk), so a missing lz4/zlib development
-    package makes every waved oEDA build fail at link time while -nowave builds still pass."""
+    package makes every waved oEDA build fail at link time while -nowave builds still pass.
+    Note: the probe uses the same compiler Verilator will use (the first on PATH), so a compiler
+    with its own sysroot fails here exactly like the waved build will."""
     cxx = _which("c++") or _which("g++") or _which("clang++")
     if not cxx:
         return None, ""
@@ -732,6 +774,13 @@ def toolchain_findings():
             out["lz4"] = ("WARN", "not probed - no C++ compiler on PATH (Verilator needs one to build simv)")
         elif ok:
             out["lz4"] = ("READY", "lz4 + zlib headers and link%s (FST waveform builds)" % (" - " + ver if ver else ""))
+        elif _sys_lz4_headers():
+            _, cxx_tag = _cxx_name()
+            out["lz4"] = ("WARN", "lz4/zlib ARE installed (/usr/include) but the C++ compiler on PATH (%s) cannot see them: "
+                          "it carries its own sysroot (typical for a conda/pip compiler) and skips the system include/lib "
+                          "paths - every waved oEDA build fails at compile time. Fix: export WSIM_OEDA_CXXFLAGS=-I/usr/include "
+                          "and WSIM_OEDA_LDFLAGS=-L/usr/lib64 (Debian: -L/usr/lib/x86_64-linux-gnu); wsim_oeda passes them to "
+                          "Verilator --CFLAGS/--LDFLAGS. Or drop the conda compiler from PATH for flow shells - %s" % (cxx_tag or "compiler", doc))
         else:
             out["lz4"] = ("WARN", "lz4/zlib development headers or libraries missing: every waved oEDA build fails at link "
                           "time or compile time (-nowave still passes) - install liblz4-dev + zlib1g-dev (Debian/Ubuntu) or "
@@ -742,21 +791,22 @@ def toolchain_findings():
         p = _which(t)
         if p:
             found.append((t, p, True))
-        else:
-            b = _oss_bin_dir()
-            p = os.path.join(b, t) if b and os.path.isfile(os.path.join(b, t)) else None
-            if p:
-                found.append((t, p, False))
+            continue
+        for b in _suite_bin_dirs():
+            cand = os.path.join(b, t)
+            if os.path.isfile(cand):
+                found.append((t, cand, False))
+                break
     if found:
         parts = []
         for t, p, on in found:
             ver = _viewer_version(p)
             parts.append("%s%s (%s%s)" % (t, " " + ver if ver else "", p,
-                                          "on PATH" if on else "in the OSS CAD Suite bin - source its environment for PATH"))
+                                          " on PATH" if on else " - in the OSS CAD Suite bin, source its environment for PATH"))
         out["wave_viewer"] = ("READY" if any(f[2] for f in found) else "WARN", "; ".join(parts))
     else:
-        hint = " (the OSS CAD Suite at %s ships both)" % _oss_bin_dir() if _oss_bin_dir() else " (both ship with the OSS CAD Suite)"
-        out["wave_viewer"] = ("WARN", "no FST viewer found (surfer / gtkwave%s) - "
+        hint = "; looked on PATH and in %s" % (", ".join(_suite_bin_dirs()) or "the usual OSS CAD Suite locations")
+        out["wave_viewer"] = ("WARN", "no FST viewer found (surfer / gtkwave - both ship with the OSS CAD Suite)%s - "
                               "optional: only needed to look at waveforms; a headless server can view them elsewhere" % hint)
     if _which("vcs"):
         out["vcs"] = ("READY", "vcs on PATH%s" % ((" - " + _vcs_version()) if _vcs_version() else ""))
