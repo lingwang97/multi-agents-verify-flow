@@ -1786,7 +1786,10 @@ module tb_top();
 
 
 
-    // DUT instance and signal connection 
+    // DUT instance and signal connection (hand work - this file is generated once and
+    // never overwritten): the DUT ports bind only to dut_<port> nets; the nets and their
+    // connection to the UVC interfaces live in intf/<mod>_if_conn.sv / top_if_conn.sv
+    // (included through if_conn.sv below)
 
 
 
@@ -2342,13 +2345,12 @@ def generate_tb_top(config, output_dir):
     os.makedirs(tb_top_dir, exist_ok=True)
 
 
+    # system top: generated once, then hand-maintained (chip DUT instance, clocks/reset,
+    # UPF, DUT packages) - it depends only on the project name; everything module-dependent
+    # lives in the included component files, which stay template-pure
     top_tb_template = get_tb_top()
     content = top_tb_template.format(pid=pid)
-                        
-    filepath = os.path.join(tb_top_dir, 'tb_top_'+pid+'.sv')
-    with open(filepath, 'w', encoding='utf-8') as f:
-        f.write(content)
-    print(f"Generated: {filepath}")
+    write_new(os.path.join(tb_top_dir, 'tb_top_'+pid+'.sv'), content)
 
     top_tb_template = get_tb_top_blk()
     for tls in tb_top_ls:
@@ -3169,8 +3171,13 @@ def config_errors(config):
     config_view.py. The reg2<bus> adapter converts uvm_reg front-door access to bus
     transactions; it is meaningless without the RAL model, so adapter_type implies enable_ral."""
     errs = []
+    pid = str(config.get('project_name', '')).lower()
     for module in config.get('modules', []):
         name = module.get('name', '?')
+        if module.get('has_tb_top') and str(name).lower() == pid:
+            errs.append("module '%s' sets has_tb_top=true but has the project's name; its block top would be "
+                        "tb_top/tb_top/tb_top_%s.sv, which is the system top - rename the module (or the project)"
+                        % (name, pid))
         adapter_type = module.get('adapter_type', '')
         enable_ral = module.get('enable_ral', True)
         if adapter_type and not enable_ral:
