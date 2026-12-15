@@ -109,6 +109,22 @@ def _posix(p):
     return p.replace("\\", "/")
 
 
+def src_label():
+    """How committed project files name the framework repo: its remote URL ('origin', else the
+    first remote; credentials stripped), else the directory name - never the machine-absolute
+    path (CLAUDE.md Conventions). Only recorded; resync locates the framework through the
+    script it runs from."""
+    rc, out = _run(["git", "-C", SRC_REPO, "remote"])
+    remotes = out.split() if rc == 0 else []
+    url = ""
+    if remotes:
+        rc, url = _run(["git", "-C", SRC_REPO, "remote", "get-url", "origin" if "origin" in remotes else remotes[0]])
+        url = url.strip() if rc == 0 else ""
+    if url and not os.path.isabs(url) and not re.match(r"[A-Za-z]:[\\/]", url) and not url.startswith("file:"):
+        return re.sub(r"//[^/@]+@", "//", url)
+    return os.path.basename(os.path.normpath(SRC_REPO))
+
+
 def repo_of(root):
     return os.path.dirname(root)
 
@@ -1375,7 +1391,7 @@ def cmd_bootstrap(dst, with_flags, force):
             src_mods = sorted(json.load(fh).get("modules", {}))
     except (OSError, ValueError):
         src_mods = []
-    ctx = {"src": _posix(SRC_REPO), "sha": sha.strip() if rc == 0 else "unknown", "with": with_flags,
+    ctx = {"src": src_label(), "sha": sha.strip() if rc == 0 else "unknown", "with": with_flags,
            "applied": applied, "modules": src_mods}
     reset_paths = {p for p, _ in reset}
     patterns = carry + [p for w in with_flags for p in withs[w]]
@@ -1672,7 +1688,7 @@ def cmd_resync(root, dry, deletes, base_override, markdown):
             for v in reg_t["vars"]:      # a framework value now in the files of a value this project never set
                 if v["id"] in fw_t and v["id"] not in a["applied"] and v["id"] not in a["answers"]:
                     a["applied"][v["id"]] = fw_t[v["id"]]
-            a["synced_from"] = {"repo": _posix(SRC_REPO), "commit": head, "date": TODAY,
+            a["synced_from"] = {"repo": src_label(), "commit": head, "date": TODAY,
                                 "base": base if has_base else None, "source_values": fw_t}
             save_answers(root, a)
     finally:

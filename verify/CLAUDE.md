@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-UVM-1.2 (SystemVerilog) verification environment for the SoC `chip`. Mostly generated from JSON by Python scripts, then hand-extended: per-module UVCs, a top env that assembles them, and the `wsim` shell/Makefile flow (VCS + Verdi, LSF dispatch, DPO).
+UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly generated from JSON by Python scripts, then hand-extended: per-module UVCs, a top env that assembles them, and the `wsim` shell/Makefile flow (VCS + Verdi, LSF dispatch, DPO).
 
 - Launch Claude Code from `verify/` (this directory). Hooks, settings, agents, skills and rules all live in `verify/.claude/`; the repo root has no Claude config.
 - Design database (RTL, IP, netlists, register table): repo-root relative (design root: `hdl`); a new project records its own with `/new-project`.
@@ -44,7 +44,7 @@ bash ../verify/script/file_manage.sh     # deploys sim/wsim_oeda next to sim/wsi
 - Limits: covergroups are parsed but not collected (`*_coverage.sv` converges on VCS only); only simple constraints; no SVA (dual-track rule: `.claude/rules/oeda-verilator.md`); no gate/post level. VCS stays the sign-off flow (`.claude/rules/two-flow.md`).
 - Builds are shared: cases with the same filelist, defines and wave/coverage flags use one Verilator build in `sim/oeda_build/`, rebuilt automatically when a source changes (`WSIM_OEDA_COV=none` regenerates the RAL without covergroups). Per case: `sim/uvm_scratch_oeda_<case>/result.txt` + `comp_<case>/run_iterN/`; a `-m`/group run also writes `sim/oeda_result.txt`, `sim/oeda_fail_rerun.txt` and (with `-covrpt`) the merged `sim/oeda_cov_<mod|group>/`. Exit status 0 only when every run passed.
 - Pass = simv exit 0 and no `UVM_ERROR`/`UVM_FATAL` in `run_iterN/sim.log`. The `-covrpt` summary mixes TB+UVC+DUT; DUT-only numbers are in the annotated `cov_report/<dut>.v` (`%000000` = zero-hit, `~` = partial).
-- **Block-level flow**: a case whose `VCS_MACRO_OPT` carries `+<MOD>_BLOCK_TEST` makes both flows compile `tb_top/filelist/uvm_blk_<mod>.f` with top `tb_top/tb_top/tb_top_<mod>.sv` instead of `uvm.f` (supported modules: arch §0). Block tests also use their own register-init config. The system-level flow (`tb_top_chip.sv` + `uvm.f`) has no DUT and is not runnable until the SoC RTL lands.
+- **Block-level flow**: a case whose `VCS_MACRO_OPT` carries `+<MOD>_BLOCK_TEST` makes both flows compile `tb_top/filelist/uvm_blk_<mod>.f` with top `tb_top/tb_top/tb_top_<mod>.sv` instead of `uvm.f` (supported modules: arch §0). Block tests also use their own register-init config. The system-level flow (`tb_top_chip.sv` + `uvm.f`) is not runnable until the system bring-up instantiates the design's DUT in that top (arch §1) - RTL in the design root alone is not enough.
 - Per-module DUT facts, case macros and quirks: `docs/modules/<mod>.md`. Campaign reports: `docs/reports/`.
 
 ## Regenerating the environment
@@ -75,6 +75,7 @@ python gen_uvm_env.py -c ... --prune [--yes]         # list/delete files of modu
 - Naming is load-bearing: module `foo` ⇒ class prefix `foo_`, package `foo_pkg`, interface `foo_if`, config-db keys `foo_vif`/`foo_cfg`, macro guards `__FOO_*__`. The generators assume it. Structural UVM facts (UVC pattern, top assembly, base classes, runtime toggles, DUT/interface wiring): `.claude/rules/uvm-architecture.md`.
 - `script/` is the source of truth; `sim/wsim*`, `tb_top/scripts/` and `utils/` are deployed copies — edit under `script/`, then rerun `script/file_manage.sh`. Project-level flow settings live only in `script/sflow/flow_env.sh`; details: `.claude/rules/flow-scripts.md`, RAL: `.claude/rules/ral.md`.
 - Language: conversational output (replies, reports) is in Chinese; every file written into the project is in English.
+- No machine-absolute paths (`/home/...`, `/project/...`, tool install dirs) in committed files - records, logs and docs use environment variables (`$UVM_HOME`), `$HOME`-relative or repo-relative paths, or placeholders (`<eda-root>/...`). A design database outside the repo is set once, as the design root, through `/new-project`.
 
 ## Multi-agent verification flow
 

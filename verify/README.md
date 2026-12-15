@@ -183,7 +183,7 @@ flowchart LR
 2. **Never hand-edit assembly files** — change the template in `script/gen_uvm_env.py` and regenerate.
 3. **Commit before regenerating**; after it, check `git diff` + one smoke run (`./wsim_oeda -c <mod>_smoke_block_test`).
 4. **Project-wide settings live only in `script/sflow/flow_env.sh`**; machine-specific ones (`UVM_HOME`, tool paths) stay environment variables.
-5. **Every SV source compiles on both flows** — no `program` blocks, SVA only in `*_if_pc.sv` under `` `ifndef OPEN_EDA ``, a VCS/Verilator difference isolated with `` `ifdef OPEN_EDA `` / `` `else `` (VCS form untouched), comments never start with `verilator` (rules load automatically when you open `.sv` files).
+5. **Every SV source compiles on both flows** — no `program` blocks outside an `` `ifndef OPEN_EDA `` guard, SVA only in `*_if_pc.sv` under `` `ifndef OPEN_EDA ``, a VCS/Verilator difference isolated with `` `ifdef OPEN_EDA `` / `` `else `` (VCS form untouched), comments never start with `verilator` (rules load automatically when you open `.sv` files).
 6. **DUT ports bind to `dut_*` nets; the connection lives in `intf/`** — never wire the DUT straight to interface signals in the tb top.
 7. **Flow scripts are LF with `#!` on line 1** (pinned by `.gitattributes`) — a CRLF copy or a misplaced shebang breaks them on Linux and under csh.
 8. **Spec defines expected behaviour** — RTL never becomes the reference model.

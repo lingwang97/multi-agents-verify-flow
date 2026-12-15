@@ -1,6 +1,6 @@
 # oEDA local flow - machine setup (Linux)
 
-> Division of labor: day-to-day commands and the pass criterion are canonized in `verify/CLAUDE.md` (oEDA section), the Verilator/OPEN_EDA coding rules in `.claude/rules/oeda-verilator.md`; this file covers only how a Linux machine is set up for the oEDA flow. Record this machine's actual paths and versions below once the flow runs.
+> Division of labor: day-to-day commands and the pass criterion are canonized in `verify/CLAUDE.md` (oEDA section), the Verilator/OPEN_EDA coding rules in `.claude/rules/oeda-verilator.md`; this file covers only how a Linux machine is set up for the oEDA flow. Record the project's toolchain below once the flow runs - versions and the environment variables it relies on, no machine-absolute paths (CLAUDE.md Conventions).
 
 ## Recommended toolchain
 
@@ -25,6 +25,6 @@
 
 ## This machine
 
-Project state: each project records its own machine here. The framework keeps this section a placeholder - the file is carried, so `/new-project sync` merges framework changes into the sections above and leaves this one to the project.
+Project state: each project records its toolchain here - versions, packages and variable names (`$UVM_HOME`, `<oss-cad-suite>/environment`), never a machine-absolute path. The framework keeps this section a placeholder - the file is carried, so `/new-project sync` merges framework changes into the sections above and leaves this one to the project.
 
 - To be filled in: OSS CAD Suite path and Verilator version, `UVM_HOME`, `WSIM_PYTHON`, lz4/zlib packages, waveform viewer.

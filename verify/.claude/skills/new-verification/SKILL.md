@@ -20,7 +20,7 @@ In a bootstrapped repo (`script/new_project/answers.json` has `bootstrapped_from
 
 ## Step 1 - verification inputs
 
-`NP detect --stage verification`; ask `spec_dir` (architecture/design/plan documents, or `none` = pre-research mode on reference RTL) and `rtl_dir` (inside the design root (design root: `hdl`)); `NP set`. `spec_dir` sets the RTL-access mode (ops §1); both go into the plan table and the spec2json task.
+`NP detect --stage verification`; ask `spec_dir` (architecture/design/plan documents, or `none` = pre-research mode on reference RTL) and `rtl_dir` (inside the design database (design root: `hdl`)); `NP set`. `spec_dir` sets the RTL-access mode (ops §1); both go into the plan table and the spec2json task.
 
 ## Step 2 - plan table and decision
 

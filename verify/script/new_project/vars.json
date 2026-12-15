@@ -62,7 +62,7 @@
           "files": [
             "CLAUDE.md"
           ],
-          "pattern": "for the SoC `{v}`"
+          "pattern": "for the design `{v}`"
         },
         {
           "files": [
