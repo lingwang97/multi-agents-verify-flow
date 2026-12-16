@@ -206,16 +206,20 @@ def text_view(cfg, facts, subs, title, errs):
     blocks = [f for f in facts if f["block"]]
     if blocks:
         L.append("   | block level - " + LEVEL_DESC["block"])
-        boxes = [_box("BLOCK %s" % f["name"], [f["desc"] or "(no desc)", "tb_top_%s.sv" % f["name"],
-                                               "RAL" if f["ral"] else "no RAL",
-                                               ("adapter " + f["adapter"]) if f["adapter"] else ""],
-                      max(len("BLOCK %s" % f["name"]) + 6, len("tb_top_%s.sv" % f["name"]) + 4, 18))
-                 for f in blocks]
+        boxes = []
+        for f in blocks:
+            dlines = _wrap(f["desc"], 34, lines=4) or ["(no desc)"]
+            w = max(len("BLOCK %s" % f["name"]) + 6, len("tb_top_%s.sv" % f["name"]) + 4,
+                    max(len(l) for l in dlines) + 4, 18)
+            boxes.append(_box("BLOCK %s" % f["name"],
+                              dlines + ["tb_top_%s.sv" % f["name"], "RAL" if f["ral"] else "no RAL",
+                                        ("adapter " + f["adapter"]) if f["adapter"] else ""], w))
         row, roww = [], 0
         for b in boxes + [None]:
             if b is None or (row and roww + len(b[0]) + 1 > TEXT_W):
-                for i in range(len(row[0]) if row else 0):
-                    L.append(" ".join(bx[i] for bx in row))
+                h = max((len(bx) for bx in row), default=0)
+                for i in range(h):
+                    L.append(" ".join(bx[i] if i < len(bx) else " " * len(bx[0]) for bx in row))
                 row, roww = [], 0
             if b is not None:
                 row.append(b)
