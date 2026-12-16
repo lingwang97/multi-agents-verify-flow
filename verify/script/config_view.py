@@ -12,6 +12,11 @@ Usage (from script/):
   python3 config_view.py -c <draft.json> --mermaid         # + Mermaid diagram for a .md file
   python3 config_view.py -c <draft.json> --files           # + generated files per module
 
+Config description fields (all optional, spec2json fills them in the drafts):
+  top-level "desc"  - the system's verification purpose, one line
+  module "desc"     - the module's main verification task, one line
+  --subsystem ...|task - the subsystem's purpose (annotation only)
+
 Every view is derived from the JSON only, with the generator's own rule check
 (gen_uvm_env.config_errors), so it always matches what --guvc would build.
 The generator has no subsystem level: --subsystem groups are drawn as
@@ -31,15 +36,34 @@ from gen_uvm_env import config_errors  # noqa: E402  (generator rules: single ho
 REQUIRED = ("name", "has_tb_top", "is_active")   # read without a default by the generator
 TEXT_W = 74                                      # text diagram width (fits an option preview)
 
+# what each level verifies - the same one-liners on every view
+LEVEL_DESC = {
+    "system": "cross-module interaction, chip integration, chip-wide RAL",
+    "subsystem": "group integration before the chip level",
+    "block": "module standalone: protocol, registers, features",
+}
+
+
+def sys_desc(cfg):
+    """The system's own purpose line (top-level config 'desc'), else the generic level line."""
+    return str(cfg.get("desc") or "").strip() or LEVEL_DESC["system"]
+
+
+def _trunc(s, n):
+    s = str(s).strip()
+    return s if len(s) <= n else s[:max(1, n - 3)] + "..."
+
 
 # ------------------------------------------------------------------ model
 def parse_subsystems(specs, mods, errs):
+    """NAME=m1,m2[|task] -> (name, members, task or '')."""
     out, owner = [], {}
     for s in specs:
-        name, _, members = s.partition("=")
+        spec, _, task = s.partition("|")
+        name, _, members = spec.partition("=")
         ms = [m.strip().lower() for m in members.split(",") if m.strip()]
         if not name or not ms:
-            errs.append("--subsystem %r: expected NAME=mod1,mod2" % s)
+            errs.append("--subsystem %r: expected NAME=mod1,mod2[|task]" % s)
             continue
         keep = []
         for m in ms:
@@ -50,7 +74,7 @@ def parse_subsystems(specs, mods, errs):
             else:
                 owner[m] = name
                 keep.append(m)
-        out.append((name, keep))
+        out.append((name, keep, task.strip()))
     return out
 
 
@@ -63,6 +87,7 @@ def module_facts(m, top_ral):
         "adapter": m.get("adapter_type", "") or "",
         "ral": bool(m.get("enable_ral", True)) and top_ral,
         "block": bool(m.get("has_tb_top")),
+        "desc": str(m.get("desc") or "").strip(),   # the module's main verification task (one line)
     }
 
 
@@ -82,16 +107,16 @@ def check(cfg, errs):
 
 
 def groups_of(facts, subs):
-    """System content as groups: (subsystem name or None, [facts]); subsystem members contiguous."""
+    """System content as groups: (subsystem name or None, [facts], task); members contiguous."""
     by = {f["name"]: f for f in facts}
     placed, out = set(), []
-    for name, ms in subs:
+    for name, ms, task in subs:
         fs = [by[m] for m in ms if m in by]
         placed.update(ms)
-        out.append((name, fs))
+        out.append((name, fs, task))
     rest = [f for f in facts if f["name"] not in placed]
     if rest:
-        out.append((None, rest))
+        out.append((None, rest, ""))
     return out
 
 
@@ -136,20 +161,23 @@ def text_view(cfg, facts, subs, title, errs):
     L = [title] if title else []
     inner = TEXT_W - 4
     body = ["%s_env, chip RAL: %s, top_if: %s" % (cfg.get("env_name", "top"), "yes" if top_ral else "no",
-                                                  "yes" if cfg.get("has_top_if_cfg") else "no")]
-    for name, fs in groups_of(facts, subs):
+                                                  "yes" if cfg.get("has_top_if_cfg") else "no"),
+            "verifies: " + sys_desc(cfg)]
+    for name, fs, task in groups_of(facts, subs):
         chips = ["[%s]" % f["name"] for f in fs]
         if name is None:
             body += _wrap_chips(chips, inner)
         else:
-            body += _box("SUBSYSTEM %s (planned, hand-built)" % name, _wrap_chips(chips, inner - 4), inner)
+            body += _box("SUBSYSTEM %s (planned, hand-built)" % name,
+                         [task or LEVEL_DESC["subsystem"]] + _wrap_chips(chips, inner - 4), inner)
     if not facts:
         body.append("(no modules)")
     L += _box("SYSTEM  tb_top_%s.sv" % proj, body, TEXT_W, edge="=")
     blocks = [f for f in facts if f["block"]]
     if blocks:
-        L.append("   | block-level tb tops (has_tb_top)")
-        boxes = [_box("BLOCK %s" % f["name"], ["tb_top_%s.sv" % f["name"], "RAL" if f["ral"] else "no RAL",
+        L.append("   | block level - " + LEVEL_DESC["block"])
+        boxes = [_box("BLOCK %s" % f["name"], [f["desc"] or "(no desc)", "tb_top_%s.sv" % f["name"],
+                                               "RAL" if f["ral"] else "no RAL",
                                                ("adapter " + f["adapter"]) if f["adapter"] else ""],
                       max(len("BLOCK %s" % f["name"]) + 6, len("tb_top_%s.sv" % f["name"]) + 4, 18))
                  for f in blocks]
@@ -165,13 +193,14 @@ def text_view(cfg, facts, subs, title, errs):
     w = max([len(f["name"]) for f in facts] + [6])
     if facts:
         L.append("")
-        L.append("%-*s  %-7s  %-3s  %-7s  %-9s  %s" % (w, "module", "drive", "RAL", "adapter", "if/cfg", "level"))
-        sub_of = {m: n for n, ms in subs for m in ms}
+        L.append("%-*s  %-7s  %-3s  %-7s  %-9s  %-26s  %s" % (w, "module", "drive", "RAL", "adapter", "if/cfg", "task", "level"))
+        sub_of = {m: n for n, ms, t in subs for m in ms}
         for f in facts:
             lv = ["system"] + (["subsystem " + sub_of[f["name"]]] if f["name"] in sub_of else []) + (["block"] if f["block"] else [])
-            L.append("%-*s  %-7s  %-3s  %-7s  %-9s  %s" % (w, f["name"], f["mode"], "yes" if f["ral"] else "no",
+            L.append("%-*s  %-7s  %-3s  %-7s  %-9s  %-26s  %s" % (w, f["name"], f["mode"], "yes" if f["ral"] else "no",
                                                          f["adapter"] or "-",
                                                          "/".join(x for x, on in (("if", f["if"]), ("cfg", f["cfg"])) if on) or "-",
+                                                         _trunc(f["desc"], 26) or "-",
                                                          " + ".join(lv)))
     reg, chk = summary(cfg, facts, errs)
     L.append("")
@@ -188,23 +217,27 @@ def mermaid_view(cfg, facts, subs, title):
     L = ["```mermaid", "flowchart TB"]
     if title:
         L.append("  %% " + title)
-    L.append('  subgraph SYS["SYSTEM: tb_top_%s / %s_env / chip RAL: %s"]'
-             % (proj, cfg.get("env_name", "top"), "yes" if top_ral else "no"))
-    for name, fs in groups_of(facts, subs):
+    L.append('  subgraph SYS["SYSTEM: tb_top_%s / %s_env / chip RAL: %s<br/>verifies: %s"]'
+             % (proj, cfg.get("env_name", "top"), "yes" if top_ral else "no", _trunc(sys_desc(cfg), 46)))
+    for name, fs, task in groups_of(facts, subs):
         ind = "    "
         if name is not None:
-            L.append('    subgraph SS_%s["SUBSYSTEM %s (planned, hand-built)"]' % (name, name))
+            L.append('    subgraph SS_%s["SUBSYSTEM %s (planned, hand-built): %s"]' % (name, name, _trunc(task, 40)))
             ind = "      "
         for f in fs:
-            L.append('%sM_%s["%s<br/>%s"]' % (ind, f["name"], f["name"], ", ".join(tags(f))))
+            bits = ", ".join(tags(f)) + (": " + _trunc(f["desc"], 30) if f["desc"] else "")
+            L.append('%sM_%s["%s<br/>%s"]' % (ind, f["name"], f["name"], bits))
         if name is not None:
             L.append("    end")
     L.append("  end")
     blocks = [f for f in facts if f["block"]]
     if blocks:
-        L.append('  subgraph BLK["BLOCK LEVEL (has_tb_top)"]')
+        L.append('  subgraph BLK["BLOCK LEVEL: %s"]' % LEVEL_DESC["block"])
         for f in blocks:
-            L.append('    B_%s["tb_top_%s<br/>%s"]' % (f["name"], f["name"], "RAL" if f["ral"] else "no RAL"))
+            bits = "RAL" if f["ral"] else "no RAL"
+            if f["desc"]:
+                bits += "<br/>" + _trunc(f["desc"], 34)
+            L.append('    B_%s["tb_top_%s<br/>%s"]' % (f["name"], f["name"], bits))
         L.append("  end")
         for f in blocks:
             L.append("  M_%s -.-> B_%s" % (f["name"], f["name"]))
@@ -217,7 +250,7 @@ def _esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-CHIP_W, CHIP_H, GAP, PAD = 150, 62, 16, 18
+CHIP_W, CHIP_H, GAP, PAD = 150, 78, 16, 18
 MAX_W = 1080
 COL = {"active": "#dbeafe", "passive": "#eef0f3", "sys": "#f8fafc", "ss": "#fff7ed", "blk": "#ecfdf5",
        "line": "#334155", "muted": "#64748b", "ok": "#15803d", "err": "#b91c1c", "ral": "#7c3aed"}
@@ -244,34 +277,36 @@ def svg_view(cfg, facts, subs, title, errs):
             text(x + CHIP_W - 27, y + 3, "BLOCK", 10, "bold", "#ffffff", anchor="middle")
         text(x + CHIP_W // 2, y + 24, f["name"], 14, "bold", anchor="middle")
         t = f["mode"] + ("  |  RAL" if f["ral"] else "")
-        text(x + CHIP_W // 2, y + 42, t, 11, color=COL["ral"] if f["ral"] else COL["muted"], anchor="middle")
+        text(x + CHIP_W // 2, y + 40, t, 11, color=COL["ral"] if f["ral"] else COL["muted"], anchor="middle")
         if f["adapter"]:
-            text(x + CHIP_W // 2, y + 56, "adapter " + f["adapter"], 11, color=COL["muted"], anchor="middle")
+            text(x + CHIP_W // 2, y + 54, "adapter " + f["adapter"], 11, color=COL["muted"], anchor="middle")
+        if f["desc"]:
+            text(x + CHIP_W // 2, y + CHIP_H - 8, _trunc(f["desc"], 21), 10, color="#475569", anchor="middle")
 
     inner_w = MAX_W - 2 * PAD
     per_row = max(1, (inner_w - 2 * PAD) // (CHIP_W + GAP))
 
     # lay out the groups inside the system box (flow layout, groups wrap as units)
-    items = []      # (kind, name, facts, w, h)
-    for name, fs in groups_of(facts, subs):
+    items = []      # (kind, name, facts, task, w, h)
+    for name, fs, task in groups_of(facts, subs):
         if name is None:
-            items += [("chip", None, [f], CHIP_W, CHIP_H) for f in fs]
+            items += [("chip", None, [f], "", CHIP_W, CHIP_H) for f in fs]
         else:
             n = max(1, len(fs))
             cols = min(n, per_row - 1 if per_row > 1 else 1)
             rows = (n + cols - 1) // cols
-            items.append(("ss", name, fs, cols * (CHIP_W + GAP) - GAP + 2 * PAD, rows * (CHIP_H + GAP) - GAP + 2 * PAD + 22))
+            items.append(("ss", name, fs, task, cols * (CHIP_W + GAP) - GAP + 2 * PAD, rows * (CHIP_H + GAP) - GAP + 2 * PAD + 36))
     top = 56 if title else 24
     sys_x, sys_y = PAD, top
-    cx, cy, rowh, used_w = sys_x + PAD, sys_y + 52, 0, 0
+    cx, cy, rowh, used_w = sys_x + PAD, sys_y + 64, 0, 0
     placed = []
     for it in items:
-        if cx + it[3] > sys_x + inner_w - PAD and cx > sys_x + PAD:
+        if cx + it[4] > sys_x + inner_w - PAD and cx > sys_x + PAD:
             cx, cy, rowh = sys_x + PAD, cy + rowh + GAP, 0
         placed.append((it, cx, cy))
-        used_w = max(used_w, cx + it[3] - sys_x)
-        cx += it[3] + GAP
-        rowh = max(rowh, it[4])
+        used_w = max(used_w, cx + it[4] - sys_x)
+        cx += it[4] + GAP
+        rowh = max(rowh, it[5])
     sys_w = max(used_w + PAD, 520)
     sys_h = (cy + rowh + PAD - sys_y) if items else 110
     rect(sys_x, sys_y, sys_w, sys_h, COL["sys"], sw=2.2, rx=12)
@@ -279,17 +314,19 @@ def svg_view(cfg, facts, subs, title, errs):
     text(sys_x + sys_w - 16, sys_y + 26, "chip RAL: %s    top_if: %s" % ("yes" if top_ral else "no",
                                                                          "yes" if cfg.get("has_top_if_cfg") else "no"),
          12, color=COL["muted"], anchor="end")
+    text(sys_x + 16, sys_y + 44, _trunc(sys_desc(cfg), int((sys_w - 32) / 5.8)), 12, color=COL["muted"])
     if not items:
-        text(sys_x + 16, sys_y + 70, "(no modules)", 13, color=COL["muted"])
-    for (kind, name, fs, w, h), x, y in placed:
+        text(sys_x + 16, sys_y + 80, "(no modules)", 13, color=COL["muted"])
+    for (kind, name, fs, task, w, h), x, y in placed:
         if kind == "chip":
             chip(x, y, fs[0])
             continue
         rect(x, y, w, h, COL["ss"], stroke="#c2410c", dash=True, rx=10)
         text(x + 12, y + 18, "SUBSYSTEM %s  (planned, hand-built)" % name, 12, "bold", "#c2410c")
+        text(x + 12, y + 33, _trunc(task or LEVEL_DESC["subsystem"], int((w - 24) / 5.8)), 10, color="#9a3412")
         cols = max(1, (w - 2 * PAD + GAP) // (CHIP_W + GAP))
         for i, f in enumerate(fs):
-            chip(x + PAD + (i % cols) * (CHIP_W + GAP), y + PAD + 22 + (i // cols) * (CHIP_H + GAP), f)
+            chip(x + PAD + (i % cols) * (CHIP_W + GAP), y + PAD + 36 + (i // cols) * (CHIP_H + GAP), f)
 
     # block level row(s) below the system box, linked to their modules
     blocks = [f for f in facts if f["block"]]
@@ -297,10 +334,10 @@ def svg_view(cfg, facts, subs, title, errs):
     if blocks:
         # a separate band, in the system order; matched to the BLOCK-tagged modules by name
         # (no connector lines: with several blocks they would cross other modules)
-        bw, bh = 190, 66
+        bw, bh = 190, 82
         limit = sys_x + max(sys_w, 3 * (bw + GAP))
         band_y = y + 26
-        text(sys_x + 2, band_y + 16, "BLOCK LEVEL   each tagged module also runs alone: own tb top + uvm_blk_<mod>.f",
+        text(sys_x + 2, band_y + 16, "BLOCK LEVEL - %s   (own tb top + uvm_blk_<mod>.f)" % LEVEL_DESC["block"],
              14, "bold", "#047857")
         bx, byy = sys_x, band_y + 30
         for f in blocks:
@@ -308,8 +345,9 @@ def svg_view(cfg, facts, subs, title, errs):
                 bx, byy = sys_x, byy + bh + GAP
             rect(bx, byy, bw, bh, COL["blk"], stroke="#047857", rx=10, sw=1.8)
             text(bx + bw // 2, byy + 24, f["name"], 14, "bold", anchor="middle")
-            text(bx + bw // 2, byy + 42, "tb_top_%s.sv" % f["name"], 11, color=COL["muted"], anchor="middle")
-            text(bx + bw // 2, byy + 58, "RAL" if f["ral"] else "no RAL", 11,
+            text(bx + bw // 2, byy + 40, _trunc(f["desc"], 26) if f["desc"] else "", 10.5, color="#475569", anchor="middle")
+            text(bx + bw // 2, byy + 56, "tb_top_%s.sv" % f["name"], 11, color=COL["muted"], anchor="middle")
+            text(bx + bw // 2, byy + 72, "RAL" if f["ral"] else "no RAL", 11,
                  color=COL["ral"] if f["ral"] else COL["muted"], anchor="middle")
             bx += bw + GAP
         y = byy + bh
@@ -325,6 +363,10 @@ def svg_view(cfg, facts, subs, title, errs):
         rect(lx, y - 12, 18, 14, fill, stroke=stroke, dash=dash, rx=3, sw=1.2)
         text(lx + 24, y, label, 12, color=COL["muted"])
         lx += 24 + int(6.4 * len(label)) + 28
+    y += 24
+    text(sys_x, y, "system: %s | subsystem: %s | block: %s" % (_trunc(LEVEL_DESC["system"], 46),
+                                                               LEVEL_DESC["subsystem"], LEVEL_DESC["block"]),
+         12, color=COL["muted"])
     y += 26
     text(sys_x, y, "register table: " + reg, 13)
     y += 22
