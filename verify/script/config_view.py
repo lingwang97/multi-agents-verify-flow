@@ -54,28 +54,32 @@ def _trunc(s, n):
     return s if len(s) <= n else s[:max(1, n - 3)] + "..."
 
 
-def _wrap(s, n, lines=2):
-    """Word-aware split of a one-line description into at most `lines` chunks. Nothing is
-    dropped: if the words do not fit, the last chunk carries the whole remainder (it may be
-    longer than n - box widths are estimated from the returned chunks, so it still fits)."""
+def _wrap(s, n):
+    """Word-aware split into chunks of at most n chars - unlimited lines, nothing dropped,
+    no chunk wider than n: the boxes size themselves from the chunks, so text cannot
+    overflow or overlap a neighbour."""
     s = " ".join(str(s).strip().split())
+    if not s:
+        return []
     if len(s) <= n:
-        return [s] if s else []
+        return [s]
     out, cur = [], ""
-    words = s.split(" ")
-    for i, w in enumerate(words):
+    for w in s.split(" "):
+        while len(w) > n:                    # token longer than the line: hard-split it
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(w[:n])
+            w = w[n:]
         cand = (cur + " " + w) if cur else w
         if len(cand) > n and cur:
             out.append(cur)
             cur = w
-            if len(out) == lines - 1:
-                cur = " ".join(words[i:])
-                break
         else:
             cur = cand
     if cur:
         out.append(cur)
-    return out[:lines]
+    return out
 
 
 def _est_w(s, size):
@@ -191,14 +195,14 @@ def text_view(cfg, facts, subs, title, errs):
     inner = TEXT_W - 4
     body = ["%s_env, chip RAL: %s, top_if: %s" % (cfg.get("env_name", "top"), "yes" if top_ral else "no",
                                                   "yes" if cfg.get("has_top_if_cfg") else "no")]
-    body += _wrap("verifies: " + sys_desc(cfg), inner - 2, lines=4)
+    body += _wrap("verifies: " + sys_desc(cfg), inner - 2)
     for name, fs, task in groups_of(facts, subs):
         chips = ["[%s]" % f["name"] for f in fs]
         if name is None:
             body += _wrap_chips(chips, inner)
         else:
             body += _box("SUBSYSTEM %s (planned, hand-built)" % name,
-                         _wrap(task or LEVEL_DESC["subsystem"], inner - 10, lines=3) +
+                         _wrap(task or LEVEL_DESC["subsystem"], inner - 10) +
                          _wrap_chips(chips, inner - 4), inner)
     if not facts:
         body.append("(no modules)")
@@ -208,7 +212,7 @@ def text_view(cfg, facts, subs, title, errs):
         L.append("   | block level - " + LEVEL_DESC["block"])
         boxes = []
         for f in blocks:
-            dlines = _wrap(f["desc"], 34, lines=4) or ["(no desc)"]
+            dlines = _wrap(f["desc"], 34) or ["(no desc)"]
             w = max(len("BLOCK %s" % f["name"]) + 6, len("tb_top_%s.sv" % f["name"]) + 4,
                     max(len(l) for l in dlines) + 4, 18)
             boxes.append(_box("BLOCK %s" % f["name"],
@@ -284,25 +288,25 @@ def _esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-CHIP_W, CHIP_H, GAP, PAD = 150, 92, 16, 18   # chip: desc wraps to 2 lines (y+64 / y+78)
+CHIP_W, GAP, PAD = 150, 16, 18    # chip: width fits the wrapped desc; height is dynamic
 MAX_W = 1080
 COL = {"active": "#dbeafe", "passive": "#eef0f3", "sys": "#f8fafc", "ss": "#fff7ed", "blk": "#ecfdf5",
        "line": "#334155", "muted": "#64748b", "ok": "#15803d", "err": "#b91c1c", "ral": "#7c3aed"}
 
 
 def _flow_rows(fs, boxw, cw):
-    """Greedy rows of (fact, x) inside a box of width boxw (2*PAD padding, GAP between chips)."""
+    """Greedy rows of (fact, x) inside a box of width boxw (PAD padding, GAP between chips)."""
     rows, row, x = [], [], PAD
     for f in fs:
         w = cw[f["name"]]
         if row and x + w > boxw - PAD:
-            rows.append((row, max(r[1] + cw[r[0]["name"]] for r in row)))
+            rows.append(row)
             row, x = [], PAD
         row.append((f, x))
         x += w + GAP
     if row:
-        rows.append((row, max(r[1] + cw[r[0]["name"]] for r in row)))
-    return rows or [([], 0)]
+        rows.append(row)
+    return rows or [[]]
 
 
 def svg_view(cfg, facts, subs, title, errs):
@@ -318,46 +322,57 @@ def svg_view(cfg, facts, subs, title, errs):
         E.append('<text x="%d" y="%d" font-size="%d" font-weight="%s" fill="%s" text-anchor="%s">%s</text>'
                  % (x, y, size, weight, color, anchor, _esc(s)))
 
-    def chip_w(f):
-        """Chip width: fits the wrapped desc lines (capped)."""
-        return min(max([CHIP_W] + [_est_w(l, 10) + 24 for l in _wrap(f["desc"], 24)]), 320)
+    # chip metrics: every line hard-wrapped, so width/height always fit the content
+    def chip_metrics(f):
+        dl = _wrap(f["desc"], 22)
+        w = max([CHIP_W] + [_est_w(l, 10) + 24 for l in dl])
+        h = 56 + (14 if f["adapter"] else 0) + 13 * len(dl) + 8
+        return w, max(h, 64), dl
 
-    def chip(x, y, w, f):
-        rect(x, y, w, CHIP_H, COL[f["mode"]], stroke="#047857" if f["block"] else COL["line"],
+    cw, ch, cdl = {}, {}, {}
+    for f in facts:
+        cw[f["name"]], ch[f["name"]], cdl[f["name"]] = chip_metrics(f)
+
+    def chip(x, y, w, h, f, dl):
+        rect(x, y, w, h, COL[f["mode"]], stroke="#047857" if f["block"] else COL["line"],
              rx=10, sw=2.2 if f["block"] else 1.5)
-        if f["block"]:      # this module also has its own block-level tb top (box in the BLOCK LEVEL row)
+        if f["block"]:      # this module also has its own block-level tb top (box in the BLOCK LEVEL band)
             rect(x + w - 50, y - 9, 46, 17, "#047857", stroke="#047857", rx=8, sw=1)
             text(x + w - 27, y + 3, "BLOCK", 10, "bold", "#ffffff", anchor="middle")
         text(x + w // 2, y + 22, f["name"], 14, "bold", anchor="middle")
         t = f["mode"] + ("  |  RAL" if f["ral"] else "")
         text(x + w // 2, y + 38, t, 11, color=COL["ral"] if f["ral"] else COL["muted"], anchor="middle")
+        dy = 52
         if f["adapter"]:
-            text(x + w // 2, y + 52, "adapter " + f["adapter"], 11, color=COL["muted"], anchor="middle")
-        for i, l in enumerate(_wrap(f["desc"], 24)):
-            text(x + w // 2, y + 66 + i * 13, l, 10, color="#475569", anchor="middle")
+            text(x + w // 2, y + dy, "adapter " + f["adapter"], 11, color=COL["muted"], anchor="middle")
+            dy += 14
+        for i, l in enumerate(dl):
+            text(x + w // 2, y + dy + 2 + i * 13, l, 10, color="#475569", anchor="middle")
 
     inner_w = MAX_W - 2 * PAD
 
-    # lay out the groups inside the system box (flow layout, groups wrap as units)
-    items = []      # (kind, name, facts, task, w, h); a chip's width fits its wrapped desc
-    cw = {f["name"]: chip_w(f) for f in facts}
+    # lay out the groups inside the system box (flow layout, groups wrap as units);
+    # every box is sized from its hard-wrapped text, so nothing can overflow onto a neighbour
+    items = []      # (kind, name, fs, task_chunks, w, h, rows, row_hs)
     for name, fs, task in groups_of(facts, subs):
         if name is None:
-            items += [("chip", None, [f], "", cw[f["name"]], CHIP_H) for f in fs]
+            for f in fs:
+                items.append(("chip", None, [f], [], cw[f["name"]], ch[f["name"]], None, None))
         else:
-            avail = inner_w - 2 * PAD - 2 * PAD            # chips may span the whole system box
+            tcl = _wrap(task or LEVEL_DESC["subsystem"], 40)
+            avail = inner_w - 4 * PAD
             one_row = sum(cw[f["name"]] for f in fs) + GAP * (len(fs) - 1) + 2 * PAD
-            boxw = min(one_row, avail)
-            tw = max([0] + [_est_w(l, 10) + 24 for l in _wrap(task or LEVEL_DESC["subsystem"], 40, lines=3)])
-            boxw = min(max(boxw, tw), avail)
-            nrows = len(_flow_rows(fs, boxw, cw))
-            task_lines = len(_wrap(task or LEVEL_DESC["subsystem"], int((boxw - 24) / 6.2), lines=3))
-            h = nrows * (CHIP_H + GAP) - GAP + 2 * PAD + 36 + 13 * (task_lines - 1)
-            items.append(("ss", name, fs, task, boxw, h))
+            boxw = min(max(one_row, max([0] + [_est_w(l, 10) + 24 for l in tcl])), avail)
+            rows = _flow_rows(fs, boxw, cw)
+            row_hs = [max(ch[f["name"]] for f, _ in row) for row in rows]
+            task_h = 15 + 13 * len(tcl) + 4
+            h = PAD + task_h + sum(row_hs) + GAP * (len(rows) - 1) + PAD
+            items.append(("ss", name, fs, tcl, boxw, h, rows, row_hs))
     top = 56 if title else 24
     sys_x, sys_y = PAD, top
-    sys_cap_h = 16 * max(0, len(_wrap(sys_desc(cfg), int((inner_w - 32) / 6.2), lines=3)) - 1)
-    cx, cy, rowh, used_w = sys_x + PAD, sys_y + 64 + sys_cap_h, 0, 0
+    cap_lines = _wrap(sys_desc(cfg), int((inner_w - 32) / 6.2))
+    sys_cap_h = 16 * len(cap_lines) + 8
+    cx, cy, rowh, used_w = sys_x + PAD, sys_y + 44 + sys_cap_h, 0, 0
     placed = []
     for it in items:
         if cx + it[4] > sys_x + inner_w - PAD and cx > sys_x + PAD:
@@ -373,51 +388,57 @@ def svg_view(cfg, facts, subs, title, errs):
     text(sys_x + sys_w - 16, sys_y + 26, "chip RAL: %s    top_if: %s" % ("yes" if top_ral else "no",
                                                                          "yes" if cfg.get("has_top_if_cfg") else "no"),
          12, color=COL["muted"], anchor="end")
-    sys_caption = _wrap(sys_desc(cfg), int((inner_w - 32) / 6.2), lines=3)
-    for i, l in enumerate(sys_caption):
+    for i, l in enumerate(cap_lines):
         text(sys_x + 16, sys_y + 44 + i * 16, l, 12, color=COL["muted"])
-    cap_h = 16 * max(0, len(sys_caption) - 1)
     if not items:
-        text(sys_x + 16, sys_y + 80, "(no modules)", 13, color=COL["muted"])
-    for (kind, name, fs, task, w, h), x, y in placed:
+        text(sys_x + 16, sys_y + 60 + sys_cap_h, "(no modules)", 13, color=COL["muted"])
+    for (kind, name, fs, tcl, w, h, rows, row_hs), x, y in placed:
         if kind == "chip":
-            chip(x, y, w, fs[0])
+            chip(x, y, w, h, fs[0], cdl[fs[0]["name"]])
             continue
         rect(x, y, w, h, COL["ss"], stroke="#c2410c", dash=True, rx=10)
         text(x + 12, y + 18, "SUBSYSTEM %s  (planned, hand-built)" % name, 12, "bold", "#c2410c")
-        for i, l in enumerate(_wrap(task or LEVEL_DESC["subsystem"], int((w - 24) / 6.2), lines=2)):
+        for i, l in enumerate(tcl):
             text(x + 12, y + 33 + i * 13, l, 10, color="#9a3412")
-        task_lines = len(_wrap(task or LEVEL_DESC["subsystem"], int((w - 24) / 6.2), lines=3))
-        for ri, (row, _) in enumerate(_flow_rows(fs, w, cw)):
+        task_h = 15 + 13 * len(tcl) + 4
+        yy = y + PAD + task_h
+        for row, rh in zip(rows, row_hs):
             for f, fx in row:
-                chip(x + fx, y + PAD + 36 + 13 * (task_lines - 1) + ri * (CHIP_H + GAP), cw[f["name"]], f)
+                chip(x + fx, yy, cw[f["name"]], ch[f["name"]], f, cdl[f["name"]])
+            yy += rh + GAP
 
-    # block level row(s) below the system box, linked to their modules
+    # block level band below the system box; matched to the BLOCK-tagged modules by name
     blocks = [f for f in facts if f["block"]]
     y = sys_y + sys_h
     if blocks:
-        # a separate band, in the system order; matched to the BLOCK-tagged modules by name
-        # (no connector lines: with several blocks they would cross other modules)
-        bw0, bh = 190, 96
-        bws = {f["name"]: min(max([bw0] + [_est_w(l, 10.5) + 26 for l in _wrap(f["desc"], 28)]), 340) for f in blocks}
-        limit = sys_x + max(sys_w, 3 * (bw0 + GAP))
+        limit = sys_x + max(sys_w, 3 * (CHIP_W + GAP))
         band_y = y + 26
         text(sys_x + 2, band_y + 16, "BLOCK LEVEL - %s   (own tb top + uvm_blk_<mod>.f)" % LEVEL_DESC["block"],
              14, "bold", "#047857")
-        bx, byy = sys_x, band_y + 30
+        bx, byy, row_bot = sys_x, band_y + 30, 0
+
+        def blk_metrics(f):
+            bl = _wrap(f["desc"], 28)
+            bw = max([190] + [_est_w(l, 10.5) + 26 for l in bl])
+            bh = 36 + 13 * len(bl) + 34
+            return bw, bh, bl
+
+        bm = {f["name"]: blk_metrics(f) for f in blocks}
         for f in blocks:
-            bw = bws[f["name"]]
+            bw, bh, bl = bm[f["name"]]
             if bx + bw > limit and bx > sys_x:
-                bx, byy = sys_x, byy + bh + GAP
+                bx, byy = sys_x, row_bot + GAP
             rect(bx, byy, bw, bh, COL["blk"], stroke="#047857", rx=10, sw=1.8)
             text(bx + bw // 2, byy + 22, f["name"], 14, "bold", anchor="middle")
-            for i, l in enumerate(_wrap(f["desc"], 28)):
+            for i, l in enumerate(bl):
                 text(bx + bw // 2, byy + 38 + i * 13, l, 10.5, color="#475569", anchor="middle")
-            text(bx + bw // 2, byy + 66, "tb_top_%s.sv" % f["name"], 11, color=COL["muted"], anchor="middle")
-            text(bx + bw // 2, byy + 82, "RAL" if f["ral"] else "no RAL", 11,
+            text(bx + bw // 2, byy + 38 + 13 * len(bl) + 4, "tb_top_%s.sv" % f["name"], 11,
+                 color=COL["muted"], anchor="middle")
+            text(bx + bw // 2, byy + 38 + 13 * len(bl) + 20, "RAL" if f["ral"] else "no RAL", 11,
                  color=COL["ral"] if f["ral"] else COL["muted"], anchor="middle")
+            row_bot = max(row_bot, byy + bh)
             bx += bw + GAP
-        y = byy + bh
+        y = row_bot
 
     # legend + summary
     reg, chk = summary(cfg, facts, errs)
@@ -431,7 +452,7 @@ def svg_view(cfg, facts, subs, title, errs):
         text(lx + 24, y, label, 12, color=COL["muted"])
         lx += 24 + int(6.4 * len(label)) + 28
     y += 24
-    text(sys_x, y, "system: %s | subsystem: %s | block: %s" % (_trunc(LEVEL_DESC["system"], 46),
+    text(sys_x, y, "system: %s | subsystem: %s | block: %s" % (LEVEL_DESC["system"],
                                                                LEVEL_DESC["subsystem"], LEVEL_DESC["block"]),
          12, color=COL["muted"])
     y += 26

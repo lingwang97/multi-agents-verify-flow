@@ -93,6 +93,15 @@
       ]
     },
     {
+      "id": "eda_root",
+      "stage": "project",
+      "phase": 1,
+      "kind": "record_only",
+      "prompt": "Shared EDA tools root (e.g. /project/eda), reachable by every user. When set, apply writes tool paths into flow_env.sh as $EDA_ROOT/... and the rc file exports EDA_ROOT; leave empty to write absolute paths.",
+      "detect": "eda_root",
+      "validate": "^\\S+$"
+    },
+    {
       "id": "uvm_home",
       "stage": "project",
       "phase": 2,

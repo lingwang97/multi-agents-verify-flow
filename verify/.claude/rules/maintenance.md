@@ -13,7 +13,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 
 ### R1. Instruction files stay module-agnostic
 - **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the add-test-case skill and its manual) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.
-- **Why:** a module rename once left the skill's hard-coded module list stale (the script rejected the new module), and a bootstrapped chip inherited the previous chip's module names in every instruction file.
+- **Why:** a hard-coded module list goes stale on any rename (the script then rejects the module), and a bootstrapped chip would inherit the previous chip's module names in every instruction file.
 - **Check:** `python3 .claude/skills/add-test-case/add_test_case.py --module <new> ...` is accepted right after `--guvc`; `grep` for the module names over the instruction files finds nothing.
 
 ### R2. Adding or removing a module → update the state documents
@@ -37,7 +37,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 - **Promotion:** per-agent logs (`fw_env_memory`, `dev/`, `debug/`, `deliver/`, taskboard) record *what happened*; a stable fact distilled from a log is **promoted** into `docs/modules/<mod>.md` and the log entry marked "promoted" — never copy canon into logs.
 - **Carried vs project files:** a carried file (`manifest.txt` class `carry`) never points into the content of a reset or state file - a fw_env entry, a deployment record, a taskboard row: in a project those files start fresh and the pointer dangles. Point at the canon instead.
 - **Anchors:** arch_memory holds only project state; renumbering it requires a grep-guided citation sweep over every `arch §N` reference in every spelling (e.g. `arch_memory.md` §N, "§0 ... and §N"). When a policy changes: edit the canonical home first, then sync the summaries.
-- **Why:** the dual-track property policy once required 7–8 synchronized edits; §-number references already drifted once (§7/§6 ordering).
+- **Why:** a policy restated in several files needs synchronized edits on every change, and §-number references drift when sections move.
 - **Check:** before editing a rule, find its canonical home via the doc map (ops §4); grep the old wording afterwards to catch missed summaries.
 
 ### R7. New project values are registered in `script/new_project/vars.json`

@@ -594,7 +594,7 @@ VERILATOR_GUESS = ("~/tools/oss-cad-suite/bin/verilator", "/opt/oss-cad-suite/bi
                    "/tools/oss-cad-suite/bin/verilator", "/usr/local/oss-cad-suite/bin/verilator")
 UVM_GUESS = ("~/tools/uvm-1.2", "/opt/uvm-1.2", "/tools/uvm-1.2", "/usr/local/uvm-1.2")
 VENDOR_HINTS = ("synopsys", "/vcs", "questa", "mentor", "xcelium", "cadence", "/etc/uvm")
-TOOLCHAIN_IDS = ("verilator", "uvm_home", "lz4", "wave_viewer")   # P2 ids reported by toolchain_findings()
+TOOLCHAIN_IDS = ("verilator", "uvm_home", "lz4", "wave_viewer", "vcs", "verdi")   # P2 ids reported by toolchain_findings()
 WAVE_VIEWERS = ("surfer", "gtkwave")
 
 
@@ -691,13 +691,77 @@ def _viewer_version(path):
     return m.group(1) if m else ""
 
 
-def _vcs_version():
+def _vcs_version(path="vcs"):
     """VCS version from `vcs -platform` (no license needed); '' when vcs is absent or silent."""
-    if not _which("vcs"):
-        return ""
-    rc, out = _run(["vcs", "-platform"], timeout=120)
+    rc, out = _run([path, "-platform"], timeout=120)
     m = re.search(r"([A-Za-z_]*VCS)?\s*[vV]?(\d+[A-Za-z]\.\d[\w.-]*)", out or "")
     return (m.group(2) if m else out.strip().split("\n")[0]) if rc == 0 and out.strip() else ""
+
+
+def _vcs_info():
+    """VCS executable: PATH first, then $VCS_HOME/bin, then standalone installs next to
+    Verilator under a shared tools root. -> dict(path, on_path) or None."""
+    p = _which("vcs")
+    if p:
+        return {"path": p, "on_path": True}
+    vh = os.path.join(os.environ.get("VCS_HOME") or "", "bin", "vcs")
+    if os.path.isfile(vh):
+        return {"path": vh, "on_path": False}
+    v = verilator_info()
+    sib = _sibling_tools(v["path"], ("vcs",))["vcs"] if v and v.get("path") else []
+    return {"path": sib[0], "on_path": False} if sib else None
+
+
+def _verdi_info():
+    """Verdi executable + its VCS PLI (the FSDB dumper the Makefile adds on -fsdb)."""
+    p = _which("verdi")
+    home = os.environ.get("VERDI_HOME") or ""
+    if not p and home and os.path.isfile(os.path.join(home, "bin", "verdi")):
+        p = os.path.join(home, "bin", "verdi")
+    if not p:
+        v = verilator_info()
+        sib = _sibling_tools(v["path"], ("verdi",))["verdi"] if v and v.get("path") else []
+        p = sib[0] if sib else None
+    if not p:
+        return None
+    home = home or os.path.dirname(os.path.dirname(p))   # <root>/Verdi/verdi-<ver> from the binary path
+    pli = os.path.join(home, "share", "PLI", "VCS", "linux64")
+    pli_ok = all(os.path.isfile(os.path.join(pli, f)) for f in ("novas.tab", "pli.a"))
+    return {"path": p, "on_path": bool(_which("verdi")), "home": home, "pli_ok": pli_ok}
+
+
+def _git_info():
+    """'git --version' first line, or None."""
+    if not _which("git"):
+        return None
+    rc, out = _run(["git", "--version"])
+    return out.strip().splitlines()[0][:40] if rc == 0 and out.strip() else "git"
+
+
+def _bash_make_flock():
+    """(ok, report) for the oEDA build prerequisites: bash >= 4.3 (the run queue), flock
+    (build serialization, util-linux), GNU make (the Makefiles)."""
+    notes, good = [], True
+    rc, out = _run(["bash", "--version"])
+    m = re.search(r"version (\d+)\.(\d+)", out or "")
+    bv = (int(m.group(1)), int(m.group(2))) if m else None
+    if bv and bv >= (4, 3):
+        notes.append("bash %d.%d" % bv)
+    else:
+        good = False
+        notes.append("bash %s (< 4.3 - the wsim_oeda run queue needs >= 4.3)" % ("%d.%d" % bv if bv else "unknown"))
+    if _which("flock"):
+        notes.append("flock found")
+    else:
+        good = False
+        notes.append("flock MISSING (build serialization needs it, util-linux)")
+    rc, out = _run(["make", "--version"])
+    if rc == 0 and "GNU Make" in (out or ""):
+        notes.append("GNU make found")
+    else:
+        good = False
+        notes.append("GNU make MISSING (the flow Makefiles need it)")
+    return good, "; ".join(notes)
 
 
 def _cxx_name():
@@ -746,8 +810,16 @@ def link_probe(libs):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def toolchain_findings():
-    """{id: (level, detail)} for the TOOLCHAIN_IDS - /new-project P2 and check."""
+def toolchain_findings(root=None):
+    """{id: (level, detail)} for the TOOLCHAIN_IDS plus the machine prerequisites
+    (lsf / shell_tools / git) - /new-project P2 and check. root = the project verify/
+    whose flow_env.sh holds WSIM_LSF_ENABLE."""
+    reg = registry()
+    lsf_on = False
+    if root:
+        fe = os.path.join(root, reg["flow_env_file"])
+        if os.path.isfile(fe):
+            lsf_on = _sh_get(read_text(fe)[0], "WSIM_LSF_ENABLE") == "TRUE"
     rec = "%d.%03d" % VERILATOR_RECOMMENDED
     doc = "docs/ops/oeda_local_setup.md"
     out = {}
@@ -835,10 +907,41 @@ def toolchain_findings():
         hint = "; looked on PATH and in %s" % (", ".join(_suite_bin_dirs()) or "the usual OSS CAD Suite locations")
         out["wave_viewer"] = ("WARN", "no FST viewer found (surfer / gtkwave - both ship with the OSS CAD Suite)%s - "
                               "optional: only needed to look at waveforms; a headless server can view them elsewhere" % hint)
-    if _which("vcs"):
-        out["vcs"] = ("READY", "vcs on PATH%s" % ((" - " + _vcs_version()) if _vcs_version() else ""))
+    vc = _vcs_info()
+    if vc:
+        ver = _vcs_version(vc["path"])
+        where = "on PATH" if vc["on_path"] else "%s - not on this session's PATH; add its bin (or the synopsys environment) to use it" % vc["path"]
+        out["vcs"] = ("READY", "vcs%s (%s)" % ((" - " + ver) if ver else "", where))
     else:
-        out["vcs"] = ("WARN", "vcs not on PATH - the VCS flow then runs as a command list for the user (debug_agent)")
+        out["vcs"] = ("WARN", "vcs not found (PATH, $VCS_HOME, installs next to Verilator) - the VCS flow then runs as "
+                      "a command list for the user (debug_agent)")
+    # LSF dispatch prerequisites (the P3 switch WSIM_LSF_ENABLE lives in the project's flow_env.sh)
+    bsub, bqueues = _which("bsub"), _which("bqueues")
+    if bsub and bqueues:
+        out["lsf"] = ("READY", "bsub and bqueues available%s" %
+                      ("" if lsf_on else " - WSIM_LSF_ENABLE is FALSE, wsim runs locally"))
+    elif lsf_on:
+        out["lsf"] = ("WARN", "WSIM_LSF_ENABLE is TRUE but %s is not on PATH - wsim cannot dispatch; "
+                      "configure LSF or turn the switch off" % ("bsub" if not bsub else "bqueues"))
+    else:
+        out["lsf"] = ("WARN", "LSF tools not on PATH (bsub/bqueues) - fine while WSIM_LSF_ENABLE is FALSE; "
+                      "local runs only")
+    good, note = _bash_make_flock()
+    out["shell_tools"] = ("READY" if good else "WARN", note + "  (bash/flock/make run the oEDA builds)")
+    g = _git_info()
+    out["git"] = ("READY", g) if g else ("WARN", "git not on PATH - bootstrap, /new-project sync and the deploy diffing need it")
+    vd = _verdi_info()
+    if vd:
+        if vd["pli_ok"]:
+            out["verdi"] = ("READY", "Verdi (%s%s)%s - -fsdb dumps novas.fsdb through its VCS PLI, -gui opens it" %
+                            (vd["path"], " on PATH" if vd["on_path"] else ", via $VERDI_HOME/its install dir",
+                             " (add its bin to PATH for -gui)" if not vd["on_path"] else ""))
+        else:
+            out["verdi"] = ("WARN", "Verdi found (%s) but its VCS PLI %s/share/PLI/VCS/linux64/ (novas.tab, pli.a) is "
+                            "missing - -fsdb runs fail at compile time; check the installation" % (vd["path"], vd["home"]))
+    else:
+        out["verdi"] = ("WARN", "Verdi not found (PATH, $VERDI_HOME, installs next to Verilator) - -fsdb waveform dump "
+                        "and -gui need it; plain VCS runs work without it")
     return out
 
 
@@ -856,7 +959,7 @@ def detect(root, stage=None):
             cur = current_value(var, root)
         d = {"current": cur, "default": default_of(var, root, a), "candidates": []}
         if var["id"] in TOOLCHAIN_IDS:
-            tc = tc or toolchain_findings()
+            tc = tc or toolchain_findings(root)
             d["status"], d["advice"] = tc[var["id"]]
         how = var.get("detect", "")
         if how.startswith("env:"):
@@ -866,11 +969,34 @@ def detect(root, stage=None):
             w = _which(how[5:])
             d["candidates"] = [{"value": w, "note": "on PATH"}] if w else []
             if var["id"] == "vcs":
-                ver = _vcs_version()
-                if ver:
-                    d["version"] = ver
+                vc = _vcs_info()
+                if vc:
+                    if not vc["on_path"]:
+                        d["candidates"].append({"value": vc["path"], "note": "via $VCS_HOME or next to Verilator"})
+                    ver = _vcs_version(vc["path"])
+                    if ver:
+                        d["version"] = ver
+            if var["id"] == "verdi_home":
+                vd = _verdi_info()
+                if vd:
+                    if not vd["on_path"] or not vd["home"] or os.environ.get("VERDI_HOME") != vd["home"]:
+                        d["candidates"].append({"value": vd["home"], "note": "found at %s" % vd["path"]})
+                    d["pli"] = "ok" if vd["pli_ok"] else "VCS PLI missing (-fsdb fails)"
         elif how == "python":
             d["candidates"] = _python_candidates()
+        elif how == "eda_root":
+            v = verilator_info()
+            cands = []
+            if v and v.get("path"):
+                cands.append(os.path.dirname(os.path.dirname(os.path.dirname(
+                    os.path.dirname(os.path.normpath(v["path"]))))))   # shared root above <Vendor>/<ver>/bin
+            cands += ["/project/eda", "/tools", "/opt/eda"]
+            seen = set()
+            for c in cands:
+                c = _posix(c)
+                if c and c not in seen and c != "/" and os.path.isdir(c):
+                    seen.add(c)
+                    d["candidates"].append({"value": c, "note": "exists (%s)" % ("contains the Verilator install" if c == cands[0] else "common location")})
         elif how == "design_root":
             d["candidates"] = _hdl_dirs(repo)
             if not any(c["value"] == DEFAULT_DESIGN_ROOT for c in d["candidates"]):
@@ -1093,6 +1219,17 @@ def cmd_apply(root, stage, dry, force):
         ok = _apply_var(var, value, root, a["applied"], dry, log)
         if not dry and ok and var["kind"] != "detect_only" and not var.get("owner"):
             a["applied"][var["id"]] = value
+    # committed files reference the shared EDA root as $EDA_ROOT/... (the rc file exports it);
+    # the answer keeps the absolute path so later applies still resolve
+    er = a["answers"].get("eda_root") or a["applied"].get("eda_root")
+    if er and not dry:
+        fe = os.path.join(root, registry()["flow_env_file"])
+        if os.path.isfile(fe):
+            txt = read_text(fe)[0]
+            new = txt.replace(_posix(er).rstrip("/") + "/", "$EDA_ROOT/")
+            if new != txt:
+                write_text(fe, new, read_text(fe)[1])
+                log.append("eda_root normalized in %s" % registry()["flow_env_file"])
     if not dry:
         save_answers(root, a)
     print(("planned changes (dry run):" if dry else "applied changes:") if log else "nothing to change")
@@ -1134,7 +1271,7 @@ def cmd_check(root, stage, markdown, lint, top):
     for v in stage_vars(reg, stage):
         i = v["id"]
         if v["kind"] == "detect_only" and i in TOOLCHAIN_IDS:
-            tc = tc or toolchain_findings()
+            tc = tc or toolchain_findings(root)
             res.append((tc[i][0], i, tc[i][1]))
             continue
         if v["kind"] == "detect_only":
@@ -1157,16 +1294,35 @@ def cmd_check(root, stage, markdown, lint, top):
                 res.append(("PENDING", i, "%s not generated yet (--guvc), then apply" % v["file"]))
                 continue
             cur = current_value(v, root)
-            if cur != ans[i]:
+            er = _posix(a["applied"].get("eda_root") or ans.get("eda_root") or "").rstrip("/")
+            cmp_ans = ans[i]
+            if er and isinstance(cmp_ans, str) and cmp_ans.startswith(er + "/"):
+                cmp_ans = "$EDA_ROOT" + cmp_ans[len(er):]     # compare in the file's normalized form
+            if cur != cmp_ans:
                 who = "the owner (%s) writes it" % v["owner"] if v.get("owner") else "run apply"
                 res.append(("FAIL", i, "target holds %r, answer is %r - %s" % (cur, ans[i], who)))
                 continue
         res.append(("READY", i, str(ans[i])[:80]))
 
     if stage in (None, "all", "project"):
+        tc = tc or toolchain_findings(root)
+        for k in sorted(k for k in tc if k not in TOOLCHAIN_IDS):
+            res.append((tc[k][0], k, tc[k][1]))
         dr = ans.get("design_root")
         if dr and not os.path.isdir(resolve(repo, dr)):
             res.append(("WARN", "design_root", "%s does not exist yet - fine if the design lands later" % dr))
+        er = a["applied"].get("eda_root") or ans.get("eda_root")
+        if er:
+            fe = os.path.join(root, reg["flow_env_file"])
+            if os.path.isfile(fe):
+                for ln_no, line in enumerate(read_text(fe)[0].splitlines(), 1):
+                    if _posix(er).rstrip("/") + "/" in line:
+                        res.append(("WARN", "eda-root", "%s:%d holds the raw shared-EDA root - run apply again to write "
+                                    "$EDA_ROOT/... (maintenance: CLAUDE.md Conventions)" % (repo_rel(root, fe), ln_no)))
+            fe_txt = read_text(os.path.join(root, reg["flow_env_file"]))[0] if os.path.isfile(os.path.join(root, reg["flow_env_file"])) else ""
+            if re.search(r"\$EDA_ROOT", fe_txt) and not os.environ.get("EDA_ROOT"):
+                res.append(("WARN", "eda-root", "flow_env.sh references $EDA_ROOT but this shell does not set it - "
+                            "export EDA_ROOT (the P2 shell-setup writes it into the rc)"))
         py = ans.get("wsim_python")
         if py:
             if not os.path.exists(py):

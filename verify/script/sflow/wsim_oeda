@@ -109,7 +109,7 @@ if [ -z "$OPTS_DUMPWAVE" ]; then
     if [ "$RUN_MODE" == "case" ]; then OPTS_DUMPWAVE="TRUE"; else OPTS_DUMPWAVE="FALSE"; fi
 fi
 
-command -v verilator >/dev/null || die "verilator not on PATH. source ~/tools/oss-cad-suite/environment first"
+command -v verilator >/dev/null || die "verilator not on PATH - source your Verilator environment (e.g. the OSS CAD Suite environment) first"
 command -v python3   >/dev/null || die "python3 not found"
 : "${UVM_HOME:=$HOME/tools/uvm-1.2}"
 # Machine-level, optional: extra compiler flags for the waved model build. Needed when the
