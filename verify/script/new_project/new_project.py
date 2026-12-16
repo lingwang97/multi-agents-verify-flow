@@ -525,6 +525,9 @@ def _home_rel(path):
     (never resolved against the user running new_project.py); a path under the real home is
     folded to $HOME, any other absolute path is kept as-is."""
     p = _posix(str(path).strip())
+    if p.startswith("-") or "/" not in p:
+        # compiler flags (-I/usr/include, -L/usr/lib64) and non-path values: verbatim
+        return p
     if p.startswith("~"):
         p = "$HOME/" + p.lstrip("~").lstrip("/")
     elif not p.startswith("$HOME") and not p.startswith("/"):
