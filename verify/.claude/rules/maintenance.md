@@ -14,7 +14,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 ### R1. Instruction files stay module-agnostic
 - **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the add-test-case skill and its manual) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.
 - **Why:** a module rename once left the skill's hard-coded module list stale (the script rejected the new module), and a bootstrapped chip inherited the previous chip's module names in every instruction file.
-- **Check:** `python .claude/skills/add-test-case/add_test_case.py --module <new> ...` is accepted right after `--guvc`; `grep` for the module names over the instruction files finds nothing.
+- **Check:** `python3 .claude/skills/add-test-case/add_test_case.py --module <new> ...` is accepted right after `--guvc`; `grep` for the module names over the instruction files finds nothing.
 
 ### R2. Adding or removing a module → update the state documents
 - **Rule:** in the same change, update the module table in arch_memory §0, the open-gap list in §2 and `docs/modules/<mod>.md` (create it for a new module when DUT facts exist; remove it with the module).
@@ -30,7 +30,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 
 ### R5. Regeneration is safe only through the template-pure assembly rule
 - **Rule:** canon is `verify/CLAUDE.md` "Regenerating the environment" (module-private files skip-if-exists; assembly files are template-pure and rewritten on every regen — never hand-edit, lift changes into `gen_uvm_env.py` templates). The enforcement subset is inlined in the json2env_agent charter.
-- **History (framework lifts):** logged in `docs/memory/fw_env_memory.md` (OPEN_EDA guards, TB_TOP=tb_top, clk/rst in both tb_top templates, etc.).
+- **History (framework lifts):** the **framework repo's** `fw_env_memory.md` and its git log (R6) - a project's `fw_env_memory.md` starts at its bootstrap and holds none of it.
 
 ### R6. Documentation governance: canonical homes, summary+link, citation sweeps
 - **Rule:** every fact class has ONE canonical home; other docs keep a short summary plus a pointer, never a full restatement. The canonical map - the home of every fact class - is the doc map in `docs/ops/multi_agent_ops.md` §4; keep it there, not a second list here. Rule/doc change history is the **framework repo's** git log - a project's log starts at its bootstrap, so history questions route to the framework repository (arch_memory keeps only a Last-updated date).
@@ -43,7 +43,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 ### R7. New project values are registered in `script/new_project/vars.json`
 - **Rule:** any new value a project must define (a `flow_env.sh` setting, a top-level config knob, a filelist the user fills, an identity token in docs) is added to `vars.json` in the same change, with its `stage` (project → `/new-project`, verification → `/new-verification`), target, prompt, validation and deferrability; files a new chip must carry or reset go into `manifest.txt`.
 - **Why:** `/new-project` interviews exactly what the registry lists - an unregistered value is silently skipped and the new project inherits the old chip's value.
-- **Check:** `python script/new_project/new_project.py audit` before committing any framework change (every tracked file classified in `manifest.txt`, no module names in carried text, every carried `.md` in the ops §4 doc map, every `flow_env.sh` variable / config key registered, every occurrence of a registered value inside its rewrite files; bootstrap refuses to run while it fails). For bigger changes also bootstrap into a scratch dir under `sim/`, `new_project.py set/apply/check`, `--guvc` one module, one oEDA smoke.
+- **Check:** `python3 script/new_project/new_project.py audit` before committing any framework change (every tracked file classified in `manifest.txt`, no module names in carried text, every carried `.md` in the ops §4 doc map, every `flow_env.sh` variable / config key registered, every occurrence of a registered value inside its rewrite files; bootstrap refuses to run while it fails). For bigger changes also bootstrap into a scratch dir under `sim/`, `new_project.py set/apply/check`, `--guvc` one module, one oEDA smoke.
 
 ### R8. A framework change that existing projects must finish by hand gets an `Existing projects:` line
 - **Rule:** when a framework change needs a hand step in projects bootstrapped earlier - a module-private template change (never regenerated for existing modules), an edit to a reset or state file (arch_memory, taskboard), a one-time sync conflict - its `docs/memory/fw_env_memory.md` entry carries one line starting exactly `- Existing projects:` that names the action.

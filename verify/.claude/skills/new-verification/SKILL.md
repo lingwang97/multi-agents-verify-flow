@@ -8,7 +8,7 @@ argument-hint: "<requirement>"
 
 The leader runs this procedure on every brand-new verification request, for the requirement at the end. This skill is the canon of the intake; roles, tiers and gates are in `docs/ops/multi_agent_ops.md`.
 
-`NP` = `python script/new_project/new_project.py`, run from `verify/`. Every value the procedure needs is a registry variable of stage `verification` (`script/new_project/vars.json`), read with `NP detect|scan`, recorded with `NP set` and written with `NP apply --stage verification` only after the user confirms. Interview style everywhere: AskUserQuestion, at most 4 questions per call, options = detected/scanned candidates (with where they came from), "keep current", default, "defer"; free text through "Other". Questions to the user are in the conversation language.
+`NP` = `python3 script/new_project/new_project.py`, run from `verify/`. Every value the procedure needs is a registry variable of stage `verification` (`script/new_project/vars.json`), read with `NP detect|scan`, recorded with `NP set` and written with `NP apply --stage verification` only after the user confirms. Interview style everywhere: AskUserQuestion, at most 4 questions per call, options = detected/scanned candidates (with where they came from), "keep current", default, "defer"; free text through "Other". Questions to the user are in the conversation language.
 
 ## Trigger test
 

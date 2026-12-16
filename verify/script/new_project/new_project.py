@@ -661,6 +661,28 @@ def _suite_bin_dirs():
     return out
 
 
+def _sibling_tools(verilator_path, tools):
+    """Standalone installs next to Verilator under a shared tools root:
+    <root>/<Vendor>/<tool>-<version>/bin/<tool> (root = three levels above the verilator bin),
+    or directly <root>/<tool>-*/bin/<tool>. Some sites install every tool separately instead of
+    one OSS CAD Suite; their bin dirs often sit outside the session PATH."""
+    out = {t: [] for t in tools}
+    binp = os.path.dirname(os.path.normpath(verilator_path))          # .../<ver>/bin
+    root = os.path.dirname(os.path.dirname(os.path.dirname(binp)))    # shared tools root (maybe)
+    if not os.path.isdir(root):
+        return out
+    for t in tools:
+        pats = [os.path.join(root, "*", "*", "bin", t),          # <Vendor>/<tool>-<ver>/bin
+                os.path.join(root, t + "-*", "bin", t)]          # <tool>-<ver>/bin
+        seen = set()
+        for pat in pats:
+            for p in sorted(glob.glob(pat)):
+                if os.path.isfile(p) and p not in seen:
+                    seen.add(p)
+                    out[t].append(p)
+    return out
+
+
 def _viewer_version(path):
     """'surfer x.y' / 'gtkwave [v]x.y[.z]' or '' - best effort, empty on failure."""
     name = os.path.basename(path).lower()
@@ -788,15 +810,16 @@ def toolchain_findings():
             out["lz4"] = ("WARN", "lz4/zlib development headers or libraries missing: every waved oEDA build fails at link "
                           "time or compile time (-nowave still passes) - install liblz4-dev + zlib1g-dev (Debian/Ubuntu) or "
                           "lz4-devel + zlib-devel (RHEL/CentOS/Rocky) - %s" % doc)
-    # waveform viewers: optional GUIs (the OSS CAD Suite ships both); a headless server views waves elsewhere
+    # waveform viewers: optional GUIs; the OSS CAD Suite ships both, other sites install
+    # each tool standalone next to Verilator; a headless server views waves elsewhere
+    sib = _sibling_tools(v["path"], WAVE_VIEWERS) if v and v.get("path") else {}
     found = []
     for t in WAVE_VIEWERS:
         p = _which(t)
         if p:
             found.append((t, p, True))
             continue
-        for b in _suite_bin_dirs():
-            cand = os.path.join(b, t)
+        for cand in [os.path.join(b, t) for b in _suite_bin_dirs()] + sib.get(t, []):
             if os.path.isfile(cand):
                 found.append((t, cand, False))
                 break
@@ -805,7 +828,8 @@ def toolchain_findings():
         for t, p, on in found:
             ver = _viewer_version(p)
             parts.append("%s%s (%s%s)" % (t, " " + ver if ver else "", p,
-                                          " on PATH" if on else " - in the OSS CAD Suite bin, source its environment for PATH"))
+                                          " on PATH" if on else
+                                          " - not on this session's PATH; add its bin to PATH (or source the tool environment) to use it"))
         out["wave_viewer"] = ("READY" if any(f[2] for f in found) else "WARN", "; ".join(parts))
     else:
         hint = "; looked on PATH and in %s" % (", ".join(_suite_bin_dirs()) or "the usual OSS CAD Suite locations")
@@ -1183,6 +1207,21 @@ def cmd_check(root, stage, markdown, lint, top):
                     hit = rx.search(line)
                     if hit:
                         res.append(("WARN", "source-module", "%s:%d names '%s', a module of the source project (maintenance.md R1)" % (f, n, hit.group(0))))
+        # user-level absolute paths in committed value files: a shared EDA-root path (/eda/...,
+        # /tools/...) is fine - every user reaches it; /home/<user>/... breaks on any other account
+        up_rx = re.compile(r"(?<![\w$])/(?:home|Users|mnt/[a-zA-Z]/Users)/[A-Za-z0-9_.-]+/")
+        up_seen = set()
+        for f in [os.path.join(root, reg["flow_env_file"]), answers_path(root)]:
+            if not os.path.isfile(f):
+                continue
+            rel = repo_rel(root, f)
+            for n, line in enumerate(read_text(f)[0].split("\n"), 1):
+                m = up_rx.search(line)
+                if m and (rel, m.group(0)) not in up_seen:
+                    up_seen.add((rel, m.group(0)))
+                    res.append(("WARN", "user-path", "%s:%d holds a user-level absolute path (%s...) - write it as "
+                                "$HOME/... or through a variable; shared EDA-root paths may stay absolute (CLAUDE.md Conventions)"
+                                % (rel, n, m.group(0))))
         if ans.get("lsf_enable") == "TRUE":
             for k in ("lsf_queue", "lsf_hosts_file"):
                 if k in a["deferred"] or not ans.get(k):

@@ -160,10 +160,10 @@ Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge
 | add-test-case *(ask Claude)* | scaffold test + sequence + JSON entry |
 | `/conv-report` | oEDA vs VCS convergence report |
 | `/doctor prompt-audit [docs/]` | check instruction files / docs for stale or conflicting text |
-| `python script/new_project/new_project.py status` | which project values are set, deferred, pending |
-| `python script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |
-| `python script/new_project/new_project.py audit` | framework repo only: run before committing a framework change |
-| `python .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
+| `python3 script/new_project/new_project.py status` | which project values are set, deferred, pending |
+| `python3 script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |
+| `python3 script/new_project/new_project.py audit` | framework repo only: run before committing a framework change |
+| `python3 .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
 | `python3 script/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
 
 ## 8. Rules of thumb
@@ -190,7 +190,7 @@ flowchart LR
 
 ## 9. Maintaining the framework (framework repo)
 
-- Change generators, flow scripts, `new_project`, hooks or instruction files in the framework repo, then run `python script/new_project/new_project.py audit` (every file classified in `manifest.txt`, no module names in carried text, doc map and value registry complete) before committing.
+- Change generators, flow scripts, `new_project`, hooks or instruction files in the framework repo, then run `python3 script/new_project/new_project.py audit` (every file classified in `manifest.txt`, no module names in carried text, doc map and value registry complete) before committing.
 - A new project-level value is registered in `script/new_project/vars.json` in the same change (`.claude/rules/maintenance.md` R7) — otherwise `/new-project` never asks for it.
 - Smoke-test on the **local test fixture** — a chip environment kept on disk but never committed (`.git/info/exclude`); how to regenerate or restore it: `docs/memory/arch_memory.md` §0.
 - Projects take the change with `/new-project sync`; module-private files they already generated are migrated by hand.
@@ -225,7 +225,7 @@ flowchart LR
 | `[path_guard] BLOCKED … design database` | doc mode: the agent must file an RTL ACCESS REQUEST; the leader asks you |
 | `[path_guard] BLOCKED … permission mode 'auto'` | switch to default mode (Shift+Tab) to approve source-of-truth edits, then re-dispatch |
 | oEDA compile fails after a regeneration | check `git diff` on assembly files; template escapes (`\\n`) in `gen_uvm_env.py` |
-| Edited a hook | run `python .claude/hooks/test_path_guard.py` before committing |
+| Edited a hook | run `python3 .claude/hooks/test_path_guard.py` before committing |
 | `<file>.fw-new` after a sync | a framework change collided with a local edit: compare (`git diff --no-index <file> <file>.fw-new`), merge by hand, delete the `.fw-new` |
 | Project bootstrapped before sync existed | ask Claude to follow the *Sync mode* section of `<framework-repo>/verify/.claude/skills/new-project/SKILL.md` (the project's own copy has none until the first sync) |
-| `bootstrap: the framework audit failed` | in the source repo run `python script/new_project/new_project.py audit` and fix each FAIL (classify the file in `manifest.txt`, reword a module name, add a doc-map row, register the value in `vars.json`) |
+| `bootstrap: the framework audit failed` | in the source repo run `python3 script/new_project/new_project.py audit` and fix each FAIL (classify the file in `manifest.txt`, reword a module name, add a doc-map row, register the value in `vars.json`) |
