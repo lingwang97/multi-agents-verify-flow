@@ -84,7 +84,7 @@ Retrieval entry point: **look up this table first** to find the canonical home o
 | `.claude/agents/*.md` | each agent | charter: role/flow/inline constraints/report format (enforcement subset of the canons) |
 | `.claude/skills/` (add-test-case, conv-report, new-verification, new-project) | skills | ops manuals, the new-chip setup and **the intake canon** (`new-verification`) (open gaps: arch_memory §2) |
 | `script/new_project/` | leader | new-chip bootstrap: `manifest.txt` (carry/reset/regen/state/exclude classification of every tracked file), `vars.json` (registry of every project value), `new_project.py` (+ `scan`: design-source suggestions, `check --lint`; `audit`: framework self-check - manifest/module-name/doc-map/registry coverage; `resync`: pull a newer framework into a project) and `bootstrap.sh`, `answers.json` (this project's recorded values) |
-| `docs/features/sys_function_splits.md` | spec2json | level-partition plan (project state: generated per project by stage 1, never carried by the framework) |
+| `docs/features/sys_function_splits.md` | spec2json | level-partition plan + per-level env-structure diagrams (`config_view.py --env-svg`, derived from the config) (project state: generated per project by stage 1, never carried by the framework) |
 | `docs/reports/` | reports | verification campaign reports (`report_template.md` outline + conventions; one per campaign, append-only; leader compiles from agent outputs) |
 | `deliver_bridge/README.md` | interface | design↔verification directory conventions |
 

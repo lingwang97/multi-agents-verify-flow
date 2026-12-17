@@ -16,11 +16,11 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 - **Why:** a hard-coded module list goes stale on any rename (the script then rejects the module), and a bootstrapped chip would inherit the previous chip's module names in every instruction file.
 - **Check:** `python3 .claude/skills/add-test-case/add_test_case.py --module <new> ...` is accepted right after `--guvc`; `grep` for the module names over the instruction files finds nothing.
 
-### R2. Adding or removing a module → update the state documents
-- **Rule:** in the same change, update the module table in arch_memory §0, the open-gap list in §2 and `docs/modules/<mod>.md` (create it for a new module when DUT facts exist; remove it with the module).
+### R2. Adding or removing a module or subsystem → update the state documents
+- **Rule:** in the same change, update the module table in arch_memory §0, the open-gap list in §2 and `docs/modules/<mod>.md` (create it for a new module when DUT facts exist; remove it with the module). A subsystem add/remove changes the module table's level column the same way (the subsystem's name and members), and `--prune` must be run when one is removed.
 - **Why:** these hold the per-module state every agent reads first; stale rows mislead tooling and people.
 - **Automatic reminder:** the `arch_memory_check.sh` hook (triggers and state: ops §6) injects a once-per-state reminder when the module-defining files change; nothing is edited until the user confirms.
-- **Check:** re-verify arch §2 whenever RAL, adapters, block-level flow or JSON placeholders change.
+- **Check:** re-verify arch §2 whenever RAL, adapters, block-level flow, subsystem level or JSON placeholders change.
 
 ### R3. Prefer the skill over hand-writing leaf test cases
 - New leaf tests/seqs/JSON entries are scaffolded with the add-test-case skill, then the `body()` TODO is filled in - canon CLAUDE.md "Test cases"; usage, naming (`--function <fp>_block` style) and `--macro-opt` behaviour live in the skill and its manual; per-module naming conventions in `docs/modules/<mod>.md`. dev_agent enforces this (charter).

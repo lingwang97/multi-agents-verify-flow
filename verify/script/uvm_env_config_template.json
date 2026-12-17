@@ -5,5 +5,6 @@
   "env_name": "top",
   "has_top_if_cfg": true,
   "enable_ral": true,
+  "subsystems": [],
   "modules": []
 }

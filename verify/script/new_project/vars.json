@@ -355,6 +355,16 @@
       "validate": "^(true|false)$"
     },
     {
+      "id": "subsystems",
+      "stage": "verification",
+      "phase": 2,
+      "kind": "json_field",
+      "owner": "spec2json",
+      "file": "script/uvm_env_config_template.json",
+      "key": "subsystems",
+      "prompt": "Subsystem level: config 'subsystems' entries [{name, members, drive, desc}] - drive lists the members whose UVC drives the subsystem boundary (default: all members). spec2json proposes them with the config and writes the file; check compares."
+    },
+    {
       "id": "reg_table",
       "stage": "verification",
       "phase": 3,

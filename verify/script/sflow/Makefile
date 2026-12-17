@@ -47,10 +47,19 @@ endif
 #######################################################################################################
 
 ### If **_BLOCK_TEST is defined, it is a module level validation environment,
-ifeq ($(findstring BLOCK_TEST, $(VCS_MACRO_OPT)),)
-else
+ifneq ($(findstring BLOCK_TEST, $(VCS_MACRO_OPT)),)
 	block_env = 1
 endif
+### If **_SUBSYS_TEST is defined, it is a subsystem-level validation environment.
+### It shares the block_env branches below (tb-relative filelists, RTL source lists,
+### register init +vcs+initreg+random); only the filelist derivation differs.
+ifneq ($(findstring SUBSYS_TEST, $(VCS_MACRO_OPT)),)
+	block_env = 1
+	sub_env = 1
+endif
+
+### DPO design tag level prefix (block vs subsystem)
+lvl_tag = $(if $(sub_env),subsys,block)
 
 
 ### This is for array debug-pli access,add define DEBUG_ALL
@@ -106,11 +115,11 @@ ifeq ($(gpls_en),1)
 			designTag = gpls_btc_jamlink_$(mudue_name)$(dpo_sub_name)$(add_realcore)
 		endif
 	else
-		designTag = gpls_block_$(mudue_name)$(dpo_sub_name)$(add_realcore)
+		designTag = gpls_$(lvl_tag)_$(mudue_name)$(dpo_sub_name)$(add_realcore)
 	endif
 else
 	ifeq ($(block_env),)
-		ifeq ($(jamlink_contains),)	
+		ifeq ($(jamlink_contains),)
 			ifeq ($(uart_contains),)
 				designTag = btc_jls_$(mudue_name)$(dpo_sub_name)$(add_realcore)
 			else
@@ -120,7 +129,7 @@ else
 			designTag = btc_jamlink_$(mudue_name)$(dpo_sub_name)$(add_realcore)
 		endif
 	else
-		designTag = block_$(mudue_name)$(dpo_sub_name)$(add_realcore)
+		designTag = $(lvl_tag)_$(mudue_name)$(dpo_sub_name)$(add_realcore)
 	endif
 endif
 
@@ -483,17 +492,26 @@ ifeq ($(block_env),)
 	#system env
 	uvm_file_lst = -f $(dataBasePath)/verify/tb_top/filelist/uvm.f
 else
-	#block env: <MOD>_BLOCK_TEST selects tb_top/filelist/uvm_blk_<mod>.f (no per-module branch needed)
+	#block/subsys env: <MOD>_BLOCK_TEST selects tb_top/filelist/uvm_blk_<mod>.f,
+	#<SS>_SUBSYS_TEST selects tb_top/filelist/uvm_subsys_<ss>.f (no per-level branch needed)
 	#the list line quotes VCS_MACRO_OPT ('+define+...'): strip the quotes before splitting,
 	#or a trailing <MOD>_BLOCK_TEST' would not match
 	blk_macros := $(subst ',,$(subst ",,$(VCS_MACRO_OPT)))
-	blk_token := $(firstword $(filter %_BLOCK_TEST,$(subst +, ,$(blk_macros))))
-	blk_mod   := $(shell echo $(blk_token) | sed 's/_BLOCK_TEST$$//' | tr 'A-Z' 'a-z')
-	blk_f     := $(dataBasePath)/verify/tb_top/filelist/uvm_blk_$(blk_mod).f
-	ifneq ($(wildcard $(blk_f)),)
-		uvm_file_lst = -f $(blk_f)
+	blk_token  := $(firstword $(filter %_BLOCK_TEST,$(subst +, ,$(blk_macros))))
+	sub_token  := $(firstword $(filter %_SUBSYS_TEST,$(subst +, ,$(blk_macros))))
+	ifneq ($(blk_token),)
+		blk_mod := $(shell echo $(blk_token) | sed 's/_BLOCK_TEST$$//' | tr 'A-Z' 'a-z')
+		tbsv_f  := $(dataBasePath)/verify/tb_top/filelist/uvm_blk_$(blk_mod).f
+	else ifneq ($(sub_token),)
+		sub_ss  := $(shell echo $(sub_token) | sed 's/_SUBSYS_TEST$$//' | tr 'A-Z' 'a-z')
+		tbsv_f  := $(dataBasePath)/verify/tb_top/filelist/uvm_subsys_$(sub_ss).f
 	else
-  $(error block-level filelist not found for $(blk_token): $(blk_f))
+	  $(error block/subsys env set but no *_BLOCK_TEST/*_SUBSYS_TEST token in VCS_MACRO_OPT)
+	endif
+	ifneq ($(wildcard $(tbsv_f)),)
+		uvm_file_lst = -f $(tbsv_f)
+	else
+  $(error block/subsys-level filelist not found for $(blk_token)$(sub_token): $(tbsv_f))
 	endif
 endif
 
@@ -535,6 +553,7 @@ debug:
 	@echo "VCS_MACRO_OPT:"$(VCS_MACRO_OPT)
 	@echo "VCS_MACRO_OPT_LIST:" $(VCS_MACRO_OPT_LIST)
 	@echo "block_env:" $(block_env)
+	@echo "sub_env:" $(sub_env)
 	@echo "================= VAR VALUE END ==================================="
 echo_hostname:
 	echo $HOSTNAME > ./hostname

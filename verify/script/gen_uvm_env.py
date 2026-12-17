@@ -1387,6 +1387,560 @@ endclass : {name}_smoke_block_test
 
 '''
 
+def get_subsys_base_seq_template():
+    """<ss>_subsys_base_seq.sv - the N-member counterpart of the block base seq:
+    per-member vif/cfg fetch, no env fetch, chip RAL handle when the subsystem
+    uses RAL (top enable_ral AND at least one member enable_ral)."""
+    return '''import uvm_pkg::*;
+import global_pkg::*;
+class {ss}_subsys_base_seq extends uvm_sequence;
+
+    // Virtual interface declarations
+{vif_declarations}
+    // Other virtual interface declarations
+
+    // Config declarations
+{cfg_declarations}
+    // Other declarations
+    uvm_table_printer _printer;
+
+    {seq_ral_decl}
+
+
+    `uvm_object_utils({ss}_subsys_base_seq)
+
+   //////////////////////////////////////////////////////////////
+   // Used To "New" The Class
+   //////////////////////////////////////////////////////////////
+    function new(string name="{ss}_subsys_base_seq");
+        super.new(name);
+        _printer = new();
+
+    endfunction : new
+
+    virtual task pre_body();
+        super.pre_body();
+
+{vif_get}
+        // Get other vitual interface
+
+{cfg_get}
+        // Get other cfg
+
+        {seq_ral_fetch}
+
+    endtask
+
+    virtual task body();
+        // super.body();
+        `uvm_info(get_type_name(), "Starting {ss}_subsys_base_seq", UVM_MEDIUM)
+
+    endtask
+
+    virtual task post_body();
+        // super.post_body();
+        `uvm_info(get_type_name(), "{ss}_subsys_base_seq end", UVM_MEDIUM)
+
+    endtask
+
+    //*************************************************
+    //**  DEFINE YOUR {ss_upper} COMMON TASKS AND FUNCTIONS   **
+    //*************************************************
+
+
+endclass: {ss}_subsys_base_seq
+
+/*  ====================================================================================  */
+//  All {ss} subsystem sequence classes must inherit from the base class {ss}_subsys_base_seq
+/*  ====================================================================================  */
+
+class {ss}_smoke_subsys_seq extends {ss}_subsys_base_seq;
+    `uvm_object_utils({ss}_smoke_subsys_seq)
+
+    function new(string name="{ss}_smoke_subsys_seq");
+        super.new(name);
+    endfunction : new
+
+    task pre_body();
+            super.pre_body();
+    endtask
+
+    task body();
+        super.body();
+        `uvm_info(get_type_name(), "{ss}_smoke_subsys_seq start", UVM_MEDIUM);
+
+        `uvm_info(get_type_name(), "{ss}_smoke_subsys_seq end", UVM_MEDIUM);
+
+    endtask
+
+    task post_body();
+        super.post_body();
+    endtask
+
+endclass
+
+
+'''
+
+
+def get_subsys_base_test_template():
+    """<ss>_subsys_base_test.sv - the N-member counterpart of get_block_base_test_template():
+    creates the member <mod>_envs directly (no top_env at subsystem level), sets
+    drv_is_active per the subsystem drive map (drive members = UVM_ACTIVE, the others stay
+    monitor-only) and wires the member adapters onto the ONE chip RAL model. The
+    member-agnostic check-setting functions are reused verbatim from the block template
+    (only the class prefix differs), so the toggle behaviour cannot drift between the two."""
+    blk = get_block_base_test_template()
+    _pre, _smoke = blk.split("//  All {name} block test classes must inherit from the base class {name}_block_base_test", 1)
+    # slice the member-agnostic check-setting IMPLEMENTATIONS (set_enable + the five
+    # set_*_enable wrappers). Anchor on the implementation signature, not the comment
+    # (the comment also appears in the class body's extern-declaration section).
+    _head, set_fns = _pre.split("function void {name}_block_base_test::set_enable(input string   array_name,", 1)
+    set_fns = ("function void {ss}_subsys_base_test::set_enable(input string   array_name," + set_fns)
+    set_fns = set_fns.replace("{name}_block_base_test", "{ss}_subsys_base_test").rstrip()
+    return '''import "DPI-C" function int wallclock();
+import global_pkg::*;
+class {ss}_subsys_base_test extends uvm_test;
+
+    int unsigned start_time_int;
+    int unsigned end_time_int;
+    string start_time_str;
+    string end_time_str;
+
+    // member environments (created directly - no top_env at subsystem level)
+{env_declarations}
+    {ral_handle}
+{adapter_decls}
+
+    // Virtual interface declarations
+{vif_declarations}
+    // Other virtual interface declarations
+
+    // Config declarations
+{cfg_declarations}
+
+    // randomize declarations
+{randomize_declarations}
+
+    // cfg override declarations
+{cfg_override_declarations}
+
+    // global check setting function
+    extern virtual function void set_enable(input string   array_name,input string   index_name,input on_off_t enable,input string event_bind="DEFAULT");
+    extern virtual function void set_mon_checks_enable( input string   name, input on_off_t enable,input string   event_bind="DEFAULT");
+    extern virtual function void set_sb_checks_enable(input string   name, input on_off_t enable,input string   event_bind="DEFAULT");
+    extern virtual function void set_if_checks_enable(input string   name, input on_off_t enable,input string   event_bind="DEFAULT");
+    extern virtual function void set_mon_cov_enable(input string   name, input on_off_t enable,input string   event_bind="DEFAULT");
+    extern virtual function void set_if_cov_enable(input string   name, input on_off_t enable,input string   event_bind="DEFAULT");
+    // *******************************************************************
+    // *******User's Function and Task Declarations: *********************
+    // *******************************************************************
+
+    // automation macro
+    `uvm_component_utils_begin({ss}_subsys_base_test)
+    `uvm_component_utils_end
+
+    // constructor
+    function new(string name = "{ss}_subsys_base_test",uvm_component parent);
+        super.new(name,parent);
+    endfunction : new
+
+
+    virtual function void build_phase(uvm_phase phase);
+        super.build_phase(phase);
+
+        // Enable transaction recording for everything
+        // Change your recording cfg depend on test scenario
+        uvm_config_db#(int)::set(this, "*", "recording_detail" , UVM_FULL); //UVM_NONE,UVM_LOW,UVM_MEDIUM,UVM_FULL
+
+        // Create the member test environments: drive members get UVM_ACTIVE (their UVC
+        // drives the subsystem boundary), the others stay monitor-only (passive) - they
+        // are driven through the subsystem-internal interconnect, a second driver on
+        // their interface would conflict
+        `uvm_info(get_type_name(),"****** Creating member env classes ******",UVM_LOW);
+{env_creates}
+
+        // Create all member config objects
+{cfg_creates}
+
+{adapter_creates}
+
+        // Get all virtual interfaces
+        `uvm_info(get_type_name(),"****** Getting All the virtual interface ******",UVM_LOW);
+{vif_gets}
+
+        start_time_int = wallclock();
+
+        {ral_build}
+
+
+    endfunction : build_phase
+
+    virtual function void connect_phase(uvm_phase phase);
+        super.connect_phase(phase);
+        //set regmodel prediction
+{adapter_connects}
+        {ral_predict}
+
+    endfunction : connect_phase
+
+    virtual function void end_of_elaboration_phase(uvm_phase phase);
+        super.end_of_elaboration_phase(phase);
+        // Prints the topology.
+        uvm_top.print_topology();
+    endfunction: end_of_elaboration_phase
+
+    virtual function void start_of_simulation_phase(uvm_phase phase);
+        super.start_of_simulation_phase(phase);
+        // randomize all member base cfg
+{randomize_calls}
+    endfunction: start_of_simulation_phase
+
+    virtual task pre_reset_phase(uvm_phase phase);
+        super.pre_reset_phase(phase);
+        `uvm_info(get_type_name(), "Starting pre_reset_phase phase", UVM_MEDIUM);
+        //setting your prepare reset cfg here
+
+    endtask : pre_reset_phase
+
+    virtual task reset_phase(uvm_phase phase);
+        super.reset_phase(phase);
+        `uvm_info(get_type_name(), "Starting reset_phase phase", UVM_MEDIUM);
+        //setting your rst operation here
+        begin
+            phase.raise_objection(this);
+            //uvm_hdl_deposit("tb_top.RST",1);
+            `uvm_info(get_type_name(),"tb reset triggered...",UVM_MEDIUM);
+            phase.drop_objection(this);
+        end
+    endtask : reset_phase
+
+    virtual task post_reset_phase(uvm_phase phase);
+        super.post_reset_phase(phase);
+        `uvm_info(get_type_name(), "Starting post_reset_phase phase", UVM_MEDIUM);
+        //setting your post reset cfg here
+
+    endtask : post_reset_phase
+
+    virtual task pre_configure_phase(uvm_phase phase);
+        super.pre_configure_phase(phase);
+        `uvm_info(get_type_name(), "Starting pre_configure_phase phase", UVM_MEDIUM);
+        //setting your reg init cfg and warming up cfg here
+
+    endtask : pre_configure_phase
+
+    virtual task configure_phase(uvm_phase phase);
+        super.configure_phase(phase);
+        `uvm_info(get_type_name(), "Starting configure_phase phase", UVM_MEDIUM);
+        //setting your reg init cfg and warming up cfg here
+        begin
+            //init_normal_seq init_seq;
+            phase.raise_objection(this);
+            //init_seq = init_normal_seq::type_id::create("init_seq");
+            //init_seq.start(<member>_env_h.vseqr_h);
+            phase.drop_objection(this);
+        end
+
+    endtask : configure_phase
+
+    virtual task post_configure_phase(uvm_phase phase);
+        super.post_configure_phase(phase);
+        `uvm_info(get_type_name(), "Starting post_configure_phase phase", UVM_MEDIUM);
+        //setting your reg init cfg and warming up cfg here
+        begin
+          phase.raise_objection(this);
+          //uvm_hdl_deposit("tb_top.RST",0);   //need to be updated
+          `uvm_info(get_type_name(),"release tb reset...",UVM_MEDIUM);
+          #1000ns;
+          phase.drop_objection(this);
+        end
+    endtask : post_configure_phase
+
+
+    virtual task pre_main_phase(uvm_phase phase);
+        super.pre_main_phase(phase);
+        `uvm_info(get_type_name(), "Starting pre_main_phase phase", UVM_MEDIUM);
+        //main operation
+    endtask : pre_main_phase
+
+    virtual task main_phase(uvm_phase phase);
+        super.main_phase(phase);
+        `uvm_info(get_type_name(), "Starting main_phase phase", UVM_MEDIUM);
+        //main operation
+
+    endtask : main_phase
+
+    virtual task post_main_phase(uvm_phase phase);
+        super.post_main_phase(phase);
+        `uvm_info(get_type_name(), "Starting post_main_phase phase", UVM_MEDIUM);
+        //main operation
+
+    endtask : post_main_phase
+
+    virtual task pre_shutdown_phase(uvm_phase phase);
+        super.pre_shutdown_phase(phase);
+        `uvm_info(get_type_name(), "Starting pre_shutdown_phase phase", UVM_MEDIUM);
+        // setting power off cfg here
+
+    endtask : pre_shutdown_phase
+
+    virtual task shutdown_phase(uvm_phase phase);
+        super.shutdown_phase(phase);
+        `uvm_info(get_type_name(), "Starting shutdown_phase phase", UVM_MEDIUM);
+        // setting power off cfg here
+
+    endtask : shutdown_phase
+
+    virtual task post_shutdown_phase(uvm_phase phase);
+        super.post_shutdown_phase(phase);
+        `uvm_info(get_type_name(), "Starting post_shutdown_phase phase", UVM_MEDIUM);
+        // setting power off cfg here
+
+    endtask : post_shutdown_phase
+
+    virtual task run_phase(uvm_phase phase);
+        super.run_phase(phase);
+    	phase.raise_objection(this);
+
+    	phase.drop_objection(this);
+    endtask : run_phase
+
+
+
+    virtual function void extract_phase( uvm_phase phase );
+        super.extract_phase(phase);
+
+    endfunction : extract_phase
+
+    virtual function void check_phase( uvm_phase phase );
+        super.check_phase(phase);
+
+    endfunction : check_phase
+
+    virtual function void report_phase( uvm_phase phase );
+        super.report_phase(phase);
+        end_time_int = wallclock();
+        $display(">>>>>>>>>>>>>>>>>>>>>>>> %s Runned %d Hours<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",get_type_name(), end_time_int-start_time_int);
+    endfunction : report_phase
+
+    virtual function void final_phase( uvm_phase phase );
+        super.final_phase(phase);
+
+    endfunction : final_phase
+
+endclass : {ss}_subsys_base_test
+
+
+// Randomization functions
+
+{randomize_functions}
+
+// cfg override function
+
+{cfg_override_functions}
+
+// global check setting function
+''' + set_fns + '''
+
+/*  ====================================================================================  */
+//  All {ss} subsystem test classes must inherit from the base class {ss}_subsys_base_test
+/*  ====================================================================================  */
+
+
+
+class {ss}_smoke_subsys_test extends {ss}_subsys_base_test;
+
+    string report_id = "{ss}_smoke_subsys_test";
+    // automation macro
+    `uvm_component_utils_begin({ss}_smoke_subsys_test)
+    `uvm_component_utils_end
+
+    // constructor
+    function new(string name = "{ss}_smoke_subsys_test",uvm_component parent);
+        super.new(name,parent);
+    endfunction : new
+
+    virtual function void build_phase(uvm_phase phase);
+        begin
+            super.build_phase(phase);
+        end
+    endfunction: build_phase
+
+    virtual function void start_of_simulation_phase(uvm_phase phase);
+        super.start_of_simulation_phase(phase);
+        //eg.
+        //set_if_checks_enable(.name("<member>_if"),.enable(OFF));
+        //set_if_cov_enable(.name("<member>_if"),.enable(OFF));
+        //set_mon_checks_enable(.name("<member>_monitor_h"),.enable(OFF));
+        //set_mon_cov_enable(.name("<member>_monitor_h"),.enable(OFF));
+        //set_sb_checks_enable(.name("<member>_scoreboard_h"),.enable(OFF));
+
+    endfunction: start_of_simulation_phase
+
+    task main_phase(uvm_phase phase);
+
+        {ss}_smoke_subsys_seq   seq;
+        phase.raise_objection(this);
+        seq = {ss}_smoke_subsys_seq::type_id::create("{ss}_smoke_subsys_seq");
+        seq.start({smoke_seqr});
+        phase.drop_objection(this);
+
+    endtask
+
+endclass : {ss}_smoke_subsys_test
+
+
+
+'''
+
+
+def get_tb_top_subsys_template():
+    """tb_top_<ss>.sv skeleton - the N-member counterpart of get_tb_top_blk(): one
+    interface instance + vif/config_db publication per member (ONE initial block,
+    oEDA ordering rule), shared tb_clk, per-member if_conn include, DUT instance
+    is hand work like on the block and system levels."""
+    return '''//==============================================
+//=====subsystem-level Tb for {ss}  ============
+//==============================================
+
+`timescale 1ns/1ps
+module tb_top();
+    import uvm_pkg::*;
+    `include "uvm_macros.svh"
+
+    // import tb-relative pkg
+
+
+    // import dut-relative pkg
+
+
+    // include tb-relative file
+    `include "dump_wave.sv"
+
+    // Interface instance and initialization: the vif assignment and the config_db
+    // publication share ONE initial block (no ordering guarantee between initial blocks)
+{if_instances}
+{vif_declares}
+    initial begin
+{vif_inits}
+{vif_sets}
+    end
+
+    // Setting time display format
+    initial begin
+        $timeformat(-9, 3, "ns", 10);
+    end
+
+    // Clock and reset: reset asserted from time 0 and held for 20 clocks (placeholder:
+    // the subsystem's real clock/reset scheme is hand work, like the DUT instance)
+    logic tb_clk;
+    initial begin
+        tb_clk = 1'b0;
+        forever #5 tb_clk = ~tb_clk;
+    end
+{clk_assigns}
+    initial begin
+{rst_sets}
+        repeat (20) @(posedge tb_clk);
+{rst_clears}
+    end
+
+    // DUT <-> interface signal connection (intf/, RTL or gate/post-layout variant),
+    // one include per member: declares the dut_* nets the DUT instance below binds to
+    // - keep it BEFORE the DUT
+{if_conn_includes}
+
+    // DUT instance (hand work): instantiate the SUBSYSTEM DUT and wire its boundary
+    // ports to the dut_* nets of the member if_conn files, e.g.
+    //   <ss_dut> u_<ss_dut> (.CLK(dut_clk), .RST_N(dut_rst_n), ...);
+    // Gray-box taps (if_conn Part 2) refer to tb_top.<path inside the subsystem DUT>.
+
+
+    // Setting UPF initial config
+
+
+    `ifndef OPEN_EDA
+        // Program  < sdf_annotate >  instantiation
+        sdf_annotate sdf_annotate();
+    `endif
+
+    initial begin run_test(""); end
+
+endmodule
+
+`ifndef OPEN_EDA
+//***************************************************************************
+//******* Program  < sdf_annotate >  is used for annotate sdf file.  ********
+//***************************************************************************
+program sdf_annotate;
+    `include "tb_sdf.sv"
+endprogram
+`endif
+
+// Other Component Module
+
+
+// include dut-relative file
+
+'''
+
+
+def get_subsys_uvm_f():
+    """tb_top/filelist/uvm_subsys_<ss>.f - the subsystem counterpart of the block
+    filelist: base pkgs, one member uvc script/uvm.f per member, the subsystem
+    base seq/test pair and the subsystem tb top source list."""
+    return '''//----------------------------------------------------------------------------------------
+// Place Subsystem Uvm-base Env Filelist Here
+//----------------------------------------------------------------------------------------
+
+// --------------BASE FILE Start--------------------
+../../../verify/utils/global_pkg.sv
+{flist_ral}
+
+../../../verify/utils/base_uvc/base_uvc_pkg.sv
+
+// --------------BASE FILE End----------------------
+
+
+// --------------MEMBER UVC Start--------------------
+{member_uvm_f}
+// --------------MEMBER UVC End----------------------
+
+../../../verify/seq/{ss}_subsys_base_seq.sv
+../../../verify/test/{ss}_subsys_base_test.sv
+
+-f ../../../verify/tb_top/filelist/tb_top_{ss}.f
+
+
+'''
+
+
+def get_subsys_mjson_template():
+    """json/case/<ss>.json - the subsystem counterpart of the module case file:
+    one inert smoke case carrying the +<SS>_SUBSYS_TEST macro (the token both flows
+    derive the uvm_subsys_<ss>.f filelist from)."""
+    return '''{{
+    "name":"{ss}",
+    "COMMON_VCS_MACRO_OPT":"+COM_DEFINE1+COM_DEFINE2",
+    "tests":
+    {{
+    "{ss}_smoke_subsys_test":
+        {{
+            "stage1":"true",
+			"stage2":"false",
+			"smoke":"true",
+			"full":"true",
+			"codecoverage":"true",
+			"iteration":"1",
+			"UVM_TESTNAME":"{ss}_smoke_subsys_test",
+			"VCS_MACRO_OPT":"+{ss_upper}_SUBSYS_TEST+DEFINE1+DEFINE2+DEFINE3=100",
+			"VCS_PLUSARGS_OPT":"+PLUSARGS1+PLUSARG2"
+        }}
+	}}
+}}
+'''
+
+
 def get_top_env_template():
     return '''`ifndef __{env_name_upper}_ENV__SVH__
 `define __{env_name_upper}_ENV__SVH__
@@ -2432,6 +2986,48 @@ def generate_tb_top(config, output_dir):
             content=content.format(module_name=ls, **get_block_test_ral_snippets(ral_map.get(ls, True)))
             write_new(os.path.join(filelist, 'uvm_blk_'+ls+'.f'), content)
 
+    # subsystem tb tops + filelists (module-private, generated once; member if_conn
+    # files are reused, the subsystem DUT instance is hand work like everywhere)
+    mods_by_name = {m['name'].lower(): m for m in modules}
+    top_ral = bool(config.get('enable_ral', True))
+    for ss in subsystem_facts(config):
+        ss_name = ss['name']
+        members = [mods_by_name[m] for m in ss['members']]
+        sub_ral = top_ral and any(m.get('enable_ral', True) for m in members)
+        if_instances, vif_declares, vif_inits, vif_sets = [], [], [], []
+        clk_assigns, rst_sets, rst_clears, if_conn_includes = [], [], [], []
+        for m in members:
+            mn = m['name'].lower()
+            if_instances.append(f"    {mn}_if            {mn}_pif();")
+            vif_declares.append(f"    virtual  {mn}_if   {mn}_vif;")
+            vif_inits.append(f"        {mn}_vif = {mn}_pif;")
+            vif_sets.append(f"        uvm_config_db#(virtual interface {mn}_if)::set(uvm_root::get(),\"*\",\"{mn}_vif\", {mn}_vif);")
+            clk_assigns.append(f"    assign {mn}_pif.clk = tb_clk;")
+            rst_sets.append(f"        {mn}_pif.rst = 1'b1;")
+            rst_clears.append(f"        {mn}_pif.rst = 1'b0;")
+            if_conn_includes += ["    `ifndef GPL_SIM", f"        `include \"{mn}_if_conn.sv\"", "    `else",
+                                 f"        `include \"{mn}_if_conn_gpls.sv\"", "    `endif", ""]
+        content = get_tb_top_subsys_template().format(
+            ss=ss_name,
+            if_instances='\n'.join(if_instances),
+            vif_declares='\n'.join(vif_declares),
+            vif_inits='\n'.join(vif_inits),
+            vif_sets='\n'.join(vif_sets),
+            clk_assigns='\n'.join(clk_assigns),
+            rst_sets='\n'.join(rst_sets),
+            rst_clears='\n'.join(rst_clears),
+            if_conn_includes='\n'.join(if_conn_includes).rstrip())
+        write_new(os.path.join(tb_top_dir, 'tb_top_'+ss_name+'.sv'), content)
+
+        content = f_template.format(pid=ss_name)
+        write_new(os.path.join(filelist, 'tb_top_'+ss_name+'.f'), content)
+        member_uvm_f = [f"-f ../../../verify/uvc/{m['name'].lower()}/script/uvm.f" for m in members]
+        content = get_subsys_uvm_f().format(
+            ss=ss_name,
+            member_uvm_f='\n'.join(member_uvm_f),
+            **get_block_test_ral_snippets(sub_ral))
+        write_new(os.path.join(filelist, 'uvm_subsys_'+ss_name+'.f'), content)
+
     rtl_file_lst = get_rtl_file_lst()
 
     for ls in ["rtl_file_lst","gate_file_lst","ip_file_lst","gate_ip_file_lst"]:
@@ -2557,13 +3153,13 @@ def generate_testjson(config, output_dir):
     mjson_template=get_mjson_template()
     
     modules = config.get('modules', [])
+    # module.json's "modules" map drives wsim/testjson2lst case selection (-m, -c, groups);
+    # subsystem case files join the same map, so every regression entry point works unchanged
+    entries = [m['name'].lower() for m in modules] + [ss['name'] for ss in subsystem_facts(config)]
     module_list=[]
-    for module in modules:
-        module_name = module['name'].lower()
-        if(module==modules[-1]):
-            module_list.append(f"        \"{module_name}\":\"case/{module_name}.json\"")
-        else:
-            module_list.append(f"        \"{module_name}\":\"case/{module_name}.json\",")
+    for idx, nm in enumerate(entries):
+        sep = "" if idx == len(entries) - 1 else ","
+        module_list.append(f"        \"{nm}\":\"case/{nm}.json\"{sep}")
 
     #print('\n'.join(module_list))
     content=testjson_template.format(modulelst='\n'.join(module_list))
@@ -2584,8 +3180,13 @@ def generate_testjson(config, output_dir):
 
     for module in modules:
         module_name = module['name'].lower()
-        fname=module_name+".json"    
+        fname=module_name+".json"
         mcontent=mjson_template.format(module_name=module_name,module_name_upper=module_name.upper())
+        write_new(os.path.join(module_dir,fname), mcontent)
+
+    for ss in subsystem_facts(config):
+        fname=ss['name']+".json"
+        mcontent=get_subsys_mjson_template().format(ss=ss['name'], ss_upper=ss['name'].upper())
         write_new(os.path.join(module_dir,fname), mcontent)
 
 
@@ -2737,13 +3338,47 @@ def generate_base_sequence(config, output_dir):
     for module in modules:
         module_name = module['name'].lower()
         has_tb_top = module['has_tb_top']
-        if(has_tb_top): 
+        if(has_tb_top):
             ltemplate=get_block_base_sequence_template()
             content = ltemplate.format(name=module_name,name_upper=module_name.upper(),
                                        **get_block_test_ral_snippets(module.get('enable_ral', True)))
 
             filepath = os.path.join(seq_dir, module_name+'_block_base_seq.sv')
             write_new(filepath, content)
+
+    # add subsystem base seqs (per-member vif/cfg fetch, chip RAL when any member uses it)
+    mods_by_name = {m['name'].lower(): m for m in modules}
+    top_ral = bool(config.get('enable_ral', True))
+    for ss in subsystem_facts(config):
+        members = [mods_by_name[m] for m in ss['members']]
+        sub_ral = top_ral and any(m.get('enable_ral', True) for m in members)
+        vif_declarations, vif_get, cfg_declarations, cfg_get = [], [], [], []
+        for m in members:
+            mn = m['name'].lower()
+            if m.get('has_interface', True):
+                vif_declarations.append(f"    virtual interface {mn}_if {mn}_vif;")
+                vif_get.append(f"        if (!uvm_config_db #(virtual interface {mn}_if)::get(m_sequencer, \"\",\"{mn}_vif\", {mn}_vif))")
+                vif_get.append(f"            `uvm_error(\"{mn.upper()}_VIF:ERROR\", \"VIF {mn}_vif is missing from config_db\")")
+            if m.get('has_config', True):
+                cfg_declarations.append(f"    {mn}_pkg::{mn}_base_cfg {mn}_cfg_h;")
+                cfg_declarations += ["`ifdef OPEN_EDA", f"    typedef {mn}_pkg::{mn}_base_cfg {mn}_cfg_t;   // oEDA: no pkg-scoped type as a class-parameter argument", "`endif"]
+                cfg_get += ["`ifdef OPEN_EDA",
+                            f"        if (!uvm_config_db #({mn}_cfg_t)::get(m_sequencer, \"\", \"{mn}_cfg\", {mn}_cfg_h))begin",
+                            "`else",
+                            f"        if (!uvm_config_db #({mn}_pkg::{mn}_base_cfg)::get(m_sequencer, \"\", \"{mn}_cfg\", {mn}_cfg_h))begin",
+                            "`endif",
+                            f"            `uvm_warning(\"{mn.upper()}_CFG:WARNING\", \"CFG {mn}_cfg is missing from config_db,using default\")",
+                            f"            {mn}_cfg_h = new();",
+                            "        end"]
+        content = get_subsys_base_seq_template().format(
+            ss=ss['name'], ss_upper=ss['name'].upper(),
+            vif_declarations='\n'.join(vif_declarations) or "    // (no member interfaces)",
+            vif_get='\n'.join(vif_get) or "        // (no member interfaces)",
+            cfg_declarations='\n'.join(cfg_declarations) or "    // (no member configs)",
+            cfg_get='\n'.join(cfg_get) or "        // (no member configs)",
+            **get_block_test_ral_snippets(sub_ral))
+        filepath = os.path.join(seq_dir, ss['name']+'_subsys_base_seq.sv')
+        write_new(filepath, content)
 
 
 
@@ -2859,6 +3494,79 @@ def generate_base_test(config, output_dir):
             filepath = os.path.join(test_dir, module_name+'_block_base_test.sv')
             write_new(filepath, content)
 
+    # add subsystem base tests (member envs created directly, drv_is_active per the
+    # subsystem drive map, member adapters wired onto the one chip RAL model)
+    mods_by_name = {m['name'].lower(): m for m in modules}
+    top_ral = bool(config.get('enable_ral', True))
+    for ss in subsystem_facts(config):
+        ss_name = ss['name']
+        members = [mods_by_name[m] for m in ss['members']]
+        sub_ral = top_ral and any(m.get('enable_ral', True) for m in members)
+        env_declarations, adapter_decls = [], []
+        vif_declarations, vif_gets = [], []
+        cfg_declarations = []
+        randomize_declarations, cfg_override_declarations = [], []
+        env_creates, cfg_creates, adapter_creates, adapter_connects = [], [], [], []
+        randomize_functions, cfg_override_functions, randomize_calls = [], [], []
+        for m in members:
+            mn = m['name'].lower()
+            bus = m.get('adapter_type', '')
+            env_declarations.append(f"    {mn}_pkg::{mn}_env                      {mn}_env_h;")
+            env_creates.append(f"        {mn}_env_h = {mn}_pkg::{mn}_env::type_id::create(\"{mn}_env_h\", this);")
+            if mn in ss['drive']:
+                env_creates.append(f"        {mn}_env_h.drv_is_active = UVM_ACTIVE; // drive member: its UVC drives the subsystem boundary")
+            else:
+                env_creates.append(f"        // {mn}: not in the drive map - stays monitor-only (passive)")
+            if m.get('has_interface', True):
+                vif_declarations.append(f"    virtual interface {mn}_if {mn}_vif;")
+                vif_gets.append(f"        if (!uvm_config_db #(virtual interface {mn}_if)::get(this, \"\", \"{mn}_vif\", {mn}_vif))")
+                vif_gets.append(f"            `uvm_error(\"{mn.upper()}_VIF:ERROR\", \"VIF {mn}_vif is missing from config_db\")")
+            if m.get('has_config', True):
+                cfg_declarations.append(f"    {mn}_pkg::{mn}_base_cfg {mn}_cfg_h;")
+                cfg_declarations += ["`ifdef OPEN_EDA", f"    typedef {mn}_pkg::{mn}_base_cfg {mn}_cfg_t;   // oEDA: no pkg-scoped type as a class-parameter argument", "`endif"]
+                randomize_declarations.append(f"    extern virtual function void {mn}_cfg_randomize();")
+                cfg_override_declarations.append(f"    extern virtual function void set_{mn}_cfg_type(input string {mn}_cfg_override, bit replace=1);")
+                cfg_creates.append(f"        {mn}_cfg_h = {mn}_pkg::{mn}_base_cfg::type_id::create(\"{mn}_cfg_h\", this);")
+                cfg_creates += ["`ifdef OPEN_EDA", f"        uvm_config_db #({mn}_cfg_t)::set(uvm_root::get(),\"*\", \"{mn}_cfg\", {mn}_cfg_h);", "`else",
+                                f"        uvm_config_db #({mn}_pkg::{mn}_base_cfg)::set(uvm_root::get(),\"*\", \"{mn}_cfg\", {mn}_cfg_h);", "`endif"]
+                randomize_calls.append(f"        {mn}_cfg_randomize();")
+                randomize_functions.append(f"function void {ss_name}_subsys_base_test::{mn}_cfg_randomize();")
+                randomize_functions.append(f"    if({mn}_cfg_h.randomize())")
+                randomize_functions.append(f"        `uvm_info(get_type_name(),{mn}_cfg_h.sprint(),UVM_MEDIUM)")
+                randomize_functions.append(f"    else")
+                randomize_functions.append(f"        `uvm_fatal(get_type_name(),\"{mn}_cfg_h randomization failed\")")
+                randomize_functions.append("endfunction")
+                randomize_functions.append("")
+                cfg_override_functions.append(f"function void {ss_name}_subsys_base_test::set_{mn}_cfg_type(input string {mn}_cfg_override, bit replace=1);")
+                cfg_override_functions.append(f"    set_type_override(\"{mn}_base_cfg\", {mn}_cfg_override, replace);")
+                cfg_override_functions.append("endfunction")
+                cfg_override_functions.append("")
+            if bus:
+                adapter_decls.append(f"    {mn}_pkg::{mn}_reg2{bus}_adapter   {mn}_adapter_h;")
+                adapter_creates.append(f"        // create adapter for {mn}")
+                adapter_creates.append(f"        {mn}_adapter_h = {mn}_pkg::{mn}_reg2{bus}_adapter::type_id::create(\"{mn}_adapter_h\", this);")
+                adapter_connects.append(f"        ral.default_map.set_sequencer({mn}_env_h.vseqr_h, {mn}_adapter_h);")
+        content = get_subsys_base_test_template().format(
+            ss=ss_name, ss_upper=ss_name.upper(),
+            env_declarations='\n'.join(env_declarations),
+            adapter_decls='\n'.join(adapter_decls) or "    // no adapter: no member has an adapter_type",
+            vif_declarations='\n'.join(vif_declarations) or "    // (no member interfaces)",
+            cfg_declarations='\n'.join(cfg_declarations) or "    // (no member configs)",
+            randomize_declarations='\n'.join(randomize_declarations) or "    // (no member configs)",
+            cfg_override_declarations='\n'.join(cfg_override_declarations) or "    // (no member configs)",
+            env_creates='\n'.join(env_creates),
+            cfg_creates='\n'.join(cfg_creates) or "        // (no member configs)",
+            adapter_creates='\n'.join(adapter_creates) or "        // no adapter: no member has an adapter_type",
+            vif_gets='\n'.join(vif_gets) or "        // (no member interfaces)",
+            adapter_connects='\n'.join(adapter_connects) or "        // no adapter: RAL map has no bus sequencer",
+            randomize_calls='\n'.join(randomize_calls) or "        // (no member cfgs to randomize)",
+            randomize_functions='\n'.join(randomize_functions) or "// (no member cfgs)",
+            cfg_override_functions='\n'.join(cfg_override_functions) or "// (no member cfgs)",
+            smoke_seqr=(ss['members'][0] + "_env_h.vseqr_h") if ss['members'] else "null",
+            **get_block_test_ral_snippets(sub_ral))
+        filepath = os.path.join(test_dir, ss_name+'_subsys_base_test.sv')
+        write_new(filepath, content)
+
         
 
 
@@ -2971,11 +3679,12 @@ def generate_default_config():
     """generate default cfg"""
     return {
         "project_name": "soc",
-        "seq_name": "base", 
+        "seq_name": "base",
         "test_name": "base",
         "env_name": "top",
         "has_top_if_cfg":  True,
         "enable_ral": True,
+        "subsystems": [],
         "modules": [
             {
                 "name": "reg",
@@ -3124,21 +3833,32 @@ def write_new(filepath, content):
 
 
 def prune_orphans(config, output_dir, do_delete):
-    """Remove module-private files whose module is gone from the config. Paths are
-    fully derived from the module name, so the filesystem itself is the manifest."""
+    """Remove module-private files whose module is gone from the config (plus subsystem
+    files whose subsystem is gone). Paths are fully derived from the name, so the
+    filesystem itself is the manifest: module names come from the uvc/ dirs, subsystem
+    names from their uvm_subsys_<ss>.f filelists."""
     mods = {m['name'].lower() for m in config.get('modules', [])}
+    subs = {s['name'] for s in subsystem_facts(config)}
     patterns = [
         'uvc/{}', 'seq/{}_seq.sv', 'seq/{}_block_base_seq.sv', 'seq/comm_{}_methods.sv',
-        'test/{}_test.sv', 'test/{}_block_base_test.sv', 'json/case/{}.json',
+        'seq/{}_subsys_base_seq.sv',
+        'test/{}_test.sv', 'test/{}_block_base_test.sv', 'test/{}_subsys_base_test.sv',
+        'json/case/{}.json',
         'tb_top/tb_top/tb_top_{}.sv', 'tb_top/filelist/uvm_blk_{}.f',
-        'tb_top/filelist/tb_top_{}.f', 'intf/{}_if_conn.sv', 'intf/{}_if_conn_gpls.sv',
+        'tb_top/filelist/uvm_subsys_{}.f', 'tb_top/filelist/tb_top_{}.f',
+        'intf/{}_if_conn.sv', 'intf/{}_if_conn_gpls.sv',
     ]
     import shutil
     orphans = []
     known = set()
     for mod in os.listdir(os.path.join(output_dir, 'uvc')):
         known.add(mod)
-    ormods = known - mods - {'README'}
+    fl_dir = os.path.join(output_dir, 'tb_top', 'filelist')
+    if os.path.isdir(fl_dir):
+        for fn in os.listdir(fl_dir):
+            if fn.startswith('uvm_subsys_') and fn.endswith('.f'):
+                known.add(fn[len('uvm_subsys_'):-2])
+    ormods = known - mods - subs - {'README'}
     for m in sorted(ormods):
         for pat in patterns:
             t = pat.format(m)
@@ -3166,12 +3886,62 @@ def parse_config(config_file):
         return json.load(f)
 
 
+def subsystem_facts(config):
+    """Normalised subsystem entries from the config (single home, also used by
+    config_view.py): [{name, members, drive, desc}]. 'drive' lists the members that
+    receive EXTERNAL stimulus at the subsystem boundary (their UVC drives, like a
+    block test); members not in 'drive' are passive (monitor-only, driven through
+    the subsystem-internal interconnect). 'drive' defaults to all members."""
+    out = []
+    for ss in config.get('subsystems', []) or []:
+        name = str(ss.get('name', '')).lower()
+        members = [str(m).lower() for m in (ss.get('members') or [])]
+        drive = ss.get('drive')
+        if drive is None:
+            drive = list(members)
+        else:
+            drive = [str(d).lower() for d in drive]
+        out.append({"name": name, "members": members, "drive": drive,
+                    "desc": str(ss.get('desc') or '').strip()})
+    return out
+
+
 def config_errors(config):
     """Generator-enforced config rules, as a list of messages (empty = valid). Also used by
     config_view.py. The reg2<bus> adapter converts uvm_reg front-door access to bus
     transactions; it is meaningless without the RAL model, so adapter_type implies enable_ral."""
     errs = []
     pid = str(config.get('project_name', '')).lower()
+    mod_names = {str(m.get('name', '')).lower() for m in config.get('modules', [])}
+    seen_ss, ss_owner = set(), {}
+    for ss in config.get('subsystems', []) or []:
+        name = str(ss.get('name', '')).lower()
+        if not re.fullmatch(r'[a-z_][a-z0-9_]*', name):
+            errs.append("subsystem name '%s' is not a lower-case identifier (it prefixes classes, "
+                        "files and the subsystem tb top tb_top_%s.sv)" % (name, name))
+        if name == pid or name in mod_names:
+            errs.append("subsystem name '%s' collides with the project or a module name - "
+                        "tb_top_<name>.sv and the class prefixes would clash" % name)
+        if name in seen_ss:
+            errs.append("subsystem '%s' is listed twice" % name)
+        seen_ss.add(name)
+        members = [str(m).lower() for m in (ss.get('members') or [])]
+        if not members:
+            errs.append("subsystem '%s' has no members" % name)
+        for m in members:
+            if m not in mod_names:
+                errs.append("subsystem %s: member '%s' is not a module of the config" % (name, m))
+            elif m in ss_owner:
+                errs.append("module '%s' belongs to subsystems %s and %s (one subsystem per module)"
+                            % (m, ss_owner[m], name))
+            else:
+                ss_owner[m] = name
+        drive = ss.get('drive')
+        if drive is not None:
+            for d in (str(x).lower() for x in drive):
+                if d not in members:
+                    errs.append("subsystem %s: drive entry '%s' is not a member "
+                                "(drive = the externally driven members)" % (name, d))
     for module in config.get('modules', []):
         name = module.get('name', '?')
         if module.get('has_tb_top') and str(name).lower() == pid:

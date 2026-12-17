@@ -346,22 +346,29 @@ function compile() {
 
 ################################################################################
 # Build for the current case: select the filelist (<MOD>_BLOCK_TEST -> the
-# module's uvm_blk_<mod>.f, same rule as the VCS Makefile), RalGen if the filelist
-# compiles the RAL model, then compile in the shared build dir under a lock.
+# module's uvm_blk_<mod>.f, <SS>_SUBSYS_TEST -> the subsystem's uvm_subsys_<ss>.f,
+# same rule as the VCS Makefile), RalGen if the filelist compiles the RAL model,
+# then compile in the shared build dir under a lock.
 # Sets BUILD_DIR; returns 1 (reason in BUILD_ERR) when the case cannot be built.
 ################################################################################
 declare -A BUILD_STATE
 function build_case() {
-    local case_filelist blk_token blk_mod sig defs_sorted rc
+    local case_filelist blk_token sub_token lvl_name sig defs_sorted rc
     BUILD_ERR=""; BUILD_DIR=""
     case_filelist="$database_path/verify/tb_top/filelist/uvm.f"
     BUILD_TAG="top"
     blk_token=$(echo "$WL_DEFINES" | tr ' ' '\n' | sed -n 's/^+define+\([A-Z0-9_]*_BLOCK_TEST\)$/\1/p' | head -1)
+    sub_token=$(echo "$WL_DEFINES" | tr ' ' '\n' | sed -n 's/^+define+\([A-Z0-9_]*_SUBSYS_TEST\)$/\1/p' | head -1)
     if [ -n "$blk_token" ]; then
-        blk_mod=$(echo "${blk_token%_BLOCK_TEST}" | tr 'A-Z' 'a-z')
-        case_filelist="$database_path/verify/tb_top/filelist/uvm_blk_${blk_mod}.f"
-        BUILD_TAG="$blk_mod"
+        lvl_name=$(echo "${blk_token%_BLOCK_TEST}" | tr 'A-Z' 'a-z')
+        case_filelist="$database_path/verify/tb_top/filelist/uvm_blk_${lvl_name}.f"
+        BUILD_TAG="$lvl_name"
         [ -f "$case_filelist" ] || { BUILD_ERR="block-level filelist not found for $blk_token: $case_filelist"; return 1; }
+    elif [ -n "$sub_token" ]; then
+        lvl_name=$(echo "${sub_token%_SUBSYS_TEST}" | tr 'A-Z' 'a-z')
+        case_filelist="$database_path/verify/tb_top/filelist/uvm_subsys_${lvl_name}.f"
+        BUILD_TAG="$lvl_name"
+        [ -f "$case_filelist" ] || { BUILD_ERR="subsys-level filelist not found for $sub_token: $case_filelist"; return 1; }
     fi
     if grep -q "ral_reg_model" "$case_filelist"; then
         RalGen || { BUILD_ERR="RalGen failed (register table: WSIM_REG_TABLE in verify/script/sflow/flow_env.sh)"; return 1; }

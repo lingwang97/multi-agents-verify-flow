@@ -11,16 +11,21 @@ Usage (from script/):
   python3 config_view.py -c <draft.json> --svg <out.svg>   # + level box diagram (browser, Markdown, slides)
   python3 config_view.py -c <draft.json> --mermaid         # + Mermaid diagram for a .md file
   python3 config_view.py -c <draft.json> --files           # + generated files per module
+  python3 config_view.py -c <draft.json> --env             # + per-level UVM env structure (text)
+  python3 config_view.py -c <draft.json> --env-svg <pfx>   # + env-structure SVGs per level
+  python3 config_view.py -c <draft.json> --env-mermaid     # + env-structure Mermaid
 
 Config description fields (all optional, spec2json fills them in the drafts):
   top-level "desc"  - the system's verification purpose, one line
   module "desc"     - the module's main verification task, one line
-  --subsystem ...|task - the subsystem's purpose (annotation only)
+  subsystem "desc"  - the subsystem's verification purpose, one line
+  --subsystem ...|task - CLI-only planned subsystem (annotation only)
 
 Every view is derived from the JSON only, with the generator's own rule check
 (gen_uvm_env.config_errors), so it always matches what --guvc would build.
-The generator has no subsystem level: --subsystem groups are drawn as
-planning-only (hand-built); a module belongs to at most one of them. Output
+Config 'subsystems' entries are generator-managed (drive map = the externally
+driven members, uvm_subsys_<ss>.f filelists, +<SS>_SUBSYS_TEST cases); CLI
+--subsystem groups stay planning-only annotations (draft sketches). Output
 text is ASCII; exit status 1 when the config breaks a rule.
 """
 import argparse
@@ -31,7 +36,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from gen_uvm_env import config_errors  # noqa: E402  (generator rules: single home)
+from gen_uvm_env import config_errors, subsystem_facts  # noqa: E402  (generator rules: single home)
 
 REQUIRED = ("name", "has_tb_top", "is_active")   # read without a default by the generator
 TEXT_W = 74                                      # text diagram width (fits an option preview)
@@ -472,8 +477,385 @@ def svg_view(cfg, facts, subs, title, errs):
     return "\n".join(head + E + ["</svg>", ""])
 
 
+# ---------------------------------------------------- env structure (per level)
+def env_subviews(cfg, facts, cli_subs, errs):
+    """Subsystem data for the env-structure views. Config 'subsystems' entries are real
+    (drive map = the externally driven members, generator-validated); CLI --subsystem
+    annotations stay planning-only (drive defaults to all members). A module owned by
+    both a config and a CLI subsystem is an error."""
+    from gen_uvm_env import subsystem_facts as _ssf  # local alias: the same single home
+    by = {f["name"]: f for f in facts}
+    out, owner = [], {}
+    for s in subsystem_facts(cfg):
+        fs = [by[m] for m in s["members"] if m in by]
+        out.append({"name": s["name"], "fs": fs, "drive": set(s["drive"]),
+                    "desc": s["desc"], "planned": False})
+        for m in s["members"]:
+            owner[m] = s["name"]
+    for name, ms, task in cli_subs:
+        fs = [by[m] for m in ms if m in by]
+        out.append({"name": name, "fs": fs, "drive": set(ms), "desc": task, "planned": True})
+        for m in ms:
+            if m in owner:
+                errs.append("module '%s' is in config subsystem %s and CLI subsystem %s - "
+                            "the env views need one subsystem per module" % (m, owner[m], name))
+            owner[m] = name
+    return out
+
+
+def _env_line(f, driven):
+    comps = "[seqr drv mon sb cov]" if driven else "[seqr mon sb cov]"
+    bits = [comps, f["mode"], "adapter " + f["adapter"] if f["adapter"] else "",
+            "RAL" if f["ral"] else ""]
+    return "%-20s %s" % (f["name"] + "_env", "  ".join(b for b in bits if b))
+
+
+def _env_ral_chain(f):
+    return "chip model -> reg2%s adapter -> %s vseqr (frontdoor; hdl_path: to be updated)" % (
+        f["adapter"], f["name"])
+
+
+def env_text_view(cfg, facts, subviews, title, errs):
+    pid = cfg.get("project_name", "chip")
+    top_ral = bool(cfg.get("enable_ral", True))
+    L = [title] if title else ["UVM ENV STRUCTURE (derived from the config; UVC shape per gen_uvc.py)"]
+    L.append("legend: generated = generator skeleton | planned = hand-built | tbd = dev_agent fill-in")
+    L.append("")
+    L.append("SYSTEM  tb_top_%s.sv -> top_env" % pid)
+    for f in facts:
+        L.append("  " + _env_line(f, f["mode"] == "active"))
+    vseqr = ", ".join(f["name"] + "_seqr" for f in facts) or "(no modules)"
+    L.append("  vseqr   top_virtual_sequencer -> %s   (virtual seqs: tbd)" % vseqr)
+    adapters = [f for f in facts if f["adapter"]]
+    if adapters:
+        for f in adapters:
+            L.append("  RAL     " + _env_ral_chain(f))
+    elif top_ral and facts:
+        L.append("  RAL     chip model (no adapter anywhere: frontdoor not wired)")
+    L.append("  top_if  %s" % ("yes" if cfg.get("has_top_if_cfg") else "no"))
+    L.append("  flow    seq -> seqr -> drv -> DUT -> mon -> sb/cov   (drv only on active modules)")
+    L.append("  tbd     sb check logic, comm_<mod>_methods, adapter conversion (G4), hdl_path (G9)")
+
+    for sv in subviews:
+        L.append("")
+        tag = "planned, hand-built" if sv["planned"] else "generator-managed"
+        L.append("SUBSYSTEM %s  tb_top_%s.sv  (%s)   %s" % (sv["name"], sv["name"], tag,
+                                                            _trunc(sv["desc"], 40)))
+        L.append("  tb_top_%s -> %s_subsys_base_test (member envs created directly, no top_env)"
+                 % (sv["name"], sv["name"]))
+        for f in sv["fs"]:
+            driven = f["name"] in sv["drive"]
+            suffix = "  <-- external stimulus" if driven else "  (internal: driven through the interconnect)"
+            L.append("  " + _env_line(f, driven) + suffix)
+        for f in [x for x in sv["fs"] if x["adapter"]]:
+            L.append("  RAL     " + _env_ral_chain(f))
+        L.append("  flow    seq -> seqr -> drv -> DUT -> mon -> sb/cov (drv only on drive members)")
+        L.append("  files   test/<ss>_subsys_base_test.sv, seq/<ss>_subsys_base_seq.sv, tb_top_<ss>.sv,")
+        L.append("          uvm_subsys_<ss>.f, json/case/<ss>.json (macro +<SS>_SUBSYS_TEST)")
+        L.append("  tbd     sb logic, virtual seq content, DUT instance + if_conn wiring (hand)")
+
+    blocks = [f for f in facts if f["block"]]
+    for f in blocks:
+        L.append("")
+        L.append("BLOCK %s  tb_top_%s.sv -> %s_block_base_test (agent always active)" % (
+            f["name"], f["name"], f["name"]))
+        L.append("  " + _env_line(f, True))
+        if f["adapter"]:
+            L.append("  RAL     block wiring: " + _env_ral_chain(f))
+        L.append("  files   test/<mod>_block_base_test.sv, seq/<mod>_block_base_seq.sv,")
+        L.append("          tb_top_<mod>.sv, uvm_blk_<mod>.f (macro +<MOD>_BLOCK_TEST)")
+
+    reg, chk = summary(cfg, facts, errs)
+    L.append("")
+    L.append("register table: " + reg)
+    L.append("check: " + chk)
+    L.extend("  - " + e for e in errs)
+    return "\n".join(L)
+
+
+def env_mermaid_view(cfg, facts, subviews, title):
+    """One Mermaid flowchart per level (system / each subsystem / each block), joined
+    by blank lines - paste the wanted section into a .md file."""
+    pid = cfg.get("project_name", "chip")
+    top_ral = bool(cfg.get("enable_ral", True))
+    blocks_out = []
+
+    def node_id(n):
+        return "".join(c for c in n if c.isalnum() or c == "_")
+
+    def env_label(f, driven):
+        comps = "seqr / drv / mon / sb / cov" if driven else "seqr / mon / sb / cov"
+        bits = [f["mode"] + (" (drives)" if driven else " (monitor-only)")]
+        if f["adapter"]:
+            bits.append("adapter " + f["adapter"])
+        if f["ral"]:
+            bits.append("RAL")
+        return "%s_env&lt;br/&gt;%s&lt;br/&gt;%s" % (f["name"], comps, ", ".join(bits))
+
+    def chain_section(hdr, kind, envs, drive_of, dut, extra):
+        L = ["```mermaid", "flowchart TB"]
+        if title:
+            L.append("  %% " + title)
+        L.append('  TB["%s"]' % hdr)
+        L.append('  subgraph ENV["%s"]' % kind)
+        for f in envs:
+            L.append('    E_%s["%s"]' % (node_id(f["name"]), env_label(f, drive_of(f))))
+        L.append("  end")
+        for f in envs:
+            if drive_of(f):
+                L.append('  E_%s --> IF_%s' % (node_id(f["name"]), node_id(f["name"])))
+            else:
+                L.append('  IF_%s -.-> E_%s' % (node_id(f["name"]), node_id(f["name"])))
+            if f["if"]:
+                L.append('  IF_%s --> DUT' % node_id(f["name"]))
+        if extra:
+            L.extend(extra)
+        L.append('  DUT["%s"]' % dut)
+        L.append("```")
+        return L
+
+    if facts:
+        extra = []
+        if top_ral and any(f["adapter"] for f in facts):
+            for f in facts:
+                if f["adapter"]:
+                    aid = node_id(f["name"]) + "_ad"
+                    extra.append('  RAL --> %s' % aid)
+                    extra.append('  %s -.-> E_%s' % (aid, node_id(f["name"])))
+            extra.insert(0, '  RAL["chip RAL model (frontdoor; hdl_path tbd)"]')
+        elif top_ral:
+            extra.append('  RAL["chip RAL model (no adapter: frontdoor not wired)"]')
+        if facts:
+            extra.insert(0, '  VSQR["top_virtual_sequencer -> %s (virtual seqs tbd)"] -.-> ENV'
+                         % ", ".join(f["name"] + "_seqr" for f in facts))
+        blocks_out.append("\n".join(chain_section(
+            "tb_top_%s.sv (vif + config_db, one initial)" % pid,
+            "top_env", facts, lambda f: f["mode"] == "active",
+            "DUT %s (chip; if_conn dut_* nets, hand work)" % pid, extra)))
+    for sv in subviews:
+        extra = []
+        for f in sv["fs"]:
+            if f["adapter"]:
+                aid = node_id(sv["name"]) + "_" + node_id(f["name"]) + "_ad"
+                extra.append('  RAL --> %s' % aid)
+                extra.append('  %s -.-> E_%s' % (aid, node_id(f["name"])))
+        if extra:
+            extra.insert(0, '  RAL["chip RAL model (frontdoor; hdl_path tbd)"]')
+        extra.append('  T["%s_subsys_base_test: member envs created directly, no top_env; '
+                     'seqs start on (mod)_env.vseqr_h (tbd)"] --- ENV' % sv["name"])
+        blocks_out.append("\n".join(chain_section(
+            "tb_top_%s.sv %s" % (sv["name"], "(planned, hand-built)" if sv["planned"] else ""),
+            "%s_subsys_base_test" % sv["name"], sv["fs"], lambda f, sv=sv: f["name"] in sv["drive"],
+            "SUBSYSTEM DUT %s (hand instance)" % sv["name"], extra)))
+    for f in [x for x in facts if x["block"]]:
+        blocks_out.append("\n".join(chain_section(
+            "tb_top_%s.sv (clk/rst from template)" % f["name"],
+            "%s_block_base_test" % f["name"], [f], lambda f: True,
+            "DUT %s (module; if_conn dut_* nets, hand work)" % f["name"],
+            ['  RAL["chip RAL model - block wiring (G8: unvalidated)"] --> %s_ad --> E_%s'
+             % (node_id(f["name"]), node_id(f["name"]))] if f["adapter"] else [])))
+    return "\n\n".join(blocks_out)
+
+
+# ---------------------------------------------- env structure SVG (per level)
+def env_svg_views(cfg, facts, subviews, title, errs):
+    """Per-level env-structure SVGs as [(suffix, svg_string)]: _system, one
+    _subsys_<ss> per subsystem, one _blk_<mod> per block-capable module.
+    Bands top-down: tb_top -> env band (vseqr bar + env boxes) -> RAL/adapter row ->
+    interface row -> DUT; arrows carry the data-flow (stimulus down, observe up,
+    RAL frontdoor purple, vif/config_db into the env band)."""
+    pid = cfg.get("project_name", "chip")
+    top_ral = bool(cfg.get("enable_ral", True))
+    E = []                       # svg elements
+    marker_colors = []
+
+    def rect(x, y, w, h, fill, stroke=COL["line"], dash=False, rx=8, sw=1.5):
+        E.append('<rect x="%d" y="%d" width="%d" height="%d" rx="%d" fill="%s" stroke="%s" stroke-width="%s"%s/>'
+                 % (x, y, w, h, rx, fill, stroke, sw, ' stroke-dasharray="6 4"' if dash else ""))
+
+    def text(x, y, s, size=13, weight="normal", color="#0f172a", anchor="start"):
+        E.append('<text x="%d" y="%d" font-size="%s" font-weight="%s" fill="%s" text-anchor="%s">%s</text>'
+                 % (x, y, size, weight, color, anchor, _esc(s)))
+
+    def arrow(x1, y1, x2, y2, color, dash=False, w=1.5, both=False):
+        mid = (' stroke-dasharray="%s"' % ("8 5" if dash else ("2 3" if color == COL["ral"] else ""))) \
+            if dash or color == COL["ral"] else ""
+        sw = ' stroke-width="%s"' % w if w != 1.5 else ""
+        if both:
+            E.append('<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s"%s%s '
+                     'marker-start="url(#arr_%s)" marker-end="url(#arr_%s)"/>'
+                     % (x1, y1, x2, y2, color, mid, sw, color[1:], color[1:]))
+        else:
+            E.append('<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s"%s%s marker-end="url(#arr_%s)"/>'
+                     % (x1, y1, x2, y2, color, mid, sw, color[1:]))
+        if color[1:] not in marker_colors:
+            marker_colors.append(color[1:])
+
+    def env_box_metrics(f, driven):
+        name = f["name"] + "_env"
+        w = max(150, _est_w(name, 13) + 28)
+        comps = "[seqr drv mon sb cov]" if driven else "[seqr mon sb cov]"
+        tag = f["mode"] + ((" | adapter " + f["adapter"]) if f["adapter"] else "") + (" | RAL" if f["ral"] else "")
+        return w, 64, name, comps, tag
+
+    def env_box(x, y, w, h, name, comps, tag, planned):
+        fill = COL["ss"] if planned else COL["active"]
+        stroke = "#c2410c" if planned else COL["line"]
+        rect(x, y, w, h, fill, stroke=stroke, dash=planned, rx=10, sw=1.8)
+        text(x + w // 2, y + 20, name, 13, "bold", anchor="middle")
+        text(x + w // 2, y + 36, comps, 10.5, color="#475569", anchor="middle")
+        text(x + w // 2, y + 51, tag, 10.5, color=COL["ral"] if "RAL" in tag else COL["muted"], anchor="middle")
+
+    def render(heading, kind, envs, drive_of, dut_label, planned, ral_chain, vseqr_line):
+        nonlocal E
+        E = []
+        marker_colors.clear()
+        inner_w = MAX_W - 2 * PAD
+        top = 44 if title else 24
+        # band A: tb top
+        rect(PAD, top, inner_w, 40, COL["sys"], sw=2, rx=10)
+        text(PAD + 14, top + 25, heading, 14, "bold")
+        b_y = top + 40 + 34
+        arrow(PAD + 40, top + 40, PAD + 40, b_y, COL["muted"], w=1.2)
+        text(PAD + 52, (top + 40 + b_y) // 2 + 4, "vif + cfg via config_db (one initial)", 10.5, color=COL["muted"])
+        # band B: env band (title bar + env grid)
+        bar_h = 24 if vseqr_line else 0
+        if vseqr_line:
+            rect(PAD, b_y, inner_w, bar_h, COL["sys"], rx=6, sw=1)
+            text(PAD + 12, b_y + 16, vseqr_line, 11, color=COL["muted"])
+        grid_y = b_y + bar_h + (12 if bar_h else 0)
+        metrics = {f["name"]: env_box_metrics(f, drive_of(f)) for f in envs}
+        rows = _flow_rows(envs, inner_w - 2 * PAD,
+                          {n: m[0] for n, m in metrics.items()})
+        row_hs = [max(metrics[f["name"]][1] for f, _ in row) for row in rows]
+        env_pos = {}
+        for row, rh in zip(rows, row_hs):
+            for f, fx in row:
+                w, h, name, comps, tag = metrics[f["name"]]
+                env_box(PAD + fx, grid_y, w, h, name, comps, tag, planned)
+                env_pos[f["name"]] = (PAD + fx + w // 2, grid_y + h)   # (cx, bottom)
+        env_bot = grid_y + max(row_hs, default=0)
+        band_b_h = bar_h + (12 if bar_h else 0) + max(row_hs, default=0) + PAD
+        rect(PAD, b_y, inner_w, band_b_h, COL["ss"] if planned else COL["sys"],
+             stroke="#c2410c" if planned else COL["line"], dash=planned, rx=12, sw=2)
+        # band B2: RAL + adapter chips
+        ral_y = b_y + band_b_h + 16
+        ral_items = [(f, "reg2%s  %s" % (f["adapter"], f["name"])) for f in envs if f["adapter"]]
+        if ral_chain and ral_items:
+            rx = PAD + 6
+            rect(rx, ral_y, 150, 26, COL["sys"], stroke=COL["ral"], rx=8, sw=1.4)
+            text(rx + 75, ral_y + 17, "RAL chip model", 11, "bold", COL["ral"], anchor="middle")
+            rx += 170
+            chip_pos = {}
+            for f, label in ral_items:
+                cw = _est_w(label, 11) + 26
+                rect(rx, ral_y, cw, 26, "#f5f3ff", stroke=COL["ral"], rx=8, sw=1.4)
+                text(rx + cw // 2, ral_y + 17, label, 11, COL["ral"], anchor="middle")
+                chip_pos[f["name"]] = (rx, rx + cw)
+                rx += cw + 14
+            rect_next = ral_y + 26 + 34
+        else:
+            chip_pos, rect_next = {}, ral_y
+        # band C: interface chips
+        if_y = rect_next
+        ifs = [f for f in envs if f["if"]]
+        if_pos = {}
+        ix = PAD + 6
+        for f in ifs:
+            label = f["name"] + "_if"
+            cw = _est_w(label, 11) + 24
+            rect(ix, if_y, cw, 26, "#ffffff", stroke=COL["muted"], rx=8, sw=1.2)
+            text(ix + cw // 2, if_y + 17, label, 11, COL["muted"], anchor="middle")
+            if_pos[f["name"]] = (ix + cw // 2, ix, ix + cw)
+            ix += cw + 14
+        # band D: DUT box
+        dut_y = if_y + 26 + 30
+        rect(PAD + 60, dut_y, inner_w - 120, 40, "#eef2f7", stroke=COL["line"], rx=10, sw=2)
+        text(PAD + inner_w // 2, dut_y + 25, dut_label, 13, "bold", anchor="middle")
+        text(PAD + inner_w // 2, dut_y + 54, "if_conn: dut_* nets per member (hand work)", 10.5,
+             color=COL["muted"], anchor="middle")
+        # arrows: stimulus (env -> if) and observe (if -> env), offset +-7;
+        # RAL frontdoor (adapter chip -> member env, dotted purple) + adapter -> RAL box
+        for f in envs:
+            if f["name"] not in if_pos:
+                continue
+            gx, gy = env_pos[f["name"]]
+            icx = if_pos[f["name"]][0]
+            if drive_of(f):
+                arrow(gx - 7, gy, icx - 7, if_y, COL["line"])
+            arrow(icx + 7, if_y, gx + 7, gy, COL["muted"], dash=True, w=1.2)
+            arrow(if_pos[f["name"]][0], if_y + 26, if_pos[f["name"]][0], dut_y, COL["muted"], w=1)
+        if ral_chain:
+            rx0 = PAD + 6
+            for f, _label in ral_items:
+                cx0, cx1 = chip_pos[f["name"]]
+                acx = (cx0 + cx1) // 2
+                arrow(acx, ral_y, acx, env_pos[f["name"]][1], COL["ral"])
+                if cx0 >= rx0 + 150:
+                    arrow(rx0 + 150, ral_y + 13, cx0, ral_y + 13, COL["ral"])
+                    rx0 = cx1
+        # legend + tbd
+        ly = dut_y + 40 + 24
+        lx = PAD
+        for stroke, label, dash in ((COL["line"], "stimulus: drv -> DUT (drive members)", False),
+                                    (COL["muted"], "observe: DUT -> mon -> sb/cov", True),
+                                    (COL["ral"], "RAL frontdoor (adapter -> member vseqr)", False)):
+            arrow(lx, ly, lx + 34, ly, stroke, dash=dash, w=1.5)
+            text(lx + 42, ly + 4, label, 11, color=COL["muted"])
+            lx += 42 + int(6.4 * len(label)) + 26
+        reg, chk = summary(cfg, facts, errs)
+        ly += 24
+        text(PAD, ly, "tbd: sb check logic, comm methods, adapter conversion (G4), RAL hdl_path (G9), virtual seqs", 11, color=COL["muted"])
+        ly += 22
+        text(PAD, ly, "register table: " + reg, 12)
+        ly += 20
+        text(PAD, ly, "check: " + chk, 12, "bold", COL["ok"] if not errs else COL["err"])
+        for e in errs[:3]:
+            ly += 17
+            text(PAD + 14, ly, "- " + e, 11, color=COL["err"])
+        # markers
+        W = MAX_W
+        H = ly + PAD + 6
+        head = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" '
+                'font-family="Segoe UI, Helvetica, Arial, sans-serif">' % (W, H, W, H),
+                '<rect width="100%" height="100%" fill="#ffffff"/>']
+        if title:
+            head.append('<text x="%d" y="30" font-size="18" font-weight="bold" fill="#0f172a">%s</text>' % (PAD, _esc(title)))
+        for c in marker_colors:
+            head.append('<defs><marker id="arr_%s" viewBox="0 0 10 10" refX="9" refY="5" '
+                        'markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
+                        '<path d="M0,0 L10,5 L0,10 z" fill="#%s"/></marker></defs>' % (c, c))
+        if planned:
+            head.append('<text x="%d" y="%d" font-size="15" font-weight="bold" fill="#c2410c">%s</text>'
+                        % (PAD + inner_w - 4, top + 16, "PLANNED, HAND-BUILT"))
+        return "\n".join(head + E + ["</svg>", ""])
+
+    out = []
+    if facts:
+        vs = "top_virtual_sequencer -> %s   (virtual seqs: tbd)" % ", ".join(
+            f["name"] + "_seqr" for f in facts)
+        out.append(("system", render(
+            "SYSTEM  tb_top_%s.sv" % pid, "top_env", facts,
+            (lambda f: f["mode"] == "active"),
+            "DUT %s (chip)" % pid, False, top_ral, vs)))
+    for sv in subviews:
+        if not sv["fs"]:
+            continue
+        out.append(("subsys_" + sv["name"], render(
+            "SUBSYSTEM %s  tb_top_%s.sv" % (sv["name"], sv["name"]), "%s_subsys_base_test" % sv["name"],
+            sv["fs"], (lambda f, sv=sv: f["name"] in sv["drive"]),
+            "SUBSYSTEM DUT %s" % sv["name"], True, bool(top_ral), None)))
+    for f in [x for x in facts if x["block"]]:
+        out.append(("blk_" + f["name"], render(
+            "BLOCK %s  tb_top_%s.sv" % (f["name"], f["name"]), "%s_block_base_test" % f["name"],
+            [f], (lambda f: True), "DUT %s (module)" % f["name"], False,
+            bool(f["adapter"] and f["ral"]),
+            None)))
+    return out
+
+
 # ------------------------------------------------------------------ files
-def files_view(cfg, facts):
+def files_view(cfg, facts, subviews=()):
     L = ["", "| Module | Generated once (module-private) | Assembly wiring |", "|---|---|---|"]
     for f in facts:
         n = f["name"]
@@ -495,6 +877,15 @@ def files_view(cfg, facts):
         L.append("| %s | %s | %s |" % (n, "<br>".join(priv), "<br>".join(asm)))
     if cfg.get("has_top_if_cfg"):
         L.append("| (top) | `intf/top_if_conn(_gpls).sv` | `top_if`/`top_if_pc`, `top_vif` in base_seq/base_test |")
+    for sv in subviews:
+        n = sv["name"]
+        drive = ", ".join(sorted(sv["drive"])) or "(none)"
+        L.append("| (subsystem %s%s) | `test/%s_subsys_base_test.sv`, `seq/%s_subsys_base_seq.sv`, "
+                 "`tb_top/tb_top/tb_top_%s.sv`, `tb_top/filelist/uvm_subsys_%s.f`, `tb_top/filelist/tb_top_%s.f`, "
+                 "`json/case/%s.json` (macro `+%s_SUBSYS_TEST`) | members' envs created directly, "
+                 "no top_env; drive map: %s; chip RAL via member adapters: %s |"
+                 % (n, ", planned hand-built" if sv["planned"] else "", n, n, n, n, n, n,
+                    n.upper(), drive, "yes" if any(f["adapter"] for f in sv["fs"]) else "no"))
     return "\n".join(L)
 
 
@@ -507,6 +898,11 @@ def main():
     ap.add_argument("--svg", metavar="FILE", help="also write the level box diagram as SVG")
     ap.add_argument("--mermaid", action="store_true", help="also print a Mermaid diagram")
     ap.add_argument("--files", action="store_true", help="also print the generated files per module")
+    ap.add_argument("--env", action="store_true", help="also print the per-level UVM env structure as text")
+    ap.add_argument("--env-svg", metavar="PREFIX",
+                    help="also write env-structure SVGs: <prefix>_system.svg, <prefix>_subsys_<ss>.svg, <prefix>_blk_<mod>.svg")
+    ap.add_argument("--env-mermaid", action="store_true",
+                    help="also print env-structure Mermaid (one flowchart per level)")
     args = ap.parse_args()
     try:
         with open(args.config, encoding="utf-8") as fh:
@@ -519,6 +915,7 @@ def main():
     top_ral = bool(cfg.get("enable_ral", True))
     facts = [module_facts(m, top_ral) for m in cfg.get("modules", [])]
     subs = parse_subsystems(args.subsystem, {f["name"] for f in facts}, errs)
+    subviews = env_subviews(cfg, facts, subs, errs)
     print(text_view(cfg, facts, subs, args.title, errs))
     if args.svg:
         d = os.path.dirname(os.path.abspath(args.svg))
@@ -530,7 +927,21 @@ def main():
         print()
         print(mermaid_view(cfg, facts, subs, args.title))
     if args.files:
-        print(files_view(cfg, facts))
+        print(files_view(cfg, facts, subviews))
+    if args.env:
+        print()
+        print(env_text_view(cfg, facts, subviews, args.title, errs))
+    if args.env_svg:
+        d = os.path.dirname(os.path.abspath(args.env_svg)) or "."
+        os.makedirs(d, exist_ok=True)
+        for suffix, svg in env_svg_views(cfg, facts, subviews, args.title, errs):
+            fp = "%s_%s.svg" % (args.env_svg, suffix)
+            with open(fp, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(svg)
+            print("svg: " + fp)
+    if args.env_mermaid:
+        print()
+        print(env_mermaid_view(cfg, facts, subviews, args.title))
     sys.exit(1 if errs else 0)
 
 
