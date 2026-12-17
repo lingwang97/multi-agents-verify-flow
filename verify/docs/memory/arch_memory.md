@@ -1,6 +1,6 @@
 # arch_memory
 
-Project state for this verify tree: the architecture/module table (in a chip project this section holds the chip's module table), the system bring-up checklist and the open development gaps. Read before structural changes and append project state here - not policy: framework rules live in the carried rule files (`.claude/rules/maintenance.md`, `two-flow.md` and the other canons of the ops §4 doc map) and history lives in the logs. Renumbering rule: `.claude/rules/maintenance.md` R6. Last updated 2026-11-27. Change history: `git log -- docs/memory/arch_memory.md` (framework changes: `docs/memory/fw_env_memory.md`).
+Project state for this verify tree: the architecture/module table (in a chip project this section holds the chip's module table), the system bring-up checklist and the open development gaps. Read before structural changes and append project state here - not policy: framework rules live in the carried rule files (`.claude/rules/maintenance.md`, `two-flow.md` and the other canons of the ops §4 doc map) and history lives in the logs. Renumbering rule: `.claude/rules/maintenance.md` R6. Last updated 2026-12-17. Change history: `git log -- docs/memory/arch_memory.md` (framework changes: `docs/memory/fw_env_memory.md`).
 
 **TOC**: §0 architecture state → §1 system bring-up checklist → §2 open development gaps.
 
@@ -28,11 +28,10 @@ Progress: the change that completes an item prefixes it with `[done <YYYY-MM-DD>
 
 ## 2. Open development gaps
 
-Confirmed gaps of the generated environment that a developer hits when writing tests. IDs are stable - a closed gap leaves its number unused. **Lifecycle:** when a gap closes, delete its row here, log the fix in `docs/memory/fw_env_memory.md` (state lives here, history there), and, for G3, remove the RAL-macro-naming caveat in `test_case_dev_manual.md` §3.4 (the manual describes the generated skeleton generically; the other gaps have no caveat there). Placeholder JSON tokens are tracked in §1 item 6.
+Confirmed gaps of the generated environment that a developer hits when writing tests. IDs are stable - a closed gap leaves its number unused. **Lifecycle:** when a gap closes, delete its row here, log the fix in `docs/memory/fw_env_memory.md` (state lives here, history there). Placeholder JSON tokens are tracked in §1 item 6.
 
 | ID | Gap | Where | Done looks like |
 |---|---|---|---|
-| G3 | `reg_<name>` handle-naming assumption unconfirmed | `utils/reg/uvm_reg_macros.sv:15-25` assumes handles named `reg_<regname>`; nothing has used the macros yet | One real register access confirms the names (or generator/macros adjusted) |
 | G4 | Generated adapters are unvalidated stubs | every `reg2<bus>` adapter does a bare `we`/`addr`/`data` copy ("Please complete the conversion logic of the bus...") | The adapter written/validated against the real protocol semantics |
 | G5 | `comm_<mod>_methods.sv` is generated empty | placeholder comments only | Populated as real tests are written |
 | G6 | Generated `UVM_TESTNAME`s mostly have no leaf class | the `<mod>_smoke_test` / `<mod>_smoke_block_test` classes are inert; `<mod>_random_test` etc. have no class | Leaf classes written (add-test-case skill), JSON updated |

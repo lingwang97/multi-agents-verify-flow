@@ -105,7 +105,7 @@ The generated `reg2<bus>` adapter is a stub (bare field copy): write the real bu
 `define WR_REG(module,reg,value)  ral.``module``.reg_``reg``.wr(value)
 `define RD_REG(module,reg,value)  ral.``module``.reg_``reg``.rd(value)
 ```
-These assume every register handle is named `reg_<regname>` under a block named `<module>` — **this naming assumption is unconfirmed** against what `utils/reg/gen_reg_model.py` generates. The RAL model is generated at runtime (`ral/ral_reg_model.sv`, top class `ral_gen_main`) from the register-table CSV at `$WSIM_REG_TABLE`. Confirm the generated names before relying on the macros; plain `ral.<block>.<reg>.write(status, data, .parent(this));` calls always work. A module without registers (`enable_ral: false`) does not use RAL at all.
+These assume every register handle is named `reg_<regname>` under a block named `<module>`. The naming is deterministic — `utils/reg/gen_reg_model.py` names each block instance after the CSV `BlockName` with its first 4 characters stripped, lower-cased (`BLK_<X>` → `<x>`), and each register instance after its `RegName`, lower-cased (`REG_<NAME>` → `reg_<name>`; the `_type` suffix is the class name, not the handle), and `wr`/`rd` are tasks of `uvm_base_reg` (`utils/reg/uvm_base_reg.sv`). So the macros work when the CSV names follow the table convention (`BlockName = BLK_<X>`, `RegName = REG_<NAME>`). The RAL model is generated at runtime (`ral/ral_reg_model.sv`, top class `ral_gen_main`) from the register-table CSV at `$WSIM_REG_TABLE`; plain `ral.<block>.<reg>.write(status, data, .parent(this));` calls always work. A module without registers (`enable_ral: false`) does not use RAL at all.
 
 ### 3.5 Fill in per-module helpers
 
@@ -121,7 +121,7 @@ Test cases are **not** enumerated in SV — they're JSON entries in `json/case/<
 
 ### 4.1 Required fields
 
-Every test entry must have exactly these 9 keys (`testStruct` in `testjson2lst.py`):
+Every test entry must have these 9 keys (`testStruct` in `testjson2lst.py`); the script additionally honours the optional keys `gate_only`, `gate_post_sim`, `core_netlist` (gate/post-level selection) and `exclude` (a substring removed from that entry's `VCS_MACRO_OPT`):
 
 | Key | Meaning |
 |---|---|
