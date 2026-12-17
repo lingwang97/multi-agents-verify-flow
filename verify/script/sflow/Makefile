@@ -464,12 +464,8 @@ ifeq ($(block_env),)
 	#system env
 	init_reg_cfg = +vcs+initreg+config+Makefile.initreg.cfg
 else
-	#block env
-	ifneq ($(findstring MX2_BLOCK_TEST, $(VCS_MACRO_OPT)),)
-		init_reg_cfg += +vcs+initreg+config+mx2.reg_config
-	else
-		init_reg_cfg = +vcs+initreg+random 
-	endif
+	#block/subsys env
+	init_reg_cfg = +vcs+initreg+random
 endif
 
 #-------------------------------------------------------------------------

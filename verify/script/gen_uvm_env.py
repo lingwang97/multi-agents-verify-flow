@@ -861,7 +861,7 @@ def get_top_ral_snippets(enable_ral, env_name='top'):
                                "        ral.set_coverage(UVM_CVR_ALL);" + chr(10) +
                                "        ral.lock_model();" + chr(10) +
                                "        ral.reset();" + chr(10) +
-                               '        ral.set_hdl_path_root("tb_top.C[0].btnode.btc"); //need to be updated' + chr(10) +
+                               '        ral.set_hdl_path_root("tb_top"); //need to be updated - real chip hierarchy' + chr(10) +
                                chr(10) +
                                '        uvm_config_db#(RAL_PKG::ral_gen_main)::set(uvm_root::get(), "*", "ral", ral);',
             "top_ral_connect": "vseqr_h.ral = this.ral;",

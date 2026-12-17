@@ -63,7 +63,7 @@ def derive_reg_width(records):
 
 def getparse():
     parser = argparse.ArgumentParser(description="input and output file about register model")
-    parser.add_argument('-i','--input_reg_table',help='please input the reg_sfr_table, the format is xxx.xlsx',required=True, default='NO_Reg_Sfr_Tabel')
+    parser.add_argument('-i','--input_reg_table',help='please input the reg_sfr_table, the format is xxx.csv',required=True, default='NO_Reg_Sfr_Tabel')
     parser.add_argument('-cov','--input_coverage_type',help='please input the collect coverage_type, the format is addr or field',required=True, default='NO_Cov_Type')
     parser.add_argument('-o','--output_regmdl_file',help='there is no define uvm register model name',required=True, default='NO_Uvm_Register_model')
     args = parser.parse_args()
@@ -450,12 +450,7 @@ def get_block(args_t,col_names, records):
             block.name		= record[col_names.index(title.block_name)][4:].lower() + "_type"
             block.address	= record[col_names.index(title.address)]
             block.hdlpath   = record[col_names.index(title.hdlpath)]
-            # mx2_type, mx2_tiny_core_type is excluded  LipingTang @20221129 
-            if block.name[0:3] == 'mx2' :
-                block.cov_type  = False
-            else:
-                block.cov_type  = cov_type
-            #block.cov_type  = cov_type
+            block.cov_type  = cov_type
             block_main.block_list.append(block)
 
         #if tag == 'REG_8' or tag == 'REG_16' or tag == 'REG_32' or tag == 'REG_736' or tag == 'REG_128' or tag == 'REG_768' or tag == 'REG_608' or tag == 'REG_256' or tag == 'REG_4768':
@@ -568,7 +563,7 @@ if __name__ == '__main__':
         block_text = block.block_text()
         ral_t     += block_text
     block_main_text = block_main.block_main_text()
-    ral_head_t          += "//Except mx2&mx2_tiny block, total fields num which has_reset = 1\n"
+    ral_head_t          += "//total fields num which has_reset = 1\n"
     ral_head_t          += "`define RST_FD_NUM  "+ str(block_main.rst_fd_num) + "\n"
     ral_sv.write(ral_head_t)
 
@@ -583,7 +578,9 @@ if __name__ == '__main__':
         wf.write(str(derive_reg_width(records)) + "\n")
     print("wrote %s" % width_file)
 
-    vaid_col=[0,2,4,5,6,7,8,9,13,19]
+    # columns shown in the md table view; 19 is only present in wide tables,
+    # so clamp to the table's own header length
+    vaid_col=[c for c in [0,2,4,5,6,7,8,9,13,19] if c < len(records[0])]
 
 
     #ral_sv_t    = open(args_t.input_reg_table.replace("csv","md"), 'w')

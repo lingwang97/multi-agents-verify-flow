@@ -21,17 +21,6 @@ class uvm_base_reg extends uvm_reg;
 		this.mirror(status, check, UVM_FRONTDOOR);
 		//in order to update ral mirror value
 	endtask
-	
-	//this task is for write mx2 core sel
-	virtual task coresel_wr(input uvm_reg_data_t value);
-		uvm_status_e       status;
-		this.write(status, value, UVM_FRONTDOOR);
-	endtask
-	//this task if for read mx2 core sel
-	virtual task coresel_rd(output uvm_reg_data_t value);
-		uvm_status_e       status;	
-		this.read(status, value, UVM_FRONTDOOR);
-	endtask
 
 
 	virtual task upd();

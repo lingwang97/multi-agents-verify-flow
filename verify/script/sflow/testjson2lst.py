@@ -93,10 +93,6 @@ def writeYml(module_file, f, name):
         continue
     case=key
     option=""
-    if "fpga" in name:
-      option="-fpga"
-    if "mx2_block" in name:
-      option="-block"
     if tests[key][testStruct.stage1] == "true":
       stage1_index += 1
       stage=stageFormat.format(stage=testStruct.stage1)
@@ -155,10 +151,6 @@ def writeModule(module_file, regression_type,f,name,gls_mode):
         if tests[key]["gate_only"] == "true":
           continue
 
-    block_level=""
-    if name == "mx2_block":
-      block_level = " BLOCK_TEST=1"
-
     dpo_sub_name=""
     mudue_name="mudue_name="+module[moduleStruct.name]+" "
     testname="testname="+key+" "
@@ -181,7 +173,7 @@ def writeModule(module_file, regression_type,f,name,gls_mode):
     
     plusArgs="" if tests[key][testStruct.plusArgs] == "" else " VCS_PLUSARGS_OPT="+tests[key][testStruct.plusArgs]
     coverage=" cm=1" if tests[key][testStruct.codecoverage] == "true" else ""
-    line=testname+iteration+mudue_name+dpo_sub_name+uvmtestname+coverage+vcsOpt+plusArgs+netlist+block_level
+    line=testname+iteration+mudue_name+dpo_sub_name+uvmtestname+coverage+vcsOpt+plusArgs+netlist
     #line=testname+iteration+mudue_name+dpo_sub_name+compile_command+uvmtestname+coverage+vcsOpt+plusArgs+netlist+block_level
     f.write(line)
     f.write("\n")
