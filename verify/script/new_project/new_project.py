@@ -525,8 +525,9 @@ def _home_rel(path):
     (never resolved against the user running new_project.py); a path under the real home is
     folded to $HOME, any other absolute path is kept as-is."""
     p = _posix(str(path).strip())
-    if p.startswith("-") or "/" not in p:
-        # compiler flags (-I/usr/include, -L/usr/lib64) and non-path values: verbatim
+    if p.startswith("-") or p.startswith("$") or "/" not in p:
+        # compiler flags (-I/usr/include), variable references ($EDA_ROOT/...) and non-path
+        # values: verbatim
         return p
     if p.startswith("~"):
         p = "$HOME/" + p.lstrip("~").lstrip("/")
@@ -553,19 +554,43 @@ def shell_setup_lines(shell, entries):
 
 
 def _rc_line_present(line, existing):
-    """True when an equivalent line is already in the rc file: the same variable set (comment
-    lines do not count), the same quoted path, or the same dir already on PATH."""
+    """True when an equivalent line is already in the rc file, compared line by line: the same
+    variable set (comments do not count), or a source/path line carrying the same quoted path.
+    A substring inside an unrelated line does not count - a hand-written tool line containing
+    /project/eda is not an existing EDA_ROOT setting."""
+    qs = re.findall(r'"([^"]*)"', line)
+    if line.startswith("source ") and qs:
+        return any(el.lstrip().startswith("source ") and qs[0] in re.findall(r'"([^"]*)"', el)
+                   for el in existing.splitlines())
+    if ("set path" in line or "PATH=" in line) and qs:
+        # a PATH line - compare by the dir it adds, not by the variable (PATH is always set);
+        # the bash form quotes "<dir>:$PATH", so drop the tail after the colon
+        d = qs[0].split(":")[0]
+        for el in existing.splitlines():
+            if ("set path" not in el and "PATH=" not in el):
+                continue
+            el_qs = re.findall(r'"([^"]*)"', el)
+            toks = []
+            for x in re.split(r'[()\s:]', el.replace("export PATH=", "").replace("set path =", "").replace("=", "")):
+                x = x.strip('"').strip()
+                if x and x not in ("$path", "$PATH"):
+                    toks.append(x)
+            if d in toks or d in el_qs:
+                return True
+        return False
     m = re.match(r"setenv\s+(\w+)\s", line) or re.match(r"export\s+(\w+)=", line)
-    if m and re.search(r"^\s*(?:setenv\s+%s\s|export\s+%s=)" % (m.group(1), m.group(1)), existing, re.M):
-        return True
-    for q in re.findall(r'"([^"]*)"', line):
-        if len(q) > 3 and q in existing:
-            return True
-    if line.startswith("export PATH="):
-        p = line[len("export PATH="):].strip().strip('"').split(":")[0]
-        if len(p) > 3 and p in existing:
-            return True
+    if m:
+        return re.search(r"^\s*(?:setenv\s+%s\s|export\s+%s=)" % (m.group(1), m.group(1)), existing, re.M) is not None
     return False
+
+
+def _rc_env_value(var, existing):
+    """The value the rc file currently sets for var (first match), or None."""
+    m = re.search(r'^\s*(?:setenv\s+%s\s+(?:"([^"]*)"|(\S+))|export\s+%s=(?:"([^"]*)"|(\S+)))' % (var, var),
+                  existing, re.M)
+    if not m:
+        return None
+    return next((g.strip('"') for g in m.groups() if g is not None), None)
 
 
 def write_shell_setup(entries, shell_override, doit):
@@ -580,7 +605,19 @@ def write_shell_setup(entries, shell_override, doit):
     existing = read_text(rc)[0] if os.path.isfile(rc) else ""
     add, skipped = [], []
     for l in lines:
-        (skipped if (l == SHELL_TAG or l == "" or _rc_line_present(l, existing)) else add).append(l)
+        if l == SHELL_TAG or l == "" or not _rc_line_present(l, existing):
+            add.append(l)
+            continue
+        m = re.match(r"(?:setenv|export)\s+(\w+)", l)
+        if m and "PATH=" not in l and "set path" not in l:
+            cur = _rc_env_value(m.group(1), existing)
+            proposed = _rc_env_value(m.group(1), l)
+            if cur is not None and cur != proposed:
+                skipped.append(l + "   (rc holds a different value: %s - remove that line if you want the new one)" % cur)
+            else:
+                skipped.append(l)
+        else:
+            skipped.append(l)
     if doit and add:
         with open(rc, "a", encoding="utf-8", newline="") as f:
             f.write("\n".join(add) + "\n")
@@ -784,9 +821,12 @@ def _sys_lz4_headers():
     return False
 
 
-def link_probe(libs):
+def link_probe(libs, cxxflags="", ldflags=""):
     """(ok, versions) whether the C++ compiler compiles AND links a program including the
     headers against libs (None when no compiler); versions = reported library versions.
+    cxxflags/ldflags are the WSIM_OEDA_CXXFLAGS/WSIM_OEDA_LDFLAGS from the environment - the
+    probe must build exactly like the waved oEDA build does (wsim_oeda passes them to
+    Verilator --CFLAGS/--LDFLAGS), otherwise it reports a failure the real build does not have.
     Verilator links FST tracing with -llz4 -lz (verilated.mk), so a missing lz4/zlib development
     package makes every waved oEDA build fail at link time while -nowave builds still pass.
     Note: the probe uses the same compiler Verilator will use (the first on PATH), so a compiler
@@ -801,7 +841,7 @@ def link_probe(libs):
         with open(src, "w") as f:
             f.write('#include <lz4.h>\n#include <zlib.h>\n#include <cstdio>\n'
                     'int main() { printf("%d %s", LZ4_versionNumber(), zlibVersion()); return 0; }\n')
-        rc, o = _run([cxx, src, "-o", out] + list(libs), timeout=60)
+        rc, o = _run([cxx, src, "-o", out] + cxxflags.split() + list(libs) + ldflags.split(), timeout=60)
         if rc != 0:
             return False, ""
         rc, o = _run([out], timeout=20)
@@ -866,11 +906,17 @@ def toolchain_findings(root=None):
     if not v:
         out["lz4"] = ("WARN", "not probed - Verilator not found (FST waveforms need the lz4 and zlib development packages, %s)" % doc)
     else:
-        ok, ver = link_probe(["-llz4", "-lz"])
+        cxxf = os.environ.get("WSIM_OEDA_CXXFLAGS", "")
+        ldf = os.environ.get("WSIM_OEDA_LDFLAGS", "")
+        ok, ver = link_probe(["-llz4", "-lz"], cxxf, ldf)
         if ok is None:
             out["lz4"] = ("WARN", "not probed - no C++ compiler on PATH (Verilator needs one to build simv)")
         elif ok:
-            out["lz4"] = ("READY", "lz4 + zlib headers and link%s (FST waveform builds)" % (" - " + ver if ver else ""))
+            withn = " (probe used WSIM_OEDA_CXXFLAGS/LDFLAGS from the environment)" if (cxxf or ldf) else ""
+            out["lz4"] = ("READY", "lz4 + zlib headers and link%s%s (FST waveform builds)" % (" - " + ver if ver else "", withn))
+        elif cxxf or ldf:
+            out["lz4"] = ("WARN", "the probe still fails with the current WSIM_OEDA_CXXFLAGS=%s WSIM_OEDA_LDFLAGS=%s - "
+                          "check the paths (header dir in CXXFLAGS, library dir in LDFLAGS) - %s" % (cxxf, ldf, doc))
         elif _sys_lz4_headers():
             _, cxx_tag = _cxx_name()
             out["lz4"] = ("WARN", "lz4/zlib ARE installed (/usr/include) but the C++ compiler on PATH (%s) cannot see them: "

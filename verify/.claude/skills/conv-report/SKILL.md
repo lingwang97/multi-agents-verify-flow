@@ -30,9 +30,8 @@ The script resolves the repo-root `sim/` from its own location, so it runs from 
 A status over several iterations is PASS only when every iteration passed, otherwise the first non-PASS status (`FAIL`, `compile_error`, `sim_setup_error`); `-` = the flow has not run the case.
 
 A case is **converged** only when it shows PASS in both `oEDA` and `VCS` columns;
-the summary line counts those. Remember the sign-off rules in
-`verify/.claude/rules/two-flow.md`: functional-coverage closure
-(`-fm`) is a separate VCS step and is NOT represented in this report.
+the summary line counts those. Functional-coverage closure (`-fm`) is a separate
+VCS step and is not in this report (sign-off rules: `verify/.claude/rules/two-flow.md`).
 
 ## Notes
 
