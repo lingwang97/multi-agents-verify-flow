@@ -12,6 +12,23 @@
 ## flags use one Verilator build under sim/oeda_build/<tag>_<sig>/ (UVM_TESTNAME
 ## is a runtime plusarg), reused while its build key is unchanged.
 ##
+## One scratch dir per invocation, named after the target like ./wsim:
+##
+##   sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/   (-tag <t> replaces the
+##   timestamp; -nopostfix drops it - a rerun of a fixed dir starts clean)
+##
+##     comp_<case>/        this case's build artifacts: build -> sim/oeda_build
+##                         symlink, build_dir text pointer
+##     sim_<case>_iterN/   one dir per run: sim.log, wave.fst, coverage.dat
+##     cov_report_<case>/  per-case annotated coverage (-covrpt)
+##     cov_<mod|group>/    merged annotated coverage (-covrpt with -m/groups)
+##     result.txt          every run of this invocation (+ pass rate for
+##                         regressions); fail_rerun.txt: one ./wsim_oeda command
+##                         per failed run
+##
+## No fixed-name file is written outside the invocation dir, so concurrent
+## wsim_oeda invocations never overwrite each other's results.
+##
 ## Source of truth lives in script/sflow/wsim_oeda; deployed to sim/ by
 ## script/file_manage.sh. Run from the repo-root sim/ directory:
 ##
@@ -33,13 +50,16 @@
 
 set -o pipefail
 
-VERSION=1.1
+VERSION=1.2
 OPTS_TESTCASE_NAME=""
 OPTS_MODULE=""
 OPTS_REGRESSION_MODE=""
 OPTS_SEED_VALUE=""
 OPTS_DUMPWAVE=""          # default: TRUE for a single case, FALSE for -m / regression groups
 OPTS_COVRPT="FALSE"
+OPTS_TAG=""
+OPTS_TAG_GIVEN=0
+OPTS_TIME_POSTFIX="TRUE"
 OPTS_JOBS=2
 CMD_PLUSARGS=()           # runtime plusargs from the command line, passed before the case JSON ones
 OPTS_COV_TYPE="${WSIM_OEDA_COV:-${WSIM_LOCAL_COV:-addr}}"
@@ -64,6 +84,8 @@ function usage() {
     echo "    -j + N                    : Parallel simulations (default 2; builds run one at a time)"
     echo "    -wave | -nowave           : FST dump on/off (default: on for -c, off for -m/groups)"
     echo "    -covrpt                   : verilator_coverage annotated report (per case; merged for -m/groups)"
+    echo "    -tag + name               : Invocation dir uvm_scratch_oeda_<target>_<name> instead of a timestamp (fixed; rerun starts clean)"
+    echo "    -nopostfix                : Drop the timestamp: uvm_scratch_oeda_<target> (fixed; rerun starts clean)"
     echo "    +NAME[=value]             : runtime plusarg passed to simv (repeatable; wins over the case JSON plusargs)"
     echo "    -h  |--help               : Show help information"
     echo "    -v  |--version            : Show version information"
@@ -87,6 +109,8 @@ while [ $# -gt 0 ]; do
         -wave)           OPTS_DUMPWAVE="TRUE" ;;
         -nowave)         OPTS_DUMPWAVE="FALSE" ;;
         -covrpt)         OPTS_COVRPT="TRUE" ;;
+        -tag)            shift; OPTS_TAG="$1"; OPTS_TAG_GIVEN=1 ;;
+        -nopostfix)      OPTS_TIME_POSTFIX="FALSE" ;;
         +*)              CMD_PLUSARGS+=("$1") ;;
         *)             echo "invalid option: $1"; usage; exit 1 ;;
     esac
@@ -105,8 +129,21 @@ else
 fi
 [[ "$OPTS_JOBS" =~ ^[1-9][0-9]*$ ]] || die "-j needs a positive integer, got '$OPTS_JOBS'"
 [ -z "$OPTS_SEED_VALUE" ] || [[ "$OPTS_SEED_VALUE" =~ ^[0-9]+$ ]] || die "-seed needs a number, got '$OPTS_SEED_VALUE'"
+[ "$OPTS_TAG_GIVEN" == "0" ] || [ -n "$OPTS_TAG" ] || die "-tag needs a name"
 if [ -z "$OPTS_DUMPWAVE" ]; then
     if [ "$RUN_MODE" == "case" ]; then OPTS_DUMPWAVE="TRUE"; else OPTS_DUMPWAVE="FALSE"; fi
+fi
+
+# One scratch dir per invocation, named after the target like ./wsim. A fixed
+# name (-tag / -nopostfix) is wiped before the run: its result.txt describes
+# this run only.
+time=$(date +"%Y_%m_%d_%H_%M_%S")
+if [ -n "$OPTS_TAG" ]; then
+    INV_DIR="$wsim_dir_path/uvm_scratch_oeda_${RUN_NAME}_${OPTS_TAG}"
+elif [ "$OPTS_TIME_POSTFIX" == "TRUE" ]; then
+    INV_DIR="$wsim_dir_path/uvm_scratch_oeda_${RUN_NAME}_${time}"
+else
+    INV_DIR="$wsim_dir_path/uvm_scratch_oeda_${RUN_NAME}"
 fi
 
 command -v verilator >/dev/null || die "verilator not on PATH - source your Verilator environment (e.g. the OSS CAD Suite environment) first"
@@ -411,10 +448,11 @@ function build_case() {
 }
 
 ################################################################################
-# Run one iteration in its own dir (sim.log, wave.fst, coverage.dat per run).
-# Result line "<case>  PASS|FAIL  seed=<n>" goes to run_iterN/result.line; the
-# main process collects them after all runs (parallel appends to one file are
-# not reliable on every filesystem).
+# Run one iteration in its own dir sim_<case>_iterN/ under the invocation dir
+# (sim.log, wave.fst, coverage.dat per run). Result line
+# "<case>  PASS|FAIL  seed=<n>" goes to the run dir's result.line; the main
+# process collects them into the invocation result.txt after all runs (parallel
+# appends to one file are not reliable on every filesystem).
 ################################################################################
 function run_one() {
     local case=$1 iter=$2 seed=$3 rundir=$4 simv=$5 testname=$6 plusargs=$7
@@ -461,47 +499,47 @@ rm -f "$listfile"
 echo "****$me****: ${#CASE_LINES[@]} case(s) selected by '${LIST_OPT[*]}' (jobs=$OPTS_JOBS wave=$OPTS_DUMPWAVE)"
 
 ORDER=()                 # case names in list order
-declare -A CASE_RES      # case -> its result.txt
-declare -A CASE_DIRS     # case -> comp_<case>/ (run dirs, cov_report, build link)
+declare -A CASE_SEEN     # case -> 1 once queued (a case listed twice runs once)
 declare -A CASE_BUILT    # case -> 1 when its build succeeded
 declare -A CASE_BUILDS   # case -> its build dir
 Q_CASE=(); Q_ITER=(); Q_SEED=(); Q_DIR=(); Q_SIMV=(); Q_TEST=(); Q_ARGS=()
 
+[ -d "$INV_DIR" ] && rm -rf "$INV_DIR"
+mkdir -p "$INV_DIR" || die "cannot create invocation dir $INV_DIR"
+: > "$INV_DIR/result.txt"
+
 for line in "${CASE_LINES[@]}"; do
     parse_case_line "$line"
     [ -n "$CASE_NAME" ] || continue
-    [ -n "${CASE_RES[$CASE_NAME]}" ] && continue     # a case listed twice runs once
-    case_sim_dir="$wsim_dir_path/uvm_scratch_oeda_${CASE_NAME}"
-    case_dir="$case_sim_dir/comp_${CASE_NAME}"
-    # clear per-run artifacts; obj_dir/compile.log/uvm_oeda.f/.build_key are leftovers
-    # of the per-case build layout (wsim_oeda 1.0) - builds now live in sim/oeda_build/
-    rm -rf "$case_sim_dir/result.txt" "$case_dir"/run_iter* "$case_dir/cov_report" \
-           "$case_dir/obj_dir" "$case_dir/compile.log" "$case_dir/uvm_oeda.f" "$case_dir/.build_key" 2>/dev/null
+    [ -n "${CASE_SEEN[$CASE_NAME]}" ] && continue     # a case listed twice runs once
+    CASE_SEEN[$CASE_NAME]=1
+    case_dir="$INV_DIR/comp_${CASE_NAME}"
     mkdir -p "$case_dir"
     ORDER+=("$CASE_NAME")
-    CASE_RES[$CASE_NAME]="$case_sim_dir/result.txt"
-    CASE_DIRS[$CASE_NAME]="$case_dir"
-    : > "$case_sim_dir/result.txt"
     iters=$WL_ITER
     [ -n "$OPTS_SEED_VALUE" ] && iters=1
     echo "****$me****: case=$CASE_NAME module=$WL_MODULE test=$WL_TESTNAME iter=$iters"
 
     if build_case; then
         ln -sfn "$BUILD_DIR" "$case_dir/build"
+        printf '%s\n' "$BUILD_DIR" > "$case_dir/build_dir"
         CASE_BUILT[$CASE_NAME]=1
         CASE_BUILDS[$CASE_NAME]="$BUILD_DIR"
         for ((iter = 0; iter < iters; iter++)); do
             if [ -n "$OPTS_SEED_VALUE" ]; then seed=$OPTS_SEED_VALUE
             else seed=$((RANDOM * 32768 + RANDOM)); fi
             Q_CASE+=("$CASE_NAME"); Q_ITER+=("$iter"); Q_SEED+=("$seed")
-            Q_DIR+=("$case_dir/run_iter${iter}"); Q_SIMV+=("$BUILD_DIR/obj_dir/simv")
+            Q_DIR+=("$INV_DIR/sim_${CASE_NAME}_iter${iter}"); Q_SIMV+=("$BUILD_DIR/obj_dir/simv")
             Q_TEST+=("$WL_TESTNAME"); Q_ARGS+=("$WL_PLUSARGS")
         done
     else
         echo "****$me****: [$CASE_NAME] not built - $BUILD_ERR"
-        [ -n "$BUILD_DIR" ] && [ -d "$BUILD_DIR" ] && ln -sfn "$BUILD_DIR" "$case_dir/build"
+        if [ -n "$BUILD_DIR" ] && [ -d "$BUILD_DIR" ]; then
+            ln -sfn "$BUILD_DIR" "$case_dir/build"
+            printf '%s\n' "$BUILD_DIR" > "$case_dir/build_dir"
+        fi
         for ((iter = 0; iter < iters; iter++)); do
-            printf '%s\t\t%s\n' "$CASE_NAME" "compile_error" >> "${CASE_RES[$CASE_NAME]}"
+            printf '%s\t\t%s\n' "$CASE_NAME" "compile_error" >> "$INV_DIR/result.txt"
         done
     fi
 done
@@ -517,25 +555,25 @@ for ((i = 0; i < ${#Q_CASE[@]}; i++)); do
         cat "${Q_DIR[$i]}/result.line"
     else
         printf '%s\t\t%s\tseed=%s\n' "${Q_CASE[$i]}" "FAIL" "${Q_SEED[$i]}"
-    fi >> "${CASE_RES[${Q_CASE[$i]}]}"
+    fi >> "$INV_DIR/result.txt"
 done
 
 if [ "$OPTS_COVRPT" == "TRUE" ]; then
     cov_all=()
     for c in "${ORDER[@]}"; do
         [ -n "${CASE_BUILT[$c]}" ] || continue
-        dats=("${CASE_DIRS[$c]}"/run_iter*/coverage.dat)
+        dats=("$INV_DIR"/sim_${c}_iter*/coverage.dat)
         [ -f "${dats[0]}" ] || continue
         cov_all+=("${dats[@]}")
         # coverage.dat records the sources relative to the build cwd ('../../../verify/...'):
         # annotate from a build dir (every one sits at the same depth)
         cov_cwd="${CASE_BUILDS[$c]}"
-        ( cd "$cov_cwd" && verilator_coverage "${dats[@]}" --annotate "${CASE_DIRS[$c]}/cov_report" >/dev/null ) \
-            && echo "****$me****: [$c] coverage annotated under ${CASE_DIRS[$c]}/cov_report" \
+        ( cd "$cov_cwd" && verilator_coverage "${dats[@]}" --annotate "$INV_DIR/cov_report_$c" >/dev/null ) \
+            && echo "****$me****: [$c] coverage annotated under $INV_DIR/cov_report_$c" \
             || echo "****$me****: WARNING: verilator_coverage failed for $c"
     done
     if [ "$RUN_MODE" == "group" ] && [ ${#cov_all[@]} -gt 0 ]; then
-        merged="$wsim_dir_path/oeda_cov_${RUN_NAME}"
+        merged="$INV_DIR/cov_${RUN_NAME}"
         rm -rf "$merged"
         ( cd "$cov_cwd" && verilator_coverage "${cov_all[@]}" --annotate "$merged" ) \
             && echo "****$me****: merged coverage of '$RUN_NAME' annotated under $merged" \
@@ -543,34 +581,30 @@ if [ "$OPTS_COVRPT" == "TRUE" ]; then
     fi
 fi
 
-# Results. Per case: sim/uvm_scratch_oeda_<case>/result.txt. A -m / group run also
-# writes sim/oeda_result.txt (all runs + pass rate, like wsim's result.txt) and
-# sim/oeda_fail_rerun.txt (one ./wsim_oeda command per failed run).
+# Results. Every run of this invocation lands in <invdir>/result.txt (already
+# collected above); a group run also writes fail_rerun.txt (one ./wsim_oeda
+# command per failed run) and appends the pass rate. Nothing is written outside
+# the invocation dir, so concurrent invocations never overwrite each other.
 cd "$wsim_dir_path" || exit 1
-total=0; pass=0
-for c in "${ORDER[@]}"; do
-    total=$((total + $(grep -c . "${CASE_RES[$c]}")))
-    pass=$((pass + $(grep -c "[[:space:]]PASS\([[:space:]]\|$\)" "${CASE_RES[$c]}")))
-done
+total=$(grep -c . "$INV_DIR/result.txt")
+pass=$(grep -c "[[:space:]]PASS\([[:space:]]\|$\)" "$INV_DIR/result.txt")
 if [ "$RUN_MODE" == "group" ]; then
-    summary="$wsim_dir_path/oeda_result.txt"
-    rerun="$wsim_dir_path/oeda_fail_rerun.txt"
-    : > "$summary"; : > "$rerun"
+    rerun="$INV_DIR/fail_rerun.txt"
+    : > "$rerun"
     rerun_args=""
     for a in "${CMD_PLUSARGS[@]}"; do rerun_args+=" $a"; done
     for c in "${ORDER[@]}"; do
-        cat "${CASE_RES[$c]}" >> "$summary"
-        awk -v c="$c" -v p="$rerun_args" '$2 == "compile_error" { print "./wsim_oeda -c " c p; exit }' "${CASE_RES[$c]}" >> "$rerun"
-        awk -v p="$rerun_args" '$2 == "FAIL" { s = $3; sub(/^seed=/, "", s); print "./wsim_oeda -c " $1 " -seed " s p }' "${CASE_RES[$c]}" >> "$rerun"
+        awk -v c="$c" -v p="$rerun_args" '$1 == c && $2 == "compile_error" { print "./wsim_oeda -c " c p; exit }' "$INV_DIR/result.txt" >> "$rerun"
+        awk -v c="$c" -v p="$rerun_args" '$1 == c && $2 == "FAIL" { s = $3; sub(/^seed=/, "", s); print "./wsim_oeda -c " $1 " -seed " s p }' "$INV_DIR/result.txt" >> "$rerun"
     done
     passrate=$((total > 0 ? pass * 100 / total : 0))
-    echo "pass rate is: ${passrate}% ($pass/$total runs). Please check oeda_result.txt for detail status." >> "$summary"
-    echo "****$me****: done ($RUN_NAME). $summary:"
-    cat "$summary"
+    echo "pass rate is: ${passrate}% ($pass/$total runs)" >> "$INV_DIR/result.txt"
+    echo "****$me****: done ($RUN_NAME). $INV_DIR/result.txt:"
+    cat "$INV_DIR/result.txt"
     [ -s "$rerun" ] && echo "****$me****: rerun commands for failures: $rerun"
 else
-    echo "****$me****: done. Results in ${CASE_RES[$RUN_NAME]:-$wsim_dir_path/uvm_scratch_oeda_$RUN_NAME/result.txt}"
-    for c in "${ORDER[@]}"; do cat "${CASE_RES[$c]}"; done
+    echo "****$me****: done. Results in $INV_DIR/result.txt"
+    cat "$INV_DIR/result.txt"
 fi
 [ "$total" -gt 0 ] && [ "$pass" -eq "$total" ] && exit 0
 exit 1

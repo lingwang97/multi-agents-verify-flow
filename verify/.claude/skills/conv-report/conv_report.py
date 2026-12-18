@@ -10,7 +10,11 @@ Usage (from anywhere; paths resolved relative to this script):
   python3 conv_report.py -o conv.txt     # also write sim/conv_report.txt
 
 Where the results come from:
-  oEDA  sim/uvm_scratch_oeda_<case>/result.txt (one dir per case, newest run only)
+  oEDA  sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/result.txt - one dir
+        per wsim_oeda invocation (-tag / -nopostfix change the suffix), its
+        lines name every case the invocation ran. Legacy 1.x layout (one fixed
+        uvm_scratch_oeda_<case>/ dir per case) is read the same way. The newest
+        invocation that ran a case wins.
   VCS   sim/uvm_scratch_<case|mod|group>_<timestamp>_..._<level>/result.txt (one
         dir per wsim invocation; -tag / -nopostfix change the suffix). Its lines
         name a run "<case>_<prefix>_iter<N>" (prefix: empty for -c, the module
@@ -93,14 +97,25 @@ def vcs_case_name(run_name, cases, prefixes):
 
 
 def scan_oeda():
-    """case -> (status, scratch dir)"""
-    res = {}
+    """case -> (status, newest invocation dir that ran it)
+
+    Handles both layouts: one dir per wsim_oeda invocation (result.txt names
+    every case it ran) and the 1.x fixed per-case dir (same file, its own case
+    only). The newest result.txt that lists a case wins.
+    """
+    best = {}   # case -> (mtime, statuses, dir)
     for d in glob.glob(os.path.join(SIM, OEDA_PREFIX + '*')):
-        case = os.path.basename(d)[len(OEDA_PREFIX):]
-        st = merge_status([s for n, s in read_lines(os.path.join(d, 'result.txt')) if n == case])
-        if st:
-            res[case] = (st, d)
-    return res
+        f = os.path.join(d, 'result.txt')
+        if not os.path.isfile(f):
+            continue
+        mtime = os.path.getmtime(f)
+        runs = {}
+        for name, st in read_lines(f):
+            runs.setdefault(name, []).append(st)
+        for case, sts in runs.items():
+            if case not in best or mtime > best[case][0]:
+                best[case] = (mtime, sts, d)
+    return {c: (merge_status(sts), d) for c, (m, sts, d) in best.items()}
 
 
 def scan_vcs(cases, modules):
@@ -128,7 +143,11 @@ def cov_mark(case, scratch, flow):
     if not scratch:
         return '-'
     if flow == 'oEDA':
-        return 'yes' if glob.glob(os.path.join(scratch, 'comp_*', 'cov_report')) else 'no'
+        # annotated report: invocation dirs keep cov_report_<case>/ (legacy 1.x
+        # per-case dirs keep comp_<case>/cov_report/)
+        if os.path.isdir(os.path.join(scratch, 'cov_report_' + case)):
+            return 'yes'
+        return 'yes' if glob.glob(os.path.join(scratch, 'comp_' + case, 'cov_report')) else 'no'
     # wsim -cm writes the coverage database into comp_<case>/simv.vdb of the invocation dir
     return 'yes' if os.path.isdir(os.path.join(scratch, 'comp_' + case, 'simv.vdb')) else 'no'
 

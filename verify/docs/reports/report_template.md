@@ -60,4 +60,4 @@ What was reported to the design side; open items; baseline (ref `deliver_bridge/
 
 ## 11. Appendix [leader]
 
-Repro commands; artifact paths (`sim/uvm_scratch_oeda_<case>/`, `sim/uvm_scratch_<case|mod|group>_<timestamp>_.../`); related documents.
+Repro commands; artifact paths (`sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/`, `sim/uvm_scratch_<case|mod|group>_<timestamp>_.../`); related documents.

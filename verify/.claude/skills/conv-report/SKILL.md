@@ -22,7 +22,7 @@ The script resolves the repo-root `sim/` from its own location, so it runs from 
 | Column | Meaning |
 |---|---|
 | `case` | case key of `json/case/<mod>.json` |
-| `oEDA` | status of the case's last oEDA run (`sim/uvm_scratch_oeda_<case>/result.txt`) |
+| `oEDA` | status of the case's last oEDA run (the `result.txt` of the newest `sim/uvm_scratch_oeda_*/` invocation dir that ran it) |
 | `oEDA-cov` | `yes` if a `-covrpt` annotated `cov_report/` exists (line/toggle coverage) |
 | `VCS` | status of the case in the newest `wsim` invocation dir that ran it (`sim/uvm_scratch_<case\|mod\|group>_<timestamp>_.../result.txt`; run names `<case>_<prefix>_iter<N>` are mapped back to the case) |
 | `VCS-cov` | `yes` if that invocation has `comp_<case>/simv.vdb` (`-cm`) |

@@ -11,7 +11,7 @@ paths:
 
 Closed-loop policy. Neighbouring canons: usage and pass criteria `verify/CLAUDE.md` (Commands / oEDA section); Verilator/OPEN_EDA coding rules `.claude/rules/oeda-verilator.md`; process tiers, passrate accounting and coverage ownership `docs/ops/multi_agent_ops.md` §3; RAL/reg-table behaviour `.claude/rules/ral.md`.
 
-Naming: the open-source flow is **oEDA** (script `wsim_oeda`, scratch `sim/uvm_scratch_oeda_<case>/`, isolation define `+define+OPEN_EDA`); the business flow is VCS (`wsim`, one `sim/uvm_scratch_<case|mod|group>_<timestamp>_.../` per invocation; layout in CLAUDE.md Commands).
+Naming: the open-source flow is **oEDA** (script `wsim_oeda`, one invocation dir `sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/` per run; layout in CLAUDE.md Commands, oEDA section); the business flow is VCS (`wsim`, one `sim/uvm_scratch_<case|mod|group>_<timestamp>_.../` per invocation).
 
 **Loop:** develop/debug a case with `./wsim_oeda -c <case> [-seed 1]` (fast iteration, FST waves) -> once stable, confirm the same case on VCS with `./wsim -c <case> -uvm` -> converge with VCS regression groups (`-smoke/-stage1/-stage2/-full`) and coverage (`-cm`, functional covergroups via `-fm`). Which VCS runs the agents start on their own: ops §3 tiers.
 
@@ -19,4 +19,4 @@ Naming: the open-source flow is **oEDA** (script `wsim_oeda`, scratch `sim/uvm_s
 
 **Capability gaps of oEDA - re-check each at convergence time:** the limits canonized in CLAUDE.md (oEDA "Limits": functional covergroups collected on VCS only, simple constraints only, no SVA - dual-track per `.claude/rules/oeda-verilator.md`, no gate/post or DPO), plus the width-macro derivation in `.claude/rules/ral.md`.
 
-**Local regression:** `./wsim_oeda -m <mod>` (or a regression group) selects cases exactly like `wsim` and gives the module's oEDA pass rate in `sim/oeda_result.txt` - case selection, shared builds, the build key and parallelism are canonized in CLAUDE.md (oEDA section) and `docs/ops/oeda_local_setup.md`.
+**Local regression:** `./wsim_oeda -m <mod>` (or a regression group) selects cases exactly like `wsim` and gives the module's oEDA pass rate in the invocation dir's `result.txt` - case selection, shared builds, the build key and parallelism are canonized in CLAUDE.md (oEDA section) and `docs/ops/oeda_local_setup.md`.

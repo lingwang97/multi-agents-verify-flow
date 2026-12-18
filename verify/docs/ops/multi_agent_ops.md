@@ -47,7 +47,7 @@ Sub-agents cannot ask the user mid-run, so file confirmation is tiered:
 ## 3. Dual-flow and coverage policy
 
 - **Flow order**: oEDA (`wsim_oeda`) leads early iteration; VCS (`wsim`) confirms and converges.
-- **Passrate definition**: pass runs / total runs (every iteration counts); pass = simv exit 0 and no `UVM_ERROR`/`UVM_FATAL` in `sim.log`. The oEDA passrate of a module comes from `./wsim_oeda -m <mod>` (`sim/oeda_result.txt`), the VCS one from the `result.txt` of the wsim invocation dir (CLAUDE.md Commands). The VCS stage starts at oEDA passrate ≥ 80%.
+- **Passrate definition**: pass runs / total runs (every iteration counts); pass = simv exit 0 and no `UVM_ERROR`/`UVM_FATAL` in `sim.log`. The oEDA passrate of a module comes from `./wsim_oeda -m <mod>` (the invocation dir's `result.txt`, `sim/uvm_scratch_oeda_<mod>_<timestamp>/`), the VCS one from the `result.txt` of the wsim invocation dir (CLAUDE.md Commands). The VCS stage starts at oEDA passrate ≥ 80%.
 - **Coverage ownership**: function coverage (covergroups) runs and converges on VCS only (`-cm`/`-fm`); property checks are dual-track — VCS runs the `<mod>_if_pc.sv` SVA (`` `ifndef OPEN_EDA `` guard), oEDA runs the logic-equivalent procedural checks in monitor/scoreboard (`` `ifdef OPEN_EDA `` guard, counted in the oEDA passrate); both sides are convergence-compared and any one-side change must be mirrored on the other.
 - **VCS runs by agents** (canonical here): debug_agent runs `wsim`, the leader schedules it, by tier:
 
