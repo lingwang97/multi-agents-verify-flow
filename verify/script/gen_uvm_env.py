@@ -22,6 +22,11 @@ import subprocess
 import shutil
 from datetime import datetime
 
+# Every default path derives from this file's location, so the generator gives the same
+# result from any working directory (it used to assume cwd == script/).
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+VERIFY_DIR = os.path.dirname(SCRIPT_DIR)
+
 def get_base_sequence_template():
     return '''`ifndef __{name_upper}_SEQ_SV_
 `define __{name_upper}_SEQ_SV_
@@ -2925,7 +2930,7 @@ def generate_tb_top(config, output_dir):
                 break
         
         skip_update=False
-        with open("../uvc/"+tls+"/env/"+tls+"_pkg.sv",mode='r' ,encoding='utf-8') as f:
+        with open(os.path.join(output_dir, "uvc", tls, "env", tls+"_pkg.sv"),mode='r' ,encoding='utf-8') as f:
             lines =f.readlines()
             #print("line",lines)
             for line in lines:
@@ -2943,7 +2948,7 @@ def generate_tb_top(config, output_dir):
             else:
                 new_pkg=lines
 
-        with open("../uvc/"+tls+"/env/"+tls+"_pkg.sv",mode='w' ,encoding='utf-8') as f:    
+        with open(os.path.join(output_dir, "uvc", tls, "env", tls+"_pkg.sv"),mode='w' ,encoding='utf-8') as f:    
             for newline in new_pkg:
                 f.write(newline)
         print(f"update pkg done for mudule "+tls)
@@ -3132,9 +3137,9 @@ def generate_uvc_modules(config, output_dir,overwrite):
         # gen_uvc.py
         print("adapter_type:",adapter_type)
         if(adapter_type):
-            cmd = [sys.executable, "gen_uvc.py", "-n", module_name, "-o", module_dir,"-t",adapter_type]
+            cmd = [sys.executable, os.path.join(SCRIPT_DIR, "gen_uvc.py"), "-n", module_name, "-o", module_dir,"-t",adapter_type]
         else:
-            cmd = [sys.executable, "gen_uvc.py", "-n", module_name, "-o", module_dir]
+            cmd = [sys.executable, os.path.join(SCRIPT_DIR, "gen_uvc.py"), "-n", module_name, "-o", module_dir]
         
         try:
             #result = subprocess.run(cmd, capture_output=True, text=True, cwd=os.getcwd())
@@ -3740,8 +3745,8 @@ def main():
     )
     parser.add_argument('-c', '--config', default=None, 
                         help='Configuration JSON file')
-    parser.add_argument('-o', '--output', default='../',
-                        help='Output directory')
+    parser.add_argument('-o', '--output', default=VERIFY_DIR,
+                        help='Output directory (default: the verify/ tree this script lives in)')
     parser.add_argument('--gcfg', action='store_true',
                         help='Generate default config file')
     parser.add_argument('--guvc', action='store_true',
@@ -3794,7 +3799,7 @@ def main():
         print()
 
     print("Generating Test Json File...")
-    generate_testjson(config=config, output_dir="../json")
+    generate_testjson(config=config, output_dir=os.path.join(output_dir, "json"))
 
     print("Generating Interface Connect File...")
     generate_interface(config, output_dir)
