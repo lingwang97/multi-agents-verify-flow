@@ -457,10 +457,20 @@ def scan_design(root):
                         "reasons": ["module not instantiated by any other RTL module, largest hierarchy first"],
                         "alternatives": [{"value": [t["module"]], "note": "%d instances below (%s)" % (t["instances_below"], t["file"])}
                                          for t in res["tops"][1:6]]}
-    # register table: CSVs with the RalGen columns, anywhere under the design root
+    # register table: CSVs with the RalGen columns, anywhere under the design root or the
+    # spec directory (a register table often ships with the design documents); without a
+    # recorded spec_dir the usual spec locations are searched
     droot_abs = resolve(repo, droot)
+    sdir = a["answers"].get("spec_dir")
+    spec_roots = ([sdir] if sdir and sdir != "none" else
+                  [] if sdir == "none" else ["verify/docs/spec", "docs/spec", "spec"])
+    reg_csvs = set(csvs) | set(glob.glob(os.path.join(droot_abs, "**", "*.csv"), recursive=True))
+    for sr in spec_roots:
+        sp = resolve(repo, sr)
+        if os.path.isdir(sp):
+            reg_csvs |= set(glob.glob(os.path.join(sp, "**", "*.csv"), recursive=True))
     regs = []
-    for p in sorted(set(csvs) | set(glob.glob(os.path.join(droot_abs, "**", "*.csv"), recursive=True))):
+    for p in sorted(reg_csvs):
         try:
             with open(p, encoding="utf-8", errors="replace", newline="") as f:
                 for row in csv.reader(f):
@@ -472,7 +482,7 @@ def scan_design(root):
             pass
     sugg["reg_table"] = {"value": regs[0] if regs else None,
                          "confidence": "high" if len(regs) == 1 else ("medium" if regs else "low"),
-                         "reasons": ["CSV with the RalGen columns %s" % "/".join(REG_COLS)] if regs else ["no CSV with the RalGen columns found"],
+                         "reasons": ["CSV with the RalGen columns %s" % "/".join(REG_COLS)] if regs else ["no CSV with the RalGen columns found under the design root or %s" % (", ".join(spec_roots) or "a spec directory")],
                          "alternatives": [{"value": r, "note": "also matches"} for r in regs[1:5]]}
     # diff against what is recorded / written now
     vb = var_by_id(registry())
@@ -593,6 +603,15 @@ def _rc_env_value(var, existing):
     return next((g.strip('"') for g in m.groups() if g is not None), None)
 
 
+def _eda_expand(s, eda):
+    """s with $EDA_ROOT / ${EDA_ROOT} replaced by the EDA root value, so a line written in the
+    $EDA_ROOT/... form and its absolute spelling compare as the same line."""
+    if not eda:
+        return s
+    eda = eda.rstrip("/")
+    return s.replace("${EDA_ROOT}", eda).replace("$EDA_ROOT", eda)
+
+
 def write_shell_setup(entries, shell_override, doit):
     """Append the tool-env lines to the login shell rc: ~/.bashrc for bash/zsh, ~/.cshrc for
     csh/tcsh and whenever the shell is unknown (user decision). Dry-run by default: returns
@@ -603,16 +622,20 @@ def write_shell_setup(entries, shell_override, doit):
     rc = os.path.expanduser("~/.cshrc" if kind == "csh" else "~/.bashrc")
     lines = shell_setup_lines(kind, [(k, a, _home_rel(v)) for k, a, v in entries])
     existing = read_text(rc)[0] if os.path.isfile(rc) else ""
+    # the EDA root the comparison expands: the value being written, else the rc's, else the shell's
+    eda = (next((v for k, a, v in entries if k == "env" and a == "EDA_ROOT"), None)
+           or _rc_env_value("EDA_ROOT", existing) or os.environ.get("EDA_ROOT"))
+    existing_x = _eda_expand(existing, eda)
     add, skipped = [], []
     for l in lines:
-        if l == SHELL_TAG or l == "" or not _rc_line_present(l, existing):
+        if l == SHELL_TAG or l == "" or not _rc_line_present(_eda_expand(l, eda), existing_x):
             add.append(l)
             continue
         m = re.match(r"(?:setenv|export)\s+(\w+)", l)
         if m and "PATH=" not in l and "set path" not in l:
             cur = _rc_env_value(m.group(1), existing)
             proposed = _rc_env_value(m.group(1), l)
-            if cur is not None and cur != proposed:
+            if cur is not None and _eda_expand(cur, eda) != _eda_expand(proposed or "", eda):
                 skipped.append(l + "   (rc holds a different value: %s - remove that line if you want the new one)" % cur)
             else:
                 skipped.append(l)
