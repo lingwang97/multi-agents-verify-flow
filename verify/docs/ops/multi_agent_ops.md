@@ -43,11 +43,15 @@ Sub-agents cannot ask the user mid-run, so file confirmation is tiered:
 - Parallel agents **≤ 6**.
 - One dev/debug instance per module at a time (avoids file-conflict surface); cross-module parallelism is fine.
 - Simulation load: VCS runs follow §3 (tiers, `WSIM_AGENT_VCS_MAX_JOBS`, background runs); oEDA compiles are heavy - consecutive cases run as one `wsim_oeda -m <mod>` regression (shared builds, `-j` parallel simulations).
+- **Run ownership**: whoever starts a `wsim`/`wsim_oeda` run collects it - a sub-agent waits for every background run it started and reads its invocation dir (`result.txt` closed by the `pass rate is:` line) before it reports; it never ends its turn on a "waiting for the background task" note. A run it cannot wait for (timeout) is named in the report with its invocation dir.
+- **Checkpoints on disk**: a sub-agent records each finished sub-step (feature batch, case batch, regression + coverage review, fix) as one dated line in its progress file (`docs/features/<mod>/PROGRESS.md` for dev, `docs/memory/debug/<mod>.md` for debug) when it finishes, not at the end of the dispatch - a session that ends or a dispatch that dies leaves the state readable, and a re-dispatch starts from the last record.
+- **Completion is judged on disk, not by notification**: a sub-agent completion notification is one signal among four. When a notification says "waiting", or none arrives within the duration the dispatch expected (default 30 min of silence), the leader runs `python3 script/ops_watch.py -e <expected output> ...` (expected outputs from the dispatch, §7): DONE → read the outputs and take over; ALIVE → check again later; STALLED → read what is on disk, then re-dispatch from the last checkpoint. The leader runs the same check before ending a session with sub-agents still running (they end with the session) and records unfinished ones on the taskboard.
 
 ## 3. Dual-flow and coverage policy
 
 - **Flow order**: oEDA (`wsim_oeda`) leads early iteration; VCS (`wsim`) confirms and converges.
 - **Passrate definition**: pass runs / total runs (every iteration counts); pass = simv exit 0 and no `UVM_ERROR`/`UVM_FATAL` in `sim.log`. The oEDA passrate of a module comes from `./wsim_oeda -m <mod>` (the invocation dir's `result.txt`, `sim/uvm_scratch_oeda_<mod>_<timestamp>/`), the VCS one from the `result.txt` of the wsim invocation dir (CLAUDE.md Commands). The VCS stage starts at oEDA passrate ≥ 80%.
+- **Development-time coverage (oEDA)**: code + toggle coverage (`wsim_oeda -m <mod> -covrpt`) is the feedback loop of development, read per case batch with `python3 script/cov_gaps.py -t <mod>` (zero-hit DUT points, stuck bits - a field that only ever held one value); it guides the next batch and is evidence for a feature's `done` (`docs/features/README.md`), never a sign-off number.
 - **Coverage ownership**: function coverage (covergroups) runs and converges on VCS only (`-cm`/`-fm`); property checks are dual-track — VCS runs the `<mod>_if_pc.sv` SVA (`` `ifndef OPEN_EDA `` guard), oEDA runs the logic-equivalent procedural checks in monitor/scoreboard (`` `ifdef OPEN_EDA `` guard, counted in the oEDA passrate); both sides are convergence-compared and any one-side change must be mirrored on the other.
 - **VCS runs by agents** (canonical here): debug_agent runs `wsim`, the leader schedules it, by tier:
 
@@ -107,6 +111,7 @@ Retrieval entry point: **look up this table first** to find the canonical home o
 | Dual-track property / coverage questions | `.claude/rules/oeda-verilator.md` + ops §3 + `.claude/rules/two-flow.md` |
 | Locate any document | this map + the key-entries list above |
 | Change the multi-agent process | this file (ops) — then sync the charter summaries |
+| Is a dispatched task done or stuck? | §2 (completion check) + `script/ops_watch.py` |
 
 Entry format: a dated heading plus the fields of the log's `_template.md` (fw_env_memory and dev: change / reason / impact; debug: symptom / root cause / fix / impact; deliver: status / design-side input / open items). The leader may read all memories; agents cross-reference as needed (review_agent must read dev/debug memories; deliver_agent reads debug memories and features progress). To change a rule: edit the canon first, sync the summaries, then grep the old wording for missed spots (R6); after changing `CLAUDE.md` or anything under `.claude/`, run `/doctor prompt-audit` in an interactive session (read-only report; default scope = CLAUDE.md + `.claude/` rules/skills/agents, pass `docs/` to cover the docs tree) and route its findings through the normal approval.
 
@@ -136,7 +141,7 @@ Entry format: a dated heading plus the fields of the log's `_template.md` (fw_en
 
 ## 7. Standard leader dispatch input
 
-A sub-agent task prompt must contain: target module/scope, spec basis (doc paths or a "pre-research mode" declaration), RTL access (pre-research: free; doc mode: "none" or the approved grant - category, scope, task id), whether it carries user approval (source-of-truth operations), for debug_agent the VCS tier the user approved and the job share (§3), expected outputs and report requirements, and the relevant memory/features file paths. Check the returned report against the charter's report format; ask for missing items before folding into the user report.
+A sub-agent task prompt must contain: target module/scope, spec basis (doc paths or a "pre-research mode" declaration), RTL access (pre-research: free; doc mode: "none" or the approved grant - category, scope, task id), whether it carries user approval (source-of-truth operations), for debug_agent the VCS tier the user approved and the job share (§3), the expected outputs as paths (what `ops_watch.py -e` checks, §2) and the report requirements, on a re-dispatch the last checkpoint record to resume from (§2), and the relevant memory/features file paths. Check the returned report against the charter's report format; ask for missing items before folding into the user report.
 
 ## 8. New-requirement intake
 

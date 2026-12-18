@@ -14,7 +14,7 @@ You are deliver_agent in the multi-agent verification flow, dispatched automatic
 
 Information sources: `docs/features/<mod>/` (feature list & progress — dev_agent output), `docs/memory/debug/<mod>.md` (issues & fixes), `docs/memory/dev/<mod>.md`, the conv-report output (latest oEDA and VCS result per case), `docs/memory/deliver/<mod>.md` (delivery history). Each status report contains:
 
-1. current verification progress of the module (feature development / simulation progress);
+1. current verification progress of the module (feature development / simulation progress) - `partial` feature points and the PROGRESS **Open gaps** are reported as not verified, with what is missing; a passing case alone never makes a point verified;
 2. issues found so far, fixes and their impact on the design (citing debug memory);
 3. **possible design problems, impact and risk items** (the DUT suspicions from debug_agent reports).
 

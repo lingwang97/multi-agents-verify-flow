@@ -22,9 +22,10 @@
 ##     sim_<case>_iterN/   one dir per run: sim.log, wave.fst, coverage.dat
 ##     cov_report_<case>/  per-case annotated coverage (-covrpt)
 ##     cov_<mod|group>/    merged annotated coverage (-covrpt with -m/groups)
-##     result.txt          every run of this invocation (+ pass rate for
-##                         regressions); fail_rerun.txt: one ./wsim_oeda command
-##                         per failed run
+##     result.txt          every run of this invocation, closed by the pass-rate
+##                         line (its presence = invocation finished);
+##                         fail_rerun.txt (groups): one ./wsim_oeda command per
+##                         failed run
 ##
 ## No fixed-name file is written outside the invocation dir, so concurrent
 ## wsim_oeda invocations never overwrite each other's results.
@@ -583,7 +584,7 @@ fi
 
 # Results. Every run of this invocation lands in <invdir>/result.txt (already
 # collected above); a group run also writes fail_rerun.txt (one ./wsim_oeda
-# command per failed run) and appends the pass rate. Nothing is written outside
+# command per failed run). Nothing is written outside
 # the invocation dir, so concurrent invocations never overwrite each other.
 cd "$wsim_dir_path" || exit 1
 total=$(grep -c . "$INV_DIR/result.txt")
@@ -597,8 +598,12 @@ if [ "$RUN_MODE" == "group" ]; then
         awk -v c="$c" -v p="$rerun_args" '$1 == c && $2 == "compile_error" { print "./wsim_oeda -c " c p; exit }' "$INV_DIR/result.txt" >> "$rerun"
         awk -v c="$c" -v p="$rerun_args" '$1 == c && $2 == "FAIL" { s = $3; sub(/^seed=/, "", s); print "./wsim_oeda -c " $1 " -seed " s p }' "$INV_DIR/result.txt" >> "$rerun"
     done
-    passrate=$((total > 0 ? pass * 100 / total : 0))
-    echo "pass rate is: ${passrate}% ($pass/$total runs)" >> "$INV_DIR/result.txt"
+fi
+# the pass-rate line closes result.txt in every mode (like wsim): its presence
+# marks a finished invocation (ops_watch.py, conv_report skip it as a run line)
+passrate=$((total > 0 ? pass * 100 / total : 0))
+echo "pass rate is: ${passrate}% ($pass/$total runs)" >> "$INV_DIR/result.txt"
+if [ "$RUN_MODE" == "group" ]; then
     echo "****$me****: done ($RUN_NAME). $INV_DIR/result.txt:"
     cat "$INV_DIR/result.txt"
     [ -s "$rerun" ] && echo "****$me****: rerun commands for failures: $rerun"
