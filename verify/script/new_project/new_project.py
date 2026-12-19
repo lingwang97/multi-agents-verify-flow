@@ -1704,6 +1704,21 @@ def audit(repo):
                     res.append(("FAIL", "registry", "config key %s is neither registered nor listed in fixed_config_keys (maintenance.md R7)" % k))
     except (OSError, ValueError):
         pass
+    # '- Existing projects:' must start its own line, or resync never prints it (maintenance.md R8)
+    fe = os.path.join(verify, "docs", "memory", "fw_env_memory.md")
+    for n, line in enumerate(read_text(fe)[0].split("\n") if os.path.isfile(fe) else [], 1):
+        if re.search(r"\S.*(?<!`)%s" % re.escape(MIGRATION_TAG), line):     # quoted mentions are fine
+            res.append(("FAIL", "migration", "fw_env_memory.md:%d: '%s' inside a line - put it on its own line, "
+                        "resync reads only lines that start with it (maintenance.md R8)" % (n, MIGRATION_TAG)))
+    # names a function reads but nothing defines (a NameError on a path nobody ran yet)
+    for f in files:
+        if f.startswith("verify/") and f.endswith(".py"):
+            for n, name in _undefined_names(os.path.join(repo, f)):
+                res.append(("FAIL", "undefined", "%s:%d: '%s' is used but never defined" % (f, n, name)))
+    # resync end to end on a scratch bootstrap: take / merge / conflict / add + recorded commit
+    # (bootstrap runs this audit itself: the selftest's own bootstrap and resync skip it)
+    if not os.environ.get("NP_RESYNC_SELFTEST") and "bootstrapped_from" not in load_answers(verify):
+        res.append(_resync_selftest(repo))
     # envdiag draws the env structure from the generated code: its extraction must still
     # match the generator templates (a template change that breaks a pattern fails here)
     ed = os.path.join(verify, "script", "envdiag.py")
@@ -1715,6 +1730,167 @@ def audit(repo):
     if not any(r[0] == "FAIL" for r in res):
         res.append(("READY", "audit", "%d files classified, %d carried, no module names, doc map and registry complete" % (len(files), len(carried))))
     return res
+
+
+def _undefined_names(path):
+    """[(line, name)] of global names read in a module that neither it nor builtins define
+    (stdlib symtable; a file with 'import *' is skipped)."""
+    import builtins
+    import symtable
+    try:
+        src = read_text(path)[0]
+        top = symtable.symtable(src, path, "exec")
+    except (SyntaxError, ValueError, OSError):
+        return []
+    if re.search(r"^\s*from\s+\S+\s+import\s+\*", src, re.M):
+        return []
+    defined = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__builtins__", "__spec__",
+                                    "__loader__", "__package__", "__path__", "__annotations__"}
+    tables = [top]
+    i = 0
+    while i < len(tables):
+        tables.extend(tables[i].get_children())
+        i += 1
+    for t in tables:
+        for sy in t.get_symbols():
+            if (t is top and (sy.is_assigned() or sy.is_imported() or sy.is_namespace())) or \
+                    (t is not top and sy.is_declared_global() and sy.is_assigned()):
+                defined.add(sy.get_name())
+    bad = {}
+    for t in tables:
+        for sy in t.get_symbols():
+            if sy.is_referenced() and sy.is_global() and sy.get_name() not in defined:
+                bad.setdefault(sy.get_name(), t.get_lineno())
+    lines = src.split("\n")
+    out = []
+    for name, start in sorted(bad.items()):
+        rx = re.compile(r"\b%s\b" % re.escape(name))
+        n = next((i for i in range(max(start, 1), len(lines) + 1) if rx.search(lines[i - 1])), start)
+        out.append((n, name))
+    return out
+
+
+def _resync_selftest(repo):
+    """Bootstrap a scratch project from this framework, shape four carried files against an
+    older framework commit (take / merge / conflict / add), run resync --base <old> dry and
+    for real, then check the result and that a second run finds nothing to do."""
+    import difflib
+    rc, head = _run(["git", "-C", repo, "rev-parse", "--short", "HEAD"])
+    if rc != 0:
+        return ("WARN", "resync", "skipped - the framework is not a git repo")
+    head = head.strip()
+    m = _manifest(full=True)
+    _, dirty = _run(["git", "-C", repo, "status", "--porcelain"])
+    dirty = {l[3:].strip().strip('"') for l in dirty.splitlines()}
+
+    def show(c, f):
+        r, b = _git_bytes(repo, ["show", "%s:%s" % (c, f)])
+        return b.decode("utf-8").replace("\r\n", "\n") if r == 0 else None
+
+    pick = None
+    for k in range(1, 60):
+        base = "HEAD~%d" % k
+        r, so = _run(["git", "-C", repo, "diff", "--name-status", base, "HEAD", "--", "verify"], timeout=60)
+        if r != 0:
+            break
+        ch = [l.split("\t") for l in so.splitlines()]
+        cand = [x[1] for x in ch if len(x) == 2 and x[1].endswith(".md") and classify(x[1], m) == "carry"
+                and x[1] not in dirty]
+        adds = [x[1] for x in ch if len(x) == 2 and x[0] == "A" and classify(x[1], m) == "carry" and x[1] not in dirty]
+        if not adds or len(cand) < 3:
+            continue
+        roles = {}
+        for f in cand:
+            if len(roles) == 3:
+                break
+            if f in adds:
+                continue
+            B, T = show(base, f), show("HEAD", f)
+            if not B or not T or B == T:
+                continue
+            bl, tl = B.split("\n"), T.split("\n")
+            ops = [o for o in difflib.SequenceMatcher(None, bl, tl).get_opcodes() if o[0] != "equal"]
+            if "conflict" not in roles and any(o[0] == "replace" for o in ops):
+                roles["conflict"] = (f, B, next(o for o in ops if o[0] == "replace")[1])
+            elif "merge" not in roles and bl[:3] == tl[:3] and ops[0][1] >= 3:
+                roles["merge"] = (f, B, None)
+            elif "take" not in roles:
+                roles["take"] = (f, B, None)
+        if len(roles) == 3 and adds:
+            pick = (base, roles, adds[0])
+            break
+    if pick is None:
+        return ("WARN", "resync", "skipped - no older commit gives take/merge/conflict/add cases")
+    base, roles, addf = pick
+    rc, base_sha = _run(["git", "-C", repo, "rev-parse", "--short", base])
+    base_sha = base_sha.strip()
+    dst = os.path.join(repo, "sim", "_np_resync_selftest")
+    shutil.rmtree(dst, ignore_errors=True)
+    me = os.path.abspath(__file__)
+    env = dict(os.environ, NP_RESYNC_SELFTEST="1")
+    try:
+        r = subprocess.run([sys.executable, me, "bootstrap", "--dst", dst], capture_output=True, text=True,
+                           env=env, timeout=300)
+        if r.returncode != 0:
+            return ("FAIL", "resync", "selftest bootstrap failed: " + " ".join((r.stdout + r.stderr).split())[:300])
+        pv = os.path.join(dst, "verify")
+
+        def put(f, text):
+            with open(os.path.join(dst, f), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+
+        f_take, B, _ = roles["take"]
+        put(f_take, B)
+        f_merge, B, _ = roles["merge"]
+        put(f_merge, "\n".join(B.split("\n")[:1] + ["<!-- resync selftest: local edit -->"] + B.split("\n")[1:]))
+        f_conf, B, li = roles["conflict"]
+        bl = B.split("\n")
+        bl[li] = "resync selftest: conflicting local edit"
+        put(f_conf, "\n".join(bl))
+        os.remove(os.path.join(dst, addf))
+
+        def resync(*extra):
+            rr = subprocess.run([sys.executable, me, "--root", pv, "resync"] + list(extra), capture_output=True,
+                                text=True, env=env, timeout=300)
+            rows = {}
+            for l in rr.stdout.splitlines():
+                p = l.split()
+                if len(p) >= 2 and p[0] in ("take", "merge", "conflict", "add", "keep", "delete?", "delete", "removed-modified"):
+                    rows[p[1]] = p[0]
+            return rr, rows
+
+        want = {f_take: "take", f_merge: "merge", f_conf: "conflict", addf: "add"}
+        errs = []
+        for dry in (True, False):
+            rr, rows = resync("--base", base_sha, *(["--dry-run"] if dry else []))
+            if rr.returncode != 0:
+                return ("FAIL", "resync", "selftest resync crashed: %s | bootstrap: %s"
+                        % (" ".join(rr.stderr.split())[-400:], " ".join(r.stdout.split())[:200]))
+            errs += ["%s%s: %s, expected %s" % ("dry " if dry else "", f, rows.get(f), a)
+                     for f, a in want.items() if rows.get(f) != a]
+        T_take, T_merge = show("HEAD", f_take), show("HEAD", f_merge)
+        if _read_opt(os.path.join(dst, f_take)) != T_take:
+            errs.append("take did not write the framework version")
+        got = _read_opt(os.path.join(dst, f_merge)) or ""
+        if "resync selftest: local edit" not in got or got.replace("<!-- resync selftest: local edit -->\n", "") != T_merge:
+            errs.append("merge lost a side")
+        if not os.path.isfile(os.path.join(dst, f_conf + ".fw-new")):
+            errs.append("conflict wrote no .fw-new")
+        if not os.path.isfile(os.path.join(dst, addf)):
+            errs.append("add did not create the file")
+        rec = (load_answers(pv).get("synced_from") or {})
+        if rec.get("commit") != head or rec.get("base") != base_sha:
+            errs.append("answers.json synced_from records commit %r base %r, expected %s / %s"
+                        % (rec.get("commit"), rec.get("base"), head, base_sha))
+        rr, rows = resync("--dry-run")      # second sync from the recorded commit: nothing to do
+        busy = sorted(f for f, a in rows.items() if a != "keep")
+        if rr.returncode != 0 or busy:
+            errs.append("second resync not idle: %s" % (busy or " ".join(rr.stderr.split())[-200:]))
+        if errs:
+            return ("FAIL", "resync", "selftest (base %s): %s" % (base_sha, "; ".join(errs)))
+        return ("READY", "resync", "selftest OK against %s: take/merge/conflict/add, recorded commit, idle rerun" % base_sha)
+    finally:
+        shutil.rmtree(dst, ignore_errors=True)
 
 
 def cmd_audit(markdown):
@@ -2065,7 +2241,7 @@ def cmd_resync(root, dry, deletes, base_override, markdown):
                     act, why = "conflict", "%d conflicting hunk(s)" % n if n > 0 else "merge failed"
             dst = os.path.join(proj, f)
             if act == "conflict":
-                full_t = T if pre is None else pre + T + suf
+                full_t = T
                 rows.append(("conflict", f, why + " - framework version in %s.fw-new" % os.path.basename(f)))
                 if not dry:
                     if isinstance(full_t, bytes):
@@ -2074,11 +2250,9 @@ def cmd_resync(root, dry, deletes, base_override, markdown):
                     else:
                         write_text(dst + ".fw-new", full_t, read_text(dst)[1] if os.path.isfile(dst) else "\n")
                 continue
-            rows.append((act, f, why if pre is None else why + " (section 1 rules only)"))
+            rows.append((act, f, why))
             if dry:
                 continue
-            if pre is not None:
-                out = pre + out + suf
             if isinstance(out, bytes):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "wb") as fh:
@@ -2117,9 +2291,9 @@ def cmd_resync(root, dry, deletes, base_override, markdown):
         fe_b = _read_opt(os.path.join(tb, fe)) if has_base else None
         if isinstance(fe_t, str):
             seen_b = set(_fw_migrations(fe_b)) if isinstance(fe_b, str) else set()
-            for head, line in _fw_migrations(fe_t):
-                if (head, line) not in seen_b:
-                    notes.append("hand migration [%s]: %s" % (head, line))
+            for entry, line in _fw_migrations(fe_t):     # not 'head': that is the synced commit
+                if (entry, line) not in seen_b:
+                    notes.append("hand migration [%s]: %s" % (entry, line))
         if any(f.startswith(DEPLOY_PREFIXES) for f in changed_fw):
             notes.append("flow scripts changed - redeploy: bash verify/script/file_manage.sh")
         rc, st = _run(["git", "-C", SRC_REPO, "status", "--porcelain", "--", "verify", "deliver_bridge"])
