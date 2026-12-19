@@ -514,12 +514,12 @@ def env_subviews(cfg, facts, cli_subs, errs):
     for s in subsystem_facts(cfg):
         fs = [by[m] for m in s["members"] if m in by]
         out.append({"name": s["name"], "fs": fs, "drive": set(s["drive"]),
-                    "desc": s["desc"], "planned": False})
+                    "desc": s["desc"], "planned": False, "fd": s["ral_frontdoor"]})
         for m in s["members"]:
             owner[m] = s["name"]
     for name, ms, task in cli_subs:
         fs = [by[m] for m in ms if m in by]
-        out.append({"name": name, "fs": fs, "drive": set(ms), "desc": task, "planned": True})
+        out.append({"name": name, "fs": fs, "drive": set(ms), "desc": task, "planned": True, "fd": None})
         for m in ms:
             if m in owner:
                 errs.append("module '%s' is in config subsystem %s and CLI subsystem %s - "
@@ -553,7 +553,7 @@ def env_subsys_text(sv):
         driven = f["name"] in sv["drive"]
         suffix = "  <-- external stimulus" if driven else "  (internal: driven through the interconnect)"
         L.append("  " + _env_line(f, driven) + suffix)
-    for f in [x for x in sv["fs"] if x["adapter"]]:
+    for f in [x for x in sv["fs"] if x["adapter"] and sv.get("fd") in (None, x["name"])]:
         L.append("  RAL     " + _env_ral_chain(f))
     L.append("  flow    seq -> seqr -> drv -> DUT -> mon -> sb/cov (drv only on drive members)")
     L.append("  files   test/<ss>_subsys_base_test.sv, seq/<ss>_subsys_base_seq.sv, tb_top_<ss>.sv,")
@@ -666,7 +666,7 @@ def env_mermaid_view(cfg, facts, subviews, title):
     for sv in subviews:
         extra = []
         for f in sv["fs"]:
-            if f["adapter"]:
+            if f["adapter"] and sv.get("fd") in (None, f["name"]):   # config entry: its ral_frontdoor only
                 aid = node_id(sv["name"]) + "_" + node_id(f["name"]) + "_ad"
                 extra.append('  RAL --> %s' % aid)
                 extra.append('  %s -.-> E_%s' % (aid, node_id(f["name"])))
@@ -880,7 +880,7 @@ def env_svg_views(cfg, facts, subviews, title, errs):
         out.append(("subsys_" + sv["name"], render(
             "SUBSYSTEM %s  tb_top_%s.sv" % (sv["name"], sv["name"]), "%s_subsys_base_test" % sv["name"],
             sv["fs"], (lambda f, sv=sv: f["name"] in sv["drive"]),
-            "SUBSYSTEM DUT %s" % sv["name"], sv["planned"], bool(top_ral), None)))
+            "SUBSYSTEM DUT %s" % sv["name"], sv["planned"], bool(top_ral), None, fd=sv.get("fd"))))
     for f in [x for x in facts if x["block"]]:
         out.append(("blk_" + f["name"], render(
             "BLOCK %s  tb_top_%s.sv" % (f["name"], f["name"]), "%s_block_base_test" % f["name"],

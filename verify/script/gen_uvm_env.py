@@ -3565,7 +3565,7 @@ def generate_base_test(config, output_dir):
                 cfg_override_functions.append(f"    set_type_override(\"{mn}_base_cfg\", {mn}_cfg_override, replace);")
                 cfg_override_functions.append("endfunction")
                 cfg_override_functions.append("")
-            if bus:
+            if bus and mn == ss['ral_frontdoor']:   # one bus sequencer per map: only the frontdoor member
                 adapter_decls.append(f"    {mn}_pkg::{mn}_reg2{bus}_adapter   {mn}_adapter_h;")
                 adapter_creates.append(f"        // create adapter for {mn}")
                 adapter_creates.append(f"        {mn}_adapter_h = {mn}_pkg::{mn}_reg2{bus}_adapter::type_id::create(\"{mn}_adapter_h\", this);")
@@ -3573,16 +3573,16 @@ def generate_base_test(config, output_dir):
         content = get_subsys_base_test_template().format(
             ss=ss_name, ss_upper=ss_name.upper(),
             env_declarations='\n'.join(env_declarations),
-            adapter_decls='\n'.join(adapter_decls) or "    // no adapter: no member has an adapter_type",
+            adapter_decls='\n'.join(adapter_decls) or "    // no adapter: no ral_frontdoor member (backdoor / hdl_path only)",
             vif_declarations='\n'.join(vif_declarations) or "    // (no member interfaces)",
             cfg_declarations='\n'.join(cfg_declarations) or "    // (no member configs)",
             randomize_declarations='\n'.join(randomize_declarations) or "    // (no member configs)",
             cfg_override_declarations='\n'.join(cfg_override_declarations) or "    // (no member configs)",
             env_creates='\n'.join(env_creates),
             cfg_creates='\n'.join(cfg_creates) or "        // (no member configs)",
-            adapter_creates='\n'.join(adapter_creates) or "        // no adapter: no member has an adapter_type",
+            adapter_creates='\n'.join(adapter_creates) or "        // no adapter: no ral_frontdoor member (backdoor / hdl_path only)",
             vif_gets='\n'.join(vif_gets) or "        // (no member interfaces)",
-            adapter_connects='\n'.join(adapter_connects) or "        // no adapter: RAL map has no bus sequencer",
+            adapter_connects='\n'.join(adapter_connects) or "        // not wired: no ral_frontdoor member - RAL map has no bus sequencer",
             randomize_calls='\n'.join(randomize_calls) or "        // (no member cfgs to randomize)",
             randomize_functions='\n'.join(randomize_functions) or "// (no member cfgs)",
             cfg_override_functions='\n'.join(cfg_override_functions) or "// (no member cfgs)",
@@ -3914,10 +3914,14 @@ def parse_config(config_file):
 
 def subsystem_facts(config):
     """Normalised subsystem entries from the config (single home, also used by
-    config_view.py): [{name, members, drive, desc}]. 'drive' lists the members that
+    config_view.py): [{name, members, drive, desc, ral_frontdoor}]. 'drive' lists the members that
     receive EXTERNAL stimulus at the subsystem boundary (their UVC drives, like a
     block test); members not in 'drive' are passive (monitor-only, driven through
-    the subsystem-internal interconnect). 'drive' defaults to all members."""
+    the subsystem-internal interconnect). 'drive' defaults to all members.
+    'ral_frontdoor' = the member whose adapter + sequencer carry register access (the chip
+    map takes ONE bus sequencer): the entry's value, else the only member with an
+    adapter_type when it is a drive member, else '' (backdoor only). Rules: config_errors()."""
+    adapters = {str(m.get('name', '')).lower() for m in config.get('modules', []) if m.get('adapter_type')}
     out = []
     for ss in config.get('subsystems', []) or []:
         name = str(ss.get('name', '')).lower()
@@ -3927,8 +3931,14 @@ def subsystem_facts(config):
             drive = list(members)
         else:
             drive = [str(d).lower() for d in drive]
+        fd = str(ss.get('ral_frontdoor') or '').lower()
+        if not fd:
+            ad = [m for m in members if m in adapters]
+            fd = ad[0] if len(ad) == 1 and ad[0] in drive else ''
+        if not config.get('enable_ral', True):
+            fd = ''
         out.append({"name": name, "members": members, "drive": drive,
-                    "desc": str(ss.get('desc') or '').strip()})
+                    "desc": str(ss.get('desc') or '').strip(), "ral_frontdoor": fd})
     return out
 
 
@@ -3968,6 +3978,25 @@ def config_errors(config):
                 if d not in members:
                     errs.append("subsystem %s: drive entry '%s' is not a member "
                                 "(drive = the externally driven members)" % (name, d))
+        drive_l = members if drive is None else [str(x).lower() for x in drive]
+        by = {str(m.get('name', '')).lower(): m for m in config.get('modules', [])}
+        ad_members = [m for m in members if by.get(m, {}).get('adapter_type')]
+        fd = str(ss.get('ral_frontdoor') or '').lower()
+        if fd:
+            if fd not in members:
+                errs.append("subsystem %s: ral_frontdoor '%s' is not a member" % (name, fd))
+            elif fd not in ad_members:
+                errs.append("subsystem %s: ral_frontdoor '%s' has no adapter_type - the frontdoor needs its "
+                            "reg2<bus> adapter" % (name, fd))
+            elif fd not in drive_l:
+                errs.append("subsystem %s: ral_frontdoor '%s' is not in drive - its driver is off "
+                            "(monitor-only); add it to drive" % (name, fd))
+            if not config.get('enable_ral', True):
+                errs.append("subsystem %s: ral_frontdoor is set but top-level enable_ral is false" % name)
+        elif len(ad_members) > 1 and config.get('enable_ral', True):
+            errs.append("subsystem %s: members %s all have adapters, but the chip map takes ONE bus sequencer - "
+                        "set the entry's ral_frontdoor to the member that carries register access"
+                        % (name, ", ".join(ad_members)))
     for module in config.get('modules', []):
         name = module.get('name', '?')
         if module.get('has_tb_top') and str(name).lower() == pid:

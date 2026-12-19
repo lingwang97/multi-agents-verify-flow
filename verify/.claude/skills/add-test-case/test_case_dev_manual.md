@@ -90,7 +90,7 @@ ral.default_map.set_sequencer(<mod>_env_h.vseqr_h, <mod>_adapter_h);
 ral.default_map.set_auto_predict(1);
 ```
 
-**Subsystem-level:** extend `<ss>_subsys_base_test` / `<ss>_subsys_base_seq` the same way; the base test creates the member envs directly (no `top_env`), wires every member adapter onto the ONE chip RAL model (`ral.default_map.set_sequencer(<mod>_env_h.vseqr_h, <mod>_adapter_h);`) and sets `drv_is_active` per the config drive map. A subsystem seq coordinates members: start member sequences from the leaf seq's `body()` via `seq.start(<mod>_env_h.vseqr_h)` on the drive members, and coordinate cross-module timing with plain waits on the member vifs (`<mod>_vif`, fetched by the base seq).
+**Subsystem-level:** extend `<ss>_subsys_base_test` / `<ss>_subsys_base_seq` the same way; the base test creates the member envs directly (no `top_env`), wires the subsystem's `ral_frontdoor` member onto the ONE chip RAL model (`ral.default_map.set_sequencer(<mod>_env_h.vseqr_h, <mod>_adapter_h);` - one bus sequencer per map; register accesses go over that member's bus) and sets `drv_is_active` per the config drive map. A subsystem seq coordinates members: start member sequences from the leaf seq's `body()` via `seq.start(<mod>_env_h.vseqr_h)` on the drive members, and coordinate cross-module timing with plain waits on the member vifs (`<mod>_vif`, fetched by the base seq).
 
 The generated `reg2<bus>` adapter is a stub (bare field copy): write the real bus conversion before trusting a RAL access, and prove the path with one real `ral.<reg>.write()/read()`. Whether a module's adapter and RAL path are validated: arch_memory §2.
 

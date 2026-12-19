@@ -677,8 +677,11 @@ SELFTEST_CFG = {
         {"name": "zza", "is_active": True, "has_interface": True, "has_config": True, "adapter_type": "apb",
          "enable_ral": True, "has_tb_top": True},
         {"name": "zzb", "is_active": False, "has_interface": True, "has_config": True, "adapter_type": "",
+         "enable_ral": True, "has_tb_top": False},
+        {"name": "zzc", "is_active": False, "has_interface": True, "has_config": True, "adapter_type": "apb",
          "enable_ral": True, "has_tb_top": False}],
-    "subsystems": [{"name": "zzs", "members": ["zza", "zzb"], "drive": ["zza"], "desc": "selftest"}],
+    "subsystems": [{"name": "zzs", "members": ["zza", "zzb", "zzc"], "drive": ["zza"], "desc": "selftest",
+                    "ral_frontdoor": "zza"}],
     "ral_frontdoor": "zza"}
 
 
@@ -695,14 +698,16 @@ def selftest():
             probs.append(what)
     need(set(lv) == {'system', 'subsys_zzs', 'blk_zza'}, 'levels system/subsys/blk: got %s' % sorted(lv))
     s, ss, b = lv.get('system', {}), lv.get('subsys_zzs', {}), lv.get('blk_zza', {})
-    need(s.get('members') == ['zza', 'zzb'], 'system members from top_env creates')
-    need(s.get('drive') == {'zza': 'UVM_ACTIVE', 'zzb': 'UVM_PASSIVE'}, 'system drive map from drv_is_active')
+    need(s.get('members') == ['zza', 'zzb', 'zzc'], 'system members from top_env creates')
+    need(s.get('drive') == {'zza': 'UVM_ACTIVE', 'zzb': 'UVM_PASSIVE', 'zzc': 'UVM_PASSIVE'},
+         'system drive map from drv_is_active')
     need(bool(s.get('vseqr')), 'system virtual sequencer')
     need(s.get('ral_model') == 'ral_gen_main', 'system RAL model create')
     need([r['host'] for r in s.get('ral', [])] == ['zza'], 'system RAL frontdoor (ral_frontdoor) set_sequencer')
-    need([i['mod'] for i in s.get('interfaces', [])][-2:] == ['zza', 'zzb'], 'system interfaces via vif_declare include')
-    need(ss.get('drive') == {'zza': 'UVM_ACTIVE', 'zzb': 'UVM_PASSIVE'}, 'subsystem drive map')
-    need([r['host'] for r in ss.get('ral', [])] == ['zza'], 'subsystem RAL set_sequencer')
+    need([i['mod'] for i in s.get('interfaces', [])][-3:] == ['zza', 'zzb', 'zzc'],
+         'system interfaces via vif_declare include')
+    need(ss.get('drive') == {'zza': 'UVM_ACTIVE', 'zzb': 'UVM_PASSIVE', 'zzc': 'UVM_PASSIVE'}, 'subsystem drive map')
+    need([r['host'] for r in ss.get('ral', [])] == ['zza'], 'subsystem RAL set_sequencer: the ral_frontdoor member only')
     need(set(ss.get('vif_sets', [])) >= {'zza_vif', 'zzb_vif'}, 'subsystem vif config_db sets')
     need(b.get('members') == ['zza'] and b.get('drive') == {'zza': 'UVM_ACTIVE'}, 'block env + drive')
     need([r['host'] for r in b.get('ral', [])] == ['zza'], 'block RAL set_sequencer')
