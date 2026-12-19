@@ -15,6 +15,9 @@ Usage (from anywhere):
   python3 envdiag.py ... --text                   # print the structure as text (no files needed)
   python3 envdiag.py ... --renderer auto|dot|builtin
   python3 envdiag.py --selftest                   # extraction still matches the generator templates
+  python3 envdiag.py -c <config> --freeze docs/structure/baseline --note "<user confirmation>" [--overlay ..] [--rebaseline]
+  python3 envdiag.py --compare docs/structure/baseline [-o docs/structure/current] [--log "<checkpoint>"]
+                                                  # exit 0 OK, 2 DRIFT (baseline facts removed/changed or config changed)
 
 Outputs in <dir> (<p> = --prefix, <lvl> = system | subsys_<ss> | blk_<mod>):
   <p>_model.json                 the extracted model (every view is rendered from it)
@@ -37,6 +40,7 @@ Overlay JSON (all keys optional; spec2json writes one per proposal):
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
@@ -671,6 +675,187 @@ def build_model(cfg=None, tree=None, keep=False):
     return model, cfg
 
 
+
+# --------------------------------------------------------- structure baseline
+# A structure baseline freezes the env structure at the partition decision
+# (docs/structure/baseline/); later checkpoints compare the real tree against it
+# fact by fact. Facts are one line each, so a diff is a set difference: a baseline
+# fact that is gone (or changed - it shows as gone + new) is drift and blocks; a new
+# fact is an addition (phase 2 classifies additions as planned / unplanned).
+BASELINE_FILES = ('config.json', 'facts.txt', 'BASELINE.md')
+
+
+def generator_hash():
+    """sha256 over the generator templates (newline-normalized), first 16 hex digits."""
+    h = hashlib.sha256()
+    for n in ('gen_uvm_env.py', 'gen_uvc.py'):
+        with open(os.path.join(SCRIPT_DIR, n), 'rb') as f:
+            h.update(f.read().replace(b'\r\n', b'\n'))
+    return h.hexdigest()[:16]
+
+
+def config_hash(cfg):
+    return hashlib.sha256(json.dumps(full_config(cfg), sort_keys=True).encode('utf-8')).hexdigest()[:16]
+
+
+def facts(model):
+    """The model as sorted one-line facts (the unit of comparison)."""
+    out = []
+    for L in model['levels']:
+        p = L['id'] + ':'
+        out.append('%s level %s test=%s tb_top=%s' % (p, L['kind'], ','.join(L['test']), L['tb_top']))
+        out += ['%s member %s %s' % (p, m, L['drive'].get(m)) for m in L['members']]
+        if L['vseqr']:
+            out.append('%s vseqr %s' % (p, L['vseqr']))
+        if L['ral_model']:
+            out.append('%s ral_model %s' % (p, L['ral_model']))
+        out += ['%s ral_frontdoor %s -> %s' % (p, r['adapter'], r['seqr']) for r in L['ral']]
+        out += ['%s if %s %s%s' % (p, i['type'], i['inst'], ' vif_set' if i['mod'] + '_vif' in L['vif_sets'] else '')
+                for i in L['interfaces']]
+        out += ['%s if_conn %s' % (p, c) for c in L['if_conn']]
+    for mod, u in sorted(model['uvcs'].items()):
+        p = 'uvc %s:' % mod
+        out += ['%s adapter %s' % (p, a) for a in u['adapters']]
+
+        def walk(n, path):
+            out.append('%s comp %s : %s%s' % (p, path, n['type'], ' (active only)' if n.get('cond') else ''))
+            out.extend('%s port %s.%s %s' % (p, path, k, v['kind']) for k, v in sorted(n['ports'].items()))
+            out.extend('%s cfg_get %s %s' % (p, path, k) for k in n['gets'])
+            out.extend('%s connect %s: %s -> %s%s' % (p, path, c['src'], c['dst'], ' (active only)' if c['cond'] else '')
+                       for c in n['connects'])
+            out.extend('%s alias %s: %s = %s.%s' % (p, path, a['lhs'], a['obj'], a['field'])
+                       for a in n['aliases'] if a['field'] == 'm_sequencer')
+            for k in n['children']:
+                walk(k, path + '.' + k['inst'])
+        walk(u['env'], u['env']['inst'])
+    return sorted(set(out))
+
+
+def _read_meta(bdir):
+    meta = {}
+    for ln in _read(os.path.join(bdir, 'BASELINE.md')).splitlines():
+        m = re.match(r'^- (\w[\w ]*\w): `([^`]*)`', ln)
+        if m:
+            meta[m.group(1)] = m.group(2)
+    return meta
+
+
+def _changelog(bdir, text):
+    p = os.path.join(os.path.dirname(os.path.abspath(bdir)), 'CHANGELOG.md')
+    head = '' if os.path.isfile(p) else ('# Structure baseline changelog\n\nOne section per checkpoint: the diff of the '
+                                         'real tree against `baseline/` and how it was resolved (user decision).\n')
+    with open(p, 'a', encoding='utf-8', newline='\n') as f:
+        f.write(head + '\n' + text.rstrip('\n') + '\n')
+    return p
+
+
+def freeze(cfg, bdir, note, overlay_path, title, renderer, rebaseline):
+    """Write the structure baseline for cfg into bdir (refuses an existing one unless
+    rebaseline; the old one moves to <parent>/history/<stamp>/)."""
+    if not note:
+        raise ValueError('--freeze needs --note "<the user confirmation being recorded>"')
+    stamp = time.strftime('%Y_%m_%d_%H_%M_%S')
+    if os.path.isdir(bdir) and os.listdir(bdir):
+        if not rebaseline:
+            raise ValueError('%s already holds a baseline - re-baselining needs user approval and --rebaseline' % bdir)
+        hist = os.path.join(os.path.dirname(os.path.abspath(bdir)), 'history', stamp)
+        os.makedirs(os.path.dirname(hist), exist_ok=True)
+        shutil.move(bdir, hist)
+    model, full = build_model(cfg)
+    os.makedirs(bdir, exist_ok=True)
+    with open(os.path.join(bdir, 'config.json'), 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(full, f, indent=2, sort_keys=True)
+    ov, ov_dir = {}, os.getcwd()
+    if overlay_path:
+        with open(overlay_path, encoding='utf-8') as f:
+            ov = json.load(f)
+        ov_dir = os.path.dirname(os.path.abspath(overlay_path))
+        shutil.copyfile(overlay_path, os.path.join(bdir, 'overlay.json'))
+    with open(os.path.join(bdir, 'env_structure_model.json'), 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(model, f, indent=1, sort_keys=True)
+    fl = facts(model)
+    with open(os.path.join(bdir, 'facts.txt'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(fl) + '\n')
+    written, used_dot = write_views(model, ov, full, bdir, 'env_structure', renderer, title, ov_dir)
+    import config_view as cv            # the level box diagram of the same config
+    errs = []
+    cv.check(full, errs)
+    top_ral = bool(full.get('enable_ral', True))
+    fx = [cv.module_facts(m, top_ral) for m in full.get('modules', [])]
+    with open(os.path.join(bdir, 'sys_structure.svg'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(cv.svg_view(full, fx, cv.env_subviews(full, fx, [], errs), title, errs))
+    with open(os.path.join(bdir, 'BASELINE.md'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('# Structure baseline\n\nFrozen env structure of the partition decision - the benchmark every '
+                'later checkpoint compares against (`envdiag.py --compare`). Changed only by a re-baseline '
+                'with user approval.\n\n'
+                '- frozen: `%s`\n- config sha256: `%s`\n- generator hash: `%s`\n- facts: `%d`\n- renderer: `%s`\n'
+                '- confirmation: `%s`\n\nFiles: `config.json` (the full config), `facts.txt` (the comparison unit), '
+                '`env_structure_model.json`, `sys_structure.svg` (level diagram), `env_structure_*.svg/.dot` '
+                '(per-level views)%s.\n'
+                % (time.strftime('%Y-%m-%d %H:%M'), config_hash(full), generator_hash(), len(fl),
+                   'dot' if used_dot else 'built-in', note.replace('`', "'"),
+                   ', `overlay.json`' if overlay_path else ''))
+    log = _changelog(bdir, '## %s %s\n\n- %s: config `%s`, generator `%s`, %d facts.\n- Confirmation: %s\n'
+                     % (time.strftime('%Y-%m-%d %H:%M'), 're-baseline' if rebaseline else 'baseline frozen',
+                        'Re-baselined (previous moved to history/%s)' % stamp if rebaseline else 'Frozen',
+                        config_hash(full), generator_hash(), len(fl), note))
+    return fl, log
+
+
+def compare(bdir, tree, out, title, renderer, log_name):
+    """Compare the real tree against the baseline. Returns (report text, drift bool)."""
+    miss = [n for n in BASELINE_FILES if not os.path.isfile(os.path.join(bdir, n))]
+    if miss:
+        raise ValueError('%s is not a structure baseline (missing %s)' % (bdir, ', '.join(miss)))
+    meta = _read_meta(bdir)
+    base = [l for l in _read(os.path.join(bdir, 'facts.txt')).splitlines() if l.strip()]
+    model, cfg = build_model(None, tree)
+    cur = facts(model)
+    removed = sorted(set(base) - set(cur))
+    added = sorted(set(cur) - set(base))
+    ch, gh = config_hash(cfg), generator_hash()
+    notes = []
+    if ch != meta.get('config sha256'):
+        notes.append('config changed since the baseline (%s -> %s): re-baseline with user approval, or revert '
+                     'the config' % (meta.get('config sha256'), ch))
+    if gh != meta.get('generator hash'):
+        notes.append('generator templates changed since the baseline (%s -> %s, e.g. a framework sync): a '
+                     'mechanical re-baseline with user approval when the diff is only template-driven'
+                     % (meta.get('generator hash'), gh))
+    drift = bool(removed) or ch != meta.get('config sha256')
+    R_ = ['STRUCTURE CHECK against %s (frozen %s): %s' % (bdir, meta.get('frozen', '?'),
+                                                           'DRIFT' if drift else 'OK'),
+          '  baseline facts %d, current %d, removed/changed %d (blocking), added %d (not yet classified)'
+          % (len(base), len(cur), len(removed), len(added))]
+    R_ += ['  note: ' + n for n in notes]
+    if removed:
+        R_.append('  removed or changed (in the baseline, not in the tree):')
+        R_ += ['    - ' + l for l in removed]
+    if added:
+        R_.append('  added (in the tree, not in the baseline):')
+        R_ += ['    + ' + l for l in added]
+    report = '\n'.join(R_)
+    if out:
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, 'facts.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write('\n'.join(cur) + '\n')
+        with open(os.path.join(out, 'env_structure_model.json'), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(model, f, indent=1, sort_keys=True)
+        with open(os.path.join(out, 'diff.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(report + '\n')
+        ov = {}
+        if os.path.isfile(os.path.join(bdir, 'overlay.json')):
+            with open(os.path.join(bdir, 'overlay.json'), encoding='utf-8') as f:
+                ov = json.load(f)
+        write_views(model, ov, cfg, out, 'env_structure', renderer, title, bdir)
+    if log_name:
+        _changelog(bdir, '## %s %s - %s\n\n```\n%s\n```\n\n- Resolution: %s\n'
+                   % (time.strftime('%Y-%m-%d %H:%M'), log_name, 'DRIFT' if drift else 'OK', report,
+                      'pending - the leader records the user decision (fix the tree / re-baseline)' if drift
+                      else 'none needed'))
+    return report, drift
+
+
 # ------------------------------------------------------------------ selftest
 SELFTEST_CFG = {
     "modules": [
@@ -719,6 +904,9 @@ def selftest():
     need(len(agent.get('connects', [])) >= 2, 'agent .connect() statements')
     need(any(a['field'] == 'm_sequencer' for a in u.get('env', {}).get('aliases', [])), 'vseqr = agent.m_sequencer alias')
     need(u.get('adapters') == ['zza_reg2apb_adapter'], 'adapter class')
+    fl = facts(model)
+    need(fl == facts(model) and 'system: ral_frontdoor zza_adapter_h -> zza_env_h.vseqr_h' in fl,
+         'structure facts (baseline comparison unit) deterministic and complete')
     return probs
 
 
@@ -735,7 +923,27 @@ def main():
     ap.add_argument('--text', action='store_true', help='print the structure as text')
     ap.add_argument('--keep-work', action='store_true', help='keep the scratch tree under sim/envdiag_work/')
     ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--freeze', metavar='DIR', help='write the structure baseline of -c <config> into DIR')
+    ap.add_argument('--note', help='--freeze: the user confirmation recorded in BASELINE.md / CHANGELOG.md')
+    ap.add_argument('--rebaseline', action='store_true', help='--freeze over an existing baseline (user-approved)')
+    ap.add_argument('--compare', metavar='DIR', help='compare --tree (default: this verify/) against the baseline DIR')
+    ap.add_argument('--log', metavar='CHECKPOINT', help='--compare: append the result to CHANGELOG.md')
     a = ap.parse_args()
+    if a.freeze or a.compare:
+        try:
+            if a.freeze:
+                if not a.config:
+                    ap.error('--freeze needs -c <config>')
+                with open(a.config, encoding='utf-8') as f:
+                    fl, log = freeze(json.load(f), a.freeze, a.note, a.overlay, a.title, a.renderer, a.rebaseline)
+                print('baseline frozen: %s (%d facts) - logged in %s' % (a.freeze, len(fl), log))
+                sys.exit(0)
+            report, drift = compare(a.compare, a.tree or VERIFY_DIR, a.out, a.title, a.renderer, a.log)
+            print(report)
+            sys.exit(2 if drift else 0)
+        except (RuntimeError, ValueError, OSError) as e:
+            print('ERROR: %s' % e, file=sys.stderr)
+            sys.exit(1)
     if a.selftest:
         try:
             probs = selftest()

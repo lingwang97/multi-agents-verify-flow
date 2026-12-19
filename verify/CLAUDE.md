@@ -65,6 +65,7 @@ python3 gen_uvm_env.py --gcfg                          # emit a config template
 python3 config_view.py [-c <cfg>] [--svg <f>] [--mermaid] [--files]  # level diagram of a config + rule check
 python3 config_view.py -c <cfg> --env | --env-svg <pfx> | --env-mermaid  # per-level UVM env structure (text / SVGs / Mermaid)
 python3 envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]   # env structure extracted from the generated code (Graphviz dot; --env/--env-svg use it)
+python3 envdiag.py -c <cfg> --freeze ../docs/structure/baseline --note "<confirmation>" | --compare ../docs/structure/baseline  # structure baseline (ops §2)
 python3 gen_uvm_env.py -c uvm_env_config_template.json --guvc [--overwrite]  # generate UVCs + base_seq + base_test
 python3 gen_uvc.py -n <name> -o <dir> [-t <bus_type>]  # single UVC (adapter only with -t; -p overrides parent dir)
 python3 gen_uvm_env.py -c ... --prune [--yes]         # list/delete files of modules or subsystems gone from the config

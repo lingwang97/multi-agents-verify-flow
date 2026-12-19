@@ -58,6 +58,7 @@ state hdl/**
 state sim/**
 state verify/docs/modules/**
 state verify/docs/features/**
+state verify/docs/structure/**
 state verify/docs/review/**
 state verify/docs/reports/**
 state verify/docs/memory/dev/**
