@@ -349,11 +349,29 @@ def svg_view(cfg, facts, subviews, title, errs):
         E.append('<text x="%d" y="%d" font-size="%d" font-weight="%s" fill="%s" text-anchor="%s">%s</text>'
                  % (x, y, size, weight, color, anchor, _esc(s)))
 
+    # register frontdoor per level (FRONTDOOR badge) and subsystem members that only
+    # monitor there (not in the entry's 'drive'): both facts come from the generator rules
+    fd_lv = {}
+    if top_ral and cfg.get("ral_frontdoor"):
+        fd_lv.setdefault(str(cfg["ral_frontdoor"]).lower(), []).append("sys")
+    mon_ss = set()
+    for sv in subviews:
+        if sv.get("fd"):
+            fd_lv.setdefault(sv["fd"], []).append("subsys")
+        if not sv["planned"]:
+            mon_ss.update(f["name"] for f in sv["fs"] if f["name"] not in sv["drive"])
+
+    def fd_badge(f):
+        lv = fd_lv.get(f["name"])
+        return ("FRONTDOOR " + "+".join(lv)) if lv else ""
+
     # chip metrics: every line hard-wrapped, so width/height always fit the content
     def chip_metrics(f):
         dl = _wrap(f["desc"], 22)
-        w = max([CHIP_W] + [_est_w(l, 10) + 24 for l in dl])
-        h = 56 + (14 if f["adapter"] else 0) + 13 * len(dl) + 8
+        bw = (_est_w(fd_badge(f), 9) + 12) if fd_badge(f) else 0
+        w = max([CHIP_W, bw + (54 if f["block"] else 0) + 12] + [_est_w(l, 10) + 24 for l in dl])
+        h = (56 + (14 if f["adapter"] else 0) + (14 if f["name"] in mon_ss else 0)
+             + 13 * len(dl) + 8)
         return w, max(h, 64), dl
 
     cw, ch, cdl = {}, {}, {}
@@ -366,12 +384,19 @@ def svg_view(cfg, facts, subviews, title, errs):
         if f["block"]:      # this module also has its own block-level tb top (box in the BLOCK LEVEL band)
             rect(x + w - 50, y - 9, 46, 17, "#047857", stroke="#047857", rx=8, sw=1)
             text(x + w - 27, y + 3, "BLOCK", 10, "bold", "#ffffff", anchor="middle")
+        if fd_badge(f):     # this module's adapter carries register access at that level
+            bw = _est_w(fd_badge(f), 9) + 12
+            rect(x + 4, y - 9, bw, 17, COL["ral"], stroke=COL["ral"], rx=8, sw=1)
+            text(x + 4 + bw // 2, y + 3, fd_badge(f), 9, "bold", "#ffffff", anchor="middle")
         text(x + w // 2, y + 22, f["name"], 14, "bold", anchor="middle")
         t = f["mode"] + ("  |  RAL" if f["ral"] else "")
         text(x + w // 2, y + 38, t, 11, color=COL["ral"] if f["ral"] else COL["muted"], anchor="middle")
         dy = 52
         if f["adapter"]:
             text(x + w // 2, y + dy, "adapter " + f["adapter"], 11, color=COL["muted"], anchor="middle")
+            dy += 14
+        if f["name"] in mon_ss:
+            text(x + w // 2, y + dy, "subsys: monitor only", 11, "bold", "#c2410c", anchor="middle")
             dy += 14
         for i, l in enumerate(dl):
             text(x + w // 2, y + dy + 2 + i * 13, l, 10, color="#475569", anchor="middle")
@@ -477,14 +502,24 @@ def svg_view(cfg, facts, subviews, title, errs):
     if any(sv["planned"] for sv in subviews):
         legend.append((COL["ss"], "subsystem sketch (--subsystem, planning only)", "#c2410c", True))
     legend.append((COL["blk"], "BLOCK tag / box: also verified at block level", "#047857", False))
+    if fd_lv:
+        legend.append((COL["ral"], "FRONTDOOR tag: its bus carries register access (sys / subsys)", COL["ral"], False))
+    if mon_ss:
+        legend.append(("#ffffff", "subsys: monitor only - not driven at the subsystem boundary", "#c2410c", False))
+    lx0, lmax, lw_max = lx, max(sys_x + sys_w, 900), lx
     for fill, label, stroke, dash in legend:
+        lw = 24 + int(6.4 * len(label)) + 28
+        if lx > lx0 and lx + lw > lmax:      # wrap the legend instead of widening the picture
+            lx, y = lx0, y + 22
         rect(lx, y - 12, 18, 14, fill, stroke=stroke, dash=dash, rx=3, sw=1.2)
         text(lx + 24, y, label, 12, color=COL["muted"])
-        lx += 24 + int(6.4 * len(label)) + 28
+        lx += lw
+        lw_max = max(lw_max, lx)
     y += 24
-    text(sys_x, y, "system: %s | subsystem: %s | block: %s" % (LEVEL_DESC["system"],
-                                                               LEVEL_DESC["subsystem"], LEVEL_DESC["block"]),
-         12, color=COL["muted"])
+    lvl_line = "system: %s | subsystem: %s | block: %s" % (LEVEL_DESC["system"],
+                                                               LEVEL_DESC["subsystem"], LEVEL_DESC["block"])
+    text(sys_x, y, lvl_line, 12, color=COL["muted"])
+    lw_max = max(lw_max, sys_x + _est_w(lvl_line, 12), sys_x + _est_w("register table: " + reg, 13))
     y += 26
     text(sys_x, y, "register table: " + reg, 13)
     y += 22
@@ -492,7 +527,7 @@ def svg_view(cfg, facts, subviews, title, errs):
     for e in errs:
         y += 18
         text(sys_x + 16, y, "- " + e, 12, color=COL["err"])
-    W = max(sys_w + 2 * PAD, lx + PAD, 640, (_est_w(title, 20) + 2 * PAD) if title else 0)
+    W = max(sys_w + 2 * PAD, lw_max + PAD, 640, (_est_w(title, 20) + 2 * PAD) if title else 0)
     H = y + PAD + 8
     head = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" '
             'font-family="Segoe UI, Helvetica, Arial, sans-serif">' % (W, H, W, H),
