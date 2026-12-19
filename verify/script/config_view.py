@@ -172,6 +172,14 @@ def _role(f, driven):
     return r if r == f["mode"] else "%s (config: %s)" % (r, f["mode"])
 
 
+def ral_label(cfg):
+    """chip RAL state for the system headers: no / yes (frontdoor <mod> | backdoor only)."""
+    if not cfg.get("enable_ral", True):
+        return "no"
+    fd = cfg.get("ral_frontdoor", "") or ""
+    return "yes (frontdoor %s)" % fd if fd else "yes (backdoor only)"
+
+
 def summary(cfg, facts, errs):
     top_ral = bool(cfg.get("enable_ral", True))
     need = (["system"] if top_ral and facts else []) + ["block %s" % f["name"] for f in facts if f["block"] and f["ral"]]
@@ -212,7 +220,7 @@ def text_view(cfg, facts, subviews, title, errs):
     top_ral = bool(cfg.get("enable_ral", True))
     L = [title] if title else []
     inner = TEXT_W - 4
-    body = ["%s_env, chip RAL: %s, top_if: %s" % (cfg.get("env_name", "top"), "yes" if top_ral else "no",
+    body = ["%s_env, chip RAL: %s, top_if: %s" % (cfg.get("env_name", "top"), ral_label(cfg),
                                                   "yes" if cfg.get("has_top_if_cfg") else "no")]
     body += _wrap("verifies: " + sys_desc(cfg), inner - 2)
     for name, fs, task, planned in groups_of(facts, subviews):
@@ -275,7 +283,7 @@ def mermaid_view(cfg, facts, subviews, title):
     if title:
         L.append("  %% " + title)
     L.append('  subgraph SYS["SYSTEM: tb_top_%s / %s_env / chip RAL: %s<br/>verifies: %s"]'
-             % (proj, cfg.get("env_name", "top"), "yes" if top_ral else "no", _trunc(sys_desc(cfg), 60)))
+             % (proj, cfg.get("env_name", "top"), ral_label(cfg), _trunc(sys_desc(cfg), 60)))
     for name, fs, task, planned in groups_of(facts, subviews):
         ind = "    "
         if name is not None:
@@ -404,7 +412,7 @@ def svg_view(cfg, facts, subviews, title, errs):
     sys_h = (cy + rowh + PAD - sys_y) if items else 110
     rect(sys_x, sys_y, sys_w, sys_h, COL["sys"], sw=2.2, rx=12)
     text(sys_x + 16, sys_y + 26, "SYSTEM   tb_top_%s.sv   (%s_env, uvm.f)" % (proj, cfg.get("env_name", "top")), 16, "bold")
-    text(sys_x + sys_w - 16, sys_y + 26, "chip RAL: %s    top_if: %s" % ("yes" if top_ral else "no",
+    text(sys_x + sys_w - 16, sys_y + 26, "chip RAL: %s    top_if: %s" % (ral_label(cfg),
                                                                          "yes" if cfg.get("has_top_if_cfg") else "no"),
          12, color=COL["muted"], anchor="end")
     for i, l in enumerate(cap_lines):
@@ -532,6 +540,28 @@ def _env_ral_chain(f):
         f["adapter"], f["name"])
 
 
+def env_subsys_text(sv):
+    """Built-in text section of one subsystem (used for CLI sketches next to the envdiag view)."""
+    L = []
+    L.append("")
+    tag = ss_tag(sv["planned"])
+    L.append("SUBSYSTEM %s  tb_top_%s.sv  (%s)   %s" % (sv["name"], sv["name"], tag,
+                                                        _trunc(sv["desc"], 40)))
+    L.append("  tb_top_%s -> %s_subsys_base_test (member envs created directly, no top_env)"
+             % (sv["name"], sv["name"]))
+    for f in sv["fs"]:
+        driven = f["name"] in sv["drive"]
+        suffix = "  <-- external stimulus" if driven else "  (internal: driven through the interconnect)"
+        L.append("  " + _env_line(f, driven) + suffix)
+    for f in [x for x in sv["fs"] if x["adapter"]]:
+        L.append("  RAL     " + _env_ral_chain(f))
+    L.append("  flow    seq -> seqr -> drv -> DUT -> mon -> sb/cov (drv only on drive members)")
+    L.append("  files   test/<ss>_subsys_base_test.sv, seq/<ss>_subsys_base_seq.sv, tb_top_<ss>.sv,")
+    L.append("          uvm_subsys_<ss>.f, json/case/<ss>.json (macro +<SS>_SUBSYS_TEST)")
+    L.append("  tbd     sb logic, virtual seq content, DUT instance + if_conn wiring (hand)")
+    return L
+
+
 def env_text_view(cfg, facts, subviews, title, errs):
     pid = cfg.get("project_name", "chip")
     top_ral = bool(cfg.get("enable_ral", True))
@@ -543,33 +573,19 @@ def env_text_view(cfg, facts, subviews, title, errs):
         L.append("  " + _env_line(f, f["mode"] == "active"))
     vseqr = ", ".join(f["name"] + "_seqr" for f in facts) or "(no modules)"
     L.append("  vseqr   top_virtual_sequencer -> %s   (virtual seqs: tbd)" % vseqr)
-    adapters = [f for f in facts if f["adapter"]]
-    if adapters:
-        for f in adapters:
-            L.append("  RAL     " + _env_ral_chain(f))
+    fd = str(cfg.get("ral_frontdoor", "") or "").lower()
+    fdf = next((f for f in facts if f["name"] == fd and f["adapter"]), None)
+    if top_ral and fdf:
+        L.append("  RAL     " + _env_ral_chain(fdf) + "   (config ral_frontdoor)")
     elif top_ral and facts:
-        L.append("  RAL     chip model (no adapter anywhere: frontdoor not wired)")
+        L.append("  RAL     chip model created; frontdoor not wired (config ral_frontdoor is empty): "
+                 "backdoor / hdl_path only")
     L.append("  top_if  %s" % ("yes" if cfg.get("has_top_if_cfg") else "no"))
     L.append("  flow    seq -> seqr -> drv -> DUT -> mon -> sb/cov   (drv only on active modules)")
     L.append("  tbd     sb check logic, comm_<mod>_methods, adapter conversion (G4), hdl_path (G9)")
 
     for sv in subviews:
-        L.append("")
-        tag = ss_tag(sv["planned"])
-        L.append("SUBSYSTEM %s  tb_top_%s.sv  (%s)   %s" % (sv["name"], sv["name"], tag,
-                                                            _trunc(sv["desc"], 40)))
-        L.append("  tb_top_%s -> %s_subsys_base_test (member envs created directly, no top_env)"
-                 % (sv["name"], sv["name"]))
-        for f in sv["fs"]:
-            driven = f["name"] in sv["drive"]
-            suffix = "  <-- external stimulus" if driven else "  (internal: driven through the interconnect)"
-            L.append("  " + _env_line(f, driven) + suffix)
-        for f in [x for x in sv["fs"] if x["adapter"]]:
-            L.append("  RAL     " + _env_ral_chain(f))
-        L.append("  flow    seq -> seqr -> drv -> DUT -> mon -> sb/cov (drv only on drive members)")
-        L.append("  files   test/<ss>_subsys_base_test.sv, seq/<ss>_subsys_base_seq.sv, tb_top_<ss>.sv,")
-        L.append("          uvm_subsys_<ss>.f, json/case/<ss>.json (macro +<SS>_SUBSYS_TEST)")
-        L.append("  tbd     sb logic, virtual seq content, DUT instance + if_conn wiring (hand)")
+        L += env_subsys_text(sv)
 
     blocks = [f for f in facts if f["block"]]
     for f in blocks:
@@ -633,15 +649,13 @@ def env_mermaid_view(cfg, facts, subviews, title):
 
     if facts:
         extra = []
-        if top_ral and any(f["adapter"] for f in facts):
-            for f in facts:
-                if f["adapter"]:
-                    aid = node_id(f["name"]) + "_ad"
-                    extra.append('  RAL --> %s' % aid)
-                    extra.append('  %s -.-> E_%s' % (aid, node_id(f["name"])))
-            extra.insert(0, '  RAL["chip RAL model (frontdoor; hdl_path tbd)"]')
-        elif top_ral:
-            extra.append('  RAL["chip RAL model (no adapter: frontdoor not wired)"]')
+        fd = str(cfg.get("ral_frontdoor", "") or "").lower()
+        if top_ral and any(f["name"] == fd and f["adapter"] for f in facts):
+            aid = node_id(fd) + "_ad"
+            extra += ['  RAL["chip RAL model (frontdoor: config ral_frontdoor)"]',
+                      '  RAL --> %s' % aid, '  %s -.-> E_%s' % (aid, node_id(fd))]
+        elif top_ral:   # ral_frontdoor empty: the generator wires no system frontdoor
+            extra.append('  RAL["chip RAL model (frontdoor not wired - ral_frontdoor empty: backdoor / hdl_path only)"]')
         if facts:
             extra.insert(0, '  VSQR["top_virtual_sequencer -> %s (virtual seqs tbd)"] -.-> ENV'
                          % ", ".join(f["name"] + "_seqr" for f in facts))
@@ -723,7 +737,7 @@ def env_svg_views(cfg, facts, subviews, title, errs):
         text(x + w // 2, y + 36, comps, 10.5, color="#475569", anchor="middle")
         text(x + w // 2, y + 51, tag, 10.5, color=COL["ral"] if "RAL" in tag else COL["muted"], anchor="middle")
 
-    def render(heading, kind, envs, drive_of, dut_label, planned, ral_chain, vseqr_line):
+    def render(heading, kind, envs, drive_of, dut_label, planned, ral_chain, vseqr_line, fd=None):
         nonlocal E
         E = []
         marker_colors.clear()
@@ -760,7 +774,9 @@ def env_svg_views(cfg, facts, subviews, title, errs):
             ry += rh + GAP
         # band B2: RAL + adapter chips
         ral_y = b_y + band_b_h + 16
-        ral_items = [(f, "reg2%s  %s" % (f["adapter"], f["name"])) for f in envs if f["adapter"]]
+        # fd: system level - only the config ral_frontdoor module is wired (None = every adapter)
+        ral_items = [(f, "reg2%s  %s" % (f["adapter"], f["name"])) for f in envs
+                     if f["adapter"] and (fd is None or f["name"] == fd)]
         if ral_chain and ral_items:
             rx = PAD + 6
             rect(rx, ral_y, 150, 26, COL["sys"], stroke=COL["ral"], rx=8, sw=1.4)
@@ -856,7 +872,8 @@ def env_svg_views(cfg, facts, subviews, title, errs):
         out.append(("system", render(
             "SYSTEM  tb_top_%s.sv" % pid, "top_env", facts,
             (lambda f: f["mode"] == "active"),
-            "DUT %s (chip)" % pid, False, top_ral, vs)))
+            "DUT %s (chip)" % pid, False, top_ral, vs,
+            fd=str(cfg.get("ral_frontdoor", "") or "").lower())))
     for sv in subviews:
         if not sv["fs"]:
             continue
@@ -922,7 +939,10 @@ def main():
     ap.add_argument("--env-svg", metavar="PREFIX",
                     help="also write env-structure SVGs: <prefix>_system.svg, <prefix>_subsys_<ss>.svg, <prefix>_blk_<mod>.svg")
     ap.add_argument("--env-mermaid", action="store_true",
-                    help="also print env-structure Mermaid (one flowchart per level)")
+                    help="also print env-structure Mermaid (one flowchart per level; built-in, config-derived)")
+    ap.add_argument("--renderer", choices=("auto", "dot", "builtin"), default="auto",
+                    help="env-structure SVGs: envdiag with Graphviz dot (auto falls back to the built-in SVG "
+                         "when dot is missing) or the built-in SVG only")
     args = ap.parse_args()
     try:
         with open(args.config, encoding="utf-8") as fh:
@@ -948,13 +968,43 @@ def main():
         print(mermaid_view(cfg, facts, subviews, args.title))
     if args.files:
         print(files_view(cfg, facts, subviews))
+    # env structure: extracted from the generated code by envdiag (gen_uvm_env --guvc into a
+    # scratch tree); CLI --subsystem sketches are not generated, so they keep the built-in view
+    env_model = env_cfg = None
+    if args.env or (args.env_svg and args.renderer != "builtin"):
+        try:
+            import envdiag
+            env_model, env_cfg = envdiag.build_model(dict(cfg))
+        except Exception as e:      # noqa: BLE001 - any failure falls back to the built-in view
+            print("note: envdiag could not derive the env structure (%s) - built-in view used" % e, file=sys.stderr)
+    sketches = [sv for sv in subviews if sv["planned"]]
     if args.env:
         print()
-        print(env_text_view(cfg, facts, subviews, args.title, errs))
+        if env_model is not None:
+            print(envdiag.text_view(env_model, args.title))
+            for sv in sketches:
+                print("\n".join(env_subsys_text(sv)))
+        else:
+            print(env_text_view(cfg, facts, subviews, args.title, errs))
     if args.env_svg:
         d = os.path.dirname(os.path.abspath(args.env_svg)) or "."
         os.makedirs(d, exist_ok=True)
+        builtin = [sv["name"] for sv in sketches] if env_model is not None else None
+        if env_model is not None:
+            try:
+                written, used_dot = envdiag.write_views(env_model, {}, env_cfg, d, os.path.basename(args.env_svg),
+                                                        args.renderer, args.title, os.getcwd())
+            except RuntimeError as e:
+                print("ERROR: %s" % e, file=sys.stderr)
+                sys.exit(1)
+            if not used_dot:
+                print("note: Graphviz dot not found (ENVDIAG_DOT / PATH) - built-in SVGs written, .dot sources kept")
+            for fp in written:
+                if fp.endswith(".svg"):
+                    print("svg: " + fp)
         for suffix, svg in env_svg_views(cfg, facts, subviews, args.title, errs):
+            if builtin is not None and suffix not in ["subsys_" + n for n in builtin]:
+                continue
             fp = "%s_%s.svg" % (args.env_svg, suffix)
             with open(fp, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(svg)

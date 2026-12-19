@@ -165,6 +165,7 @@ Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge
 | `python3 script/new_project/new_project.py audit` | framework repo only: run before committing a framework change |
 | `python3 .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
 | `python3 script/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
+| `python3 script/envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]` | UVM env structure per level, extracted from the code `--guvc` generates for the config (scratch tree; `--tree <verify>` reads an existing one): overview, UVC internals, register path, DUT boundary; Graphviz dot by default (`ENVDIAG_DOT`), built-in SVG fallback; `config_view.py --env/--env-svg` use it |
 
 ## 8. Rules of thumb
 

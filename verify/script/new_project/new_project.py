@@ -1704,6 +1704,14 @@ def audit(repo):
                     res.append(("FAIL", "registry", "config key %s is neither registered nor listed in fixed_config_keys (maintenance.md R7)" % k))
     except (OSError, ValueError):
         pass
+    # envdiag draws the env structure from the generated code: its extraction must still
+    # match the generator templates (a template change that breaks a pattern fails here)
+    ed = os.path.join(verify, "script", "envdiag.py")
+    if os.path.isfile(ed):
+        r = subprocess.run([sys.executable, ed, "--selftest"], capture_output=True, text=True)
+        detail = " ".join((r.stdout + r.stderr).split())[:600]
+        res.append(("READY" if r.returncode == 0 else "FAIL", "envdiag",
+                    detail if r.returncode else "selftest OK - extraction matches the generator templates"))
     if not any(r[0] == "FAIL" for r in res):
         res.append(("READY", "audit", "%d files classified, %d carried, no module names, doc map and registry complete" % (len(files), len(carried))))
     return res

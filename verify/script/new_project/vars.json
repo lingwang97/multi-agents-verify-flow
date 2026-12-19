@@ -150,6 +150,14 @@
       "prompt": "VERDI_HOME (FSDB dump / Verdi GUI)."
     },
     {
+      "id": "graphviz_dot",
+      "stage": "project",
+      "phase": 2,
+      "kind": "detect_only",
+      "detect": "path:dot",
+      "prompt": "Graphviz dot on PATH (optional): renders the env-structure diagrams of script/envdiag.py (default renderer); without it envdiag writes the .dot sources and falls back to the built-in SVGs. ENVDIAG_DOT overrides the binary."
+    },
+    {
       "id": "wsim_python",
       "stage": "project",
       "phase": 3,
@@ -353,6 +361,19 @@
       "prompt": "Generate the top-level interface config (env/top_if.sv + top_if_pc.sv)?",
       "default": "true",
       "validate": "^(true|false)$"
+    },
+    {
+      "id": "ral_frontdoor",
+      "stage": "verification",
+      "phase": 2,
+      "kind": "json_field",
+      "owner": "spec2json",
+      "file": "script/uvm_env_config_template.json",
+      "key": "ral_frontdoor",
+      "type": "str",
+      "prompt": "System-level RAL frontdoor: the module whose UVC carries chip register access (its reg2<bus> adapter and sequencer drive the chip map; the module needs adapter_type and is_active=true). Empty = not wired - backdoor / hdl_path access only.",
+      "default": "",
+      "validate": "^[a-z0-9_]*$"
     },
     {
       "id": "subsystems",

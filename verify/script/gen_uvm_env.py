@@ -890,6 +890,29 @@ def get_top_ral_snippets(enable_ral, env_name='top'):
     }
 
 
+def get_top_frontdoor_snippets(config):
+    """System-level RAL frontdoor: config top-level ral_frontdoor names the module whose UVC
+    carries chip register access (its reg2<bus> adapter + sequencer drive the chip map).
+    The chip has ONE default_map, which takes ONE bus sequencer - hence one module.
+    Empty = not wired (backdoor / hdl_path access only). Rules: config_errors()."""
+    fd = str(config.get('ral_frontdoor', '') or '').lower()
+    mod = next((m for m in config.get('modules', []) if str(m.get('name', '')).lower() == fd), None)
+    if fd and mod and config.get('enable_ral', True) and mod.get('adapter_type'):
+        bus = mod['adapter_type']
+        return {
+            "top_fd_decl":    "    %s_pkg::%s_reg2%s_adapter   %s_adapter_h;   // RAL frontdoor (ral_frontdoor)" % (fd, fd, bus, fd),
+            "top_fd_create":  '        %s_adapter_h = %s_pkg::%s_reg2%s_adapter::type_id::create("%s_adapter_h", this);'
+                              % (fd, fd, fd, bus, fd),
+            "top_fd_connect": "        ral.default_map.set_sequencer(%s_env_h.vseqr_h, %s_adapter_h);" % (fd, fd) + chr(10) +
+                              "        ral.default_map.set_auto_predict(1);",
+        }
+    return {
+        "top_fd_decl":    "",
+        "top_fd_create":  "",
+        "top_fd_connect": "        // not wired: config ral_frontdoor is empty - backdoor / hdl_path access only",
+    }
+
+
 def get_block_test_ral_snippets(enable_ral):
     """RAL wiring for the block base test/seq and the block uvm.f filelist.
     RAL_PKG (ral_reg_model.sv) and reg_mdl_pkg only exist when the RAL model is
@@ -1964,6 +1987,7 @@ class {env_name}_env extends uvm_env;
 {env_declarations}
 
     // add reg-model-relative component declaration  
+{top_fd_decl}
 
 
 
@@ -1988,6 +2012,7 @@ class {env_name}_env extends uvm_env;
 {env_drv_mode}
 
         // Create reg-model related component 
+{top_fd_create}
 
 
 
@@ -2014,14 +2039,8 @@ class {env_name}_env extends uvm_env;
 
 
 
-        // ---------------------------------------------
-        // RAL MODEL: for top different driver 
-        // 1, map.set_sequencer 
-        // 2, connect adapter to predictor
-        // 3, connect bus_in port of predictor to adapter_ap
-        // 4, set predictoon mothod (implicit or explicit)
-        // 5, connect ral.map to predictor
-        // ---------------------------------------------
+        // RAL frontdoor (config ral_frontdoor): the chip map's bus sequencer + adapter
+{top_fd_connect}
         // connect reg-model-relative component    
 
 
@@ -3610,7 +3629,8 @@ def generate_top_env(config, output_dir):
         envs_create='\n'.join(envs_create),
         vsqr_connect='\n'.join(vsqr_connect),
         env_drv_mode='\n'.join(env_drv_mode),
-        **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top'))
+        **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top')),
+        **get_top_frontdoor_snippets(config)
     )
     
     env_dir = os.path.join(output_dir, 'env')
@@ -3689,6 +3709,7 @@ def generate_default_config():
         "env_name": "top",
         "has_top_if_cfg":  True,
         "enable_ral": True,
+        "ral_frontdoor": "",
         "subsystems": [],
         "modules": [
             {
@@ -3959,6 +3980,21 @@ def config_errors(config):
             errs.append("module '%s' sets adapter_type='%s' but enable_ral=false; "
                         "an adapter without a RAL model is not supported. "
                         "Set adapter_type to \"\", or enable_ral to true." % (name, adapter_type))
+    fd = config.get('ral_frontdoor', '') or ''
+    if fd:
+        m = next((x for x in config.get('modules', []) if str(x.get('name', '')).lower() == str(fd).lower()), None)
+        if m is None:
+            errs.append("ral_frontdoor '%s' is not a module of the config (it names the module whose "
+                        "UVC carries system-level register access)" % fd)
+        else:
+            if not config.get('enable_ral', True):
+                errs.append("ral_frontdoor '%s' is set but top-level enable_ral is false - no chip model to wire" % fd)
+            if not m.get('adapter_type'):
+                errs.append("ral_frontdoor '%s': the module has no adapter_type - the frontdoor needs its "
+                            "reg2<bus> adapter" % fd)
+            if not m.get('is_active'):
+                errs.append("ral_frontdoor '%s': the module is passive at system level (is_active=false) - "
+                            "the frontdoor needs its driver; set is_active to true" % fd)
     if not config.get('enable_ral', True):
         for module in config.get('modules', []):
             name = module.get('name', '?')

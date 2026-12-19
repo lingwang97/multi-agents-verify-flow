@@ -1,0 +1,779 @@
+#!/usr/bin/env python3
+"""envdiag.py - UVM env structure diagrams derived from the generated code.
+
+The structure is never hand-modelled: envdiag runs `gen_uvm_env.py --guvc` for a
+config into a scratch tree (or reads an existing verify/ tree), extracts what the
+SystemVerilog really builds (type_id::create with the UVM_ACTIVE condition,
+.connect(), m_sequencer aliases, config_db keys, drv_is_active, RAL
+set_sequencer, interface instances) into a model JSON, and renders it per level
+and per relation - one view per relation, so lines do not cross between views.
+
+Usage (from anywhere):
+  python3 envdiag.py -c <config.json> -o <dir> [--prefix env_structure]   # draft or project config
+  python3 envdiag.py --tree <verify-dir> -o <dir>                         # an existing (hand-extended) tree
+  python3 envdiag.py ... --overlay overlay.json   # planned items, check anchors, DUT ports (optional)
+  python3 envdiag.py ... --text                   # print the structure as text (no files needed)
+  python3 envdiag.py ... --renderer auto|dot|builtin
+  python3 envdiag.py --selftest                   # extraction still matches the generator templates
+
+Outputs in <dir> (<p> = --prefix, <lvl> = system | subsys_<ss> | blk_<mod>):
+  <p>_model.json                 the extracted model (every view is rendered from it)
+  <p>_<lvl>.svg (+ .dot)         level overview: test, member envs + roles, vseqr, RAL, interfaces, DUT
+  <p>_uvc_<mod>.svg (+ .dot)     UVC internals (template-exact); modules with the same shape share one view
+  <p>_regpath_<lvl>.svg (+ .dot) register access path - only where the code wires a RAL frontdoor
+  <p>_dut_<lvl>.svg (+ .dot)     DUT boundary by interface - only with overlay ports for that level
+
+Renderer: Graphviz dot is the default (`ENVDIAG_DOT` overrides the binary, else
+`dot` on PATH). `auto` falls back to the built-in config_view SVGs when dot is
+missing (overview per level only); the .dot sources and the model are always written.
+
+Overlay JSON (all keys optional; spec2json writes one per proposal):
+  {"planned":   {"<mod>|_test|_test:<lvl>": ["hand-built item"]}, # dashed orange boxes; _test = every level
+   "checks":    {"<mod>": [["<vplan id>", "<inst>", "what"]]}, # notes on UVC components
+   "dut":       {"<lvl>": "DUT name"},
+   "regpath":   {"<lvl>": {"pin_in": "...", "pin_out": "...", "notes": ["..."]}},
+   "ports":     {"<lvl>": "<ports.tsv: name<TAB>width<TAB>I|O>"},  # path relative to the overlay
+   "port_groups": {"<lvl>": {"<if group>": "<regex on port name>"}}}
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+VERIFY_DIR = os.path.dirname(SCRIPT_DIR)
+REPO_DIR = os.path.dirname(VERIFY_DIR)
+sys.path.insert(0, SCRIPT_DIR)
+
+# ----------------------------------------------------------------- extraction
+RE_CLASS = re.compile(r'^\s*class\s+(\w+)\s+extends\s+([\w:]+(?:\s*#\s*\([^)]*\))?)\s*;')
+RE_APORT = re.compile(r'^\s*(uvm_analysis_(?:port|export|imp\w*))\s*#\s*\(([^)]*)\)\s*(\w+)\s*;')
+RE_CREATE = re.compile(r'^\s*(\w+)\s*=\s*([\w:]+)::type_id::create\(')
+RE_CONNECT = re.compile(r'^\s*([\w\.]+)\.connect\(\s*([\w\.]+)\s*\)')
+RE_ALIAS = re.compile(r'^\s*(\w+)\s*=\s*(\w+)\.(\w+)\s*;')
+RE_CFGGET = re.compile(r'uvm_config_db\s*#\s*\((.*?)\)\s*::\s*get\s*\([^"]*"[^"]*"\s*,\s*"(\w+)"')
+RE_CFGSET = re.compile(r'uvm_config_db\s*#\s*\((.*?)\)\s*::\s*set\s*\([^"]*"[^"]*"\s*,\s*"(\w+)"')
+RE_ACTIVE = re.compile(r'if\s*\(\s*(?:\w+\.)?is_active\s*==\s*UVM_ACTIVE\s*\)')
+RE_DRVACT = re.compile(r'^\s*(\w+)_env_h\.drv_is_active\s*=\s*(UVM_\w+)')
+RE_SETSEQR = re.compile(r'(\w+)\.default_map\.set_sequencer\(\s*([\w\.]+)\s*,\s*(\w+)\s*\)')
+RE_IFINST = re.compile(r'^\s*(\w+_if)\s+(\w+)\s*\(\s*\)\s*;')
+RE_INCLUDE = re.compile(r'`include\s+"([\w\.]+)"')
+
+
+def _read(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return f.read()
+    except OSError:
+        return ''
+
+
+def parse_sv(path):
+    """Classes of one file: extends, analysis ports, creates (with the UVM_ACTIVE condition),
+    connects, aliases, config_db gets/sets. Line-based: the generator templates put one
+    statement per line; hand code in other shapes is not seen (said in every view)."""
+    classes, cur = {}, None
+    block, nxt = False, False   # inside "if(is_active == UVM_ACTIVE) begin...end" / next statement only
+    for ln, line in enumerate(_read(path).splitlines(), 1):
+        code = line.split('//', 1)[0]
+        m = RE_CLASS.match(code)
+        if m:
+            cur = classes.setdefault(m.group(1), dict(extends=m.group(2).strip(), file=os.path.basename(path),
+                                                      ports={}, creates=[], connects=[], aliases=[],
+                                                      gets=[], sets=[]))
+            block = nxt = False
+            continue
+        if cur is None:
+            continue
+        if RE_ACTIVE.search(code):
+            if code.rstrip().endswith('begin'):
+                block = True
+            else:
+                nxt = True
+            continue
+        if block and re.match(r'^\s*end\b', code):
+            block = False
+            continue
+        cond = block or nxt
+        if nxt and code.strip():
+            nxt = False
+        m = RE_APORT.match(code)
+        if m:
+            cur['ports'][m.group(3)] = dict(kind=m.group(1), item=m.group(2).split(',')[0].strip())
+        m = RE_CREATE.match(code)
+        if m:
+            cur['creates'].append(dict(inst=m.group(1), type=m.group(2).split('::')[-1], cond=cond, line=ln))
+        m = RE_CONNECT.match(code)
+        if m:
+            cur['connects'].append(dict(src=m.group(1), dst=m.group(2), cond=cond, line=ln))
+        m = RE_ALIAS.match(code)
+        if m and 'type_id' not in code:
+            cur['aliases'].append(dict(lhs=m.group(1), obj=m.group(2), field=m.group(3), cond=cond, line=ln))
+        for g in RE_CFGGET.finditer(code):
+            cur['gets'].append(dict(type=g.group(1).strip(), key=g.group(2)))
+        for s in RE_CFGSET.finditer(code):
+            cur['sets'].append(dict(type=s.group(1).strip(), key=s.group(2)))
+    return classes
+
+
+def extract_uvc(tree, mod):
+    classes = {}
+    for f in sorted(glob.glob(os.path.join(tree, 'uvc', mod, '*', '*.sv'))):
+        classes.update(parse_sv(f))
+
+    def build(cls, inst, depth=0):
+        c = classes.get(cls, {})
+        node = dict(inst=inst, type=cls, extends=c.get('extends', ''), ports=c.get('ports', {}),
+                    gets=sorted({g['key'] for g in c.get('gets', [])}), children=[],
+                    connects=c.get('connects', []), aliases=c.get('aliases', []), cond=False)
+        if depth < 4:
+            for cr in c.get('creates', []):
+                base = classes.get(cr['type'], {}).get('extends', '').split('#')[0].strip()
+                if cr['type'] in classes and base not in ('uvm_sequence_item', 'uvm_object'):
+                    ch = build(cr['type'], cr['inst'], depth + 1)
+                    ch['cond'] = cr['cond']
+                    node['children'].append(ch)
+        return node
+
+    adapters = sorted(n for n, c in classes.items() if c['extends'].startswith('uvm_reg_adapter'))
+    return dict(name=mod, env=build(mod + '_env', mod + '_env_h'), adapters=adapters,
+                files=sorted({c['file'] for c in classes.values()}))
+
+
+def _with_includes(tree, path, seen=None):
+    """Source of a tb top plus the tb_top/component files it `includes (vif_declare.sv ...)."""
+    seen = seen if seen is not None else set()
+    if path in seen:
+        return ''
+    seen.add(path)
+    src = _read(path)
+    out = [src]
+    for inc in RE_INCLUDE.findall(src):
+        p = os.path.join(tree, 'tb_top', 'component', inc)
+        if os.path.isfile(p):
+            out.append(_with_includes(tree, p, seen))
+    return '\n'.join(out)
+
+
+def extract_level(tree, kind, name, test_files, tb_file, modules):
+    """One verification level: who is built, who drives, RAL wiring, interfaces."""
+    src = '\n'.join(_read(f) for f in test_files)
+    creates = []
+    for f in test_files:
+        for c in parse_sv(f).values():
+            creates += c['creates']
+    members = [c['type'][:-4] for c in creates if c['type'].endswith('_env') and c['type'][:-4] in modules]
+    drive = {}
+    for ln in src.splitlines():
+        m = RE_DRVACT.match(ln.split('//', 1)[0])
+        if m:
+            drive[m.group(1)] = m.group(2)
+    ral = [dict(ral=m.group(1), seqr=m.group(2), adapter=m.group(3),
+                host=m.group(2).split('_env_h')[0]) for m in RE_SETSEQR.finditer(src)]
+    ral_model = next((c['type'] for c in creates if c['type'] == 'ral_gen_main'), None)
+    adapters = [dict(inst=c['inst'], type=c['type']) for c in creates if c['type'].endswith('_adapter')]
+    vseqr = next((c['type'] for c in creates if c['type'].endswith('virtual_sequencer')), None)
+    tbsrc = _with_includes(tree, tb_file) if tb_file else ''
+    ifs = [dict(type=m.group(1), inst=m.group(2), mod=m.group(1)[:-3])
+           for m in map(RE_IFINST.match, tbsrc.splitlines()) if m]
+    vif_sets = sorted({m.group(2) for m in RE_CFGSET.finditer(tbsrc)})
+    if_conn = sorted({i[:-3] for i in RE_INCLUDE.findall(tbsrc) if re.match(r'\w+_if_conn\w*\.sv$', i)})
+    return dict(kind=kind, name=name, test=[os.path.basename(f) for f in test_files],
+                tb_top=os.path.basename(tb_file) if tb_file else None,
+                members=members, drive={m: drive.get(m, 'UVM_PASSIVE') for m in members},
+                ral_model=ral_model, ral=ral, adapters=adapters, vseqr=vseqr,
+                interfaces=ifs, vif_sets=vif_sets, if_conn=if_conn)
+
+
+def extract(tree, cfg):
+    from gen_uvm_env import subsystem_facts
+    mods = [str(m['name']).lower() for m in cfg.get('modules', [])]
+    pid = cfg.get('project_name', 'chip')
+    T = lambda *p: os.path.join(tree, *p)
+    levels = []
+    if mods:
+        lv = extract_level(tree, 'system', pid, [T('test', 'base_test.sv'), T('env', 'top_env.sv')],
+                           T('tb_top', 'tb_top', 'tb_top_%s.sv' % pid), mods)
+        lv['id'] = 'system'
+        levels.append(lv)
+    for s in subsystem_facts(cfg):
+        ss = s['name']
+        lv = extract_level(tree, 'subsys', ss, [T('test', '%s_subsys_base_test.sv' % ss)],
+                           T('tb_top', 'tb_top', 'tb_top_%s.sv' % ss), mods)
+        lv['id'] = 'subsys_' + ss
+        lv['desc'] = s.get('desc', '')
+        levels.append(lv)
+    for m in cfg.get('modules', []):
+        n = str(m['name']).lower()
+        if m.get('has_tb_top'):
+            lv = extract_level(tree, 'block', n, [T('test', '%s_block_base_test.sv' % n)],
+                               T('tb_top', 'tb_top', 'tb_top_%s.sv' % n), mods)
+            lv['id'] = 'blk_' + n
+            levels.append(lv)
+    return dict(project=pid, source=None, levels=levels, uvcs={m: extract_uvc(tree, m) for m in mods})
+
+
+# ------------------------------------------------------------ generation
+def full_config(cfg):
+    """A draft may carry only modules/subsystems: fill the generator's top-level keys from
+    the project config, then from the generator defaults."""
+    from gen_uvm_env import generate_default_config
+    out = {k: v for k, v in generate_default_config().items() if k not in ('modules', 'subsystems')}
+    try:
+        with open(os.path.join(SCRIPT_DIR, 'uvm_env_config_template.json'), encoding='utf-8') as f:
+            proj = json.load(f)
+        out.update({k: v for k, v in proj.items() if k not in ('modules', 'subsystems')})
+    except (OSError, ValueError):
+        pass
+    out.update(cfg)
+    out.setdefault('modules', [])
+    return out
+
+
+def generate_tree(cfg, work):
+    """--guvc for cfg into work/verify; returns (tree, log path)."""
+    os.makedirs(work, exist_ok=True)
+    cp = os.path.join(work, 'config.json')
+    with open(cp, 'w', encoding='utf-8') as f:
+        json.dump(cfg, f, indent=1)
+    tree = os.path.join(work, 'verify')
+    log = os.path.join(work, 'gen.log')
+    with open(log, 'w', encoding='utf-8') as lf:
+        r = subprocess.run([sys.executable, os.path.join(SCRIPT_DIR, 'gen_uvm_env.py'), '-c', cp, '--guvc',
+                            '-o', tree], stdout=lf, stderr=subprocess.STDOUT, cwd=work)
+    if r.returncode != 0:
+        raise RuntimeError('gen_uvm_env.py --guvc failed (exit %d) - see %s' % (r.returncode, log))
+    return tree, log
+
+
+def work_dir():
+    base = os.path.join(REPO_DIR, 'sim', 'envdiag_work')
+    return os.path.join(base, '%s_%d' % (time.strftime('%Y_%m_%d_%H_%M_%S'), os.getpid()))
+
+
+# -------------------------------------------------------------------- render (dot)
+C = dict(gen='#dbeafe', gen_b='#1e40af', plan='#fff7ed', plan_b='#c2410c', dut='#e2e8f0', dut_b='#334155',
+         ral='#ede9fe', ral_b='#6d28d9', ifc='#ecfdf5', ifc_b='#047857', chk='#fef9c3', chk_b='#a16207',
+         grey='#64748b', miss='#fee2e2', miss_b='#b91c1c')
+FONT = 'Arial'   # metric-compatible fonts on every host (Liberation Sans on Linux)
+NOTE_SHAPE = 'derived from the generated SV by pattern; hand code in other shapes is not shown'
+
+
+def esc(s):
+    return str(s).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
+
+
+def small(text, size=9):
+    """'<br/>' + small-font line, or '' for empty text (Graphviz 2.38 rejects an empty <font>)."""
+    return '<br/><font point-size="%d">%s</font>' % (size, esc(text)) if text else ''
+
+
+def nid(s):
+    return re.sub(r'\W', '_', s)
+
+
+def hdr(title, sub, rankdir='TB'):
+    return ['digraph G {',
+            '  graph [rankdir=%s, fontname="%s", fontsize=12, newrank=true, compound=true, nodesep=0.35, '
+            'ranksep=0.55, labelloc=t, labeljust=l, pad=0.3, label=<<b><font point-size="18">%s</font></b><br/>'
+            '<font point-size="11" color="%s">%s</font>>];' % (rankdir, FONT, esc(title), C['grey'], esc(sub)),
+            '  node [fontname="%s", fontsize=11, shape=box, style="rounded,filled", fillcolor=white, color="%s"];'
+            % (FONT, C['grey']),
+            '  edge [fontname="%s", fontsize=9, color="%s", arrowsize=0.7];' % (FONT, C['grey'])]
+
+
+def legend(rows):
+    cells = ''.join('<tr><td bgcolor="%s" width="18"> </td><td align="left">%s</td></tr>' % (c, esc(t))
+                    for c, t in rows)
+    return ['  legend [shape=plaintext, style="", label=<<table border="0" cellborder="1" cellspacing="0" '
+            'cellpadding="3"><tr><td colspan="2"><b>legend</b></td></tr>%s</table>>];' % cells]
+
+
+STD_LEGEND = [(C['gen'], 'generated by --guvc (extracted from the SV)'),
+              (C['plan'], 'planned / hand-built (overlay)'),
+              (C['ral'], 'register model path'), (C['ifc'], 'interface instance in the tb top'),
+              (C['chk'], 'check / coverage anchor (overlay)'), (C['dut'], 'DUT (hand-wired instance)'),
+              (C['miss'], 'not wired in the generated code')]
+
+
+def level_title(L):
+    return {'system': 'SYSTEM %s', 'subsys': 'SUBSYSTEM %s', 'block': 'BLOCK %s'}[L['kind']] % L['name']
+
+
+def _short(c, mod):
+    n = 'vseqr' if c['inst'] == 'vseqr_h' else c['type'].replace(mod + '_', '')
+    return n + ('*' if c.get('cond') else '')
+
+
+def _kids(u, mod):
+    env = u['env']
+    agent = next((c for c in env['children'] if c['type'].endswith('_agent')), None)
+    ak = [_short(c, mod) for c in (agent or {}).get('children', [])]
+    ek = [_short(c, mod) for c in env['children'] if not c['type'].endswith('_agent')]
+    return ak, ek
+
+
+def ral_state(model, L):
+    """'wired' | 'missing' (a member UVC has an adapter class but the level does not wire it -
+    a generator gap) | 'n/a' (no member has an adapter: frontdoor not configured) | None (no RAL)."""
+    if not L['ral_model']:
+        return None
+    if L['ral']:
+        return 'wired'
+    has_ad = any(model['uvcs'].get(m, {}).get('adapters') for m in L['members'])
+    return 'missing' if has_ad else 'n/a'
+
+
+RAL_TEXT = {'missing': 'frontdoor NOT wired: member adapters exist, but no adapter / set_sequencer here '
+                       '(system level: config ral_frontdoor is empty) - backdoor / hdl_path only',
+            'n/a': 'no member has an adapter (config adapter_type empty): backdoor / hdl_path only'}
+
+
+def view_overview(model, L, ov):
+    out = hdr('%s - environment overview' % level_title(L),
+              '%s | test %s | %s' % (L['tb_top'] or '-', ', '.join(L['test']), NOTE_SHAPE))
+    out.append('  subgraph cluster_tb { label=<<b>tb top</b> %s>; style="rounded"; color="%s";'
+               % (esc(L['tb_top'] or ''), C['dut_b']))
+    out.append('    subgraph cluster_test { label=<<b>uvm_test</b> %s>; style="rounded,filled"; fillcolor="#f8fafc"; '
+               'color="%s";' % (esc(', '.join(L['test'])), C['gen_b']))
+    for mod in L['members']:
+        u = model['uvcs'].get(mod)
+        if not u:
+            continue
+        ak, ek = _kids(u, mod)
+        role = 'active - drives' if L['drive'].get(mod) == 'UVM_ACTIVE' else 'passive - monitor only'
+        prow = ''.join('<tr><td bgcolor="%s" align="left"><font point-size="9">%s</font></td></tr>' % (C['plan'], esc(p))
+                       for p in ov.get('planned', {}).get(mod, []))
+        out.append('      env_%s [shape=plaintext, style="", label=<<table border="1" cellborder="0" cellspacing="0" '
+                   'cellpadding="3" color="%s" bgcolor="%s"><tr><td><b>%s_env</b></td></tr>'
+                   '<tr><td><font point-size="9">drv_is_active = %s (%s)</font></td></tr>'
+                   '<tr><td><font point-size="9">agent: %s</font></td></tr>'
+                   '<tr><td><font point-size="9">env: %s</font></td></tr>%s</table>>];'
+                   % (nid(mod), C['gen_b'], C['gen'], esc(mod), L['drive'].get(mod), role,
+                      esc(' '.join(ak)), esc(' '.join(ek)), prow))
+    if L['vseqr']:
+        out.append('      vseqr [label=<<b>%s</b><br/><font point-size="9">-&gt; %s</font>>, fillcolor="%s", color="%s"];'
+                   % (esc(L['vseqr']), esc(', '.join(m + '_seqr' for m in L['members'])), C['gen'], C['gen_b']))
+    pl = ov.get('planned', {})
+    for i, p in enumerate(pl.get('_test', []) + pl.get('_test:' + L['id'], [])):
+        out.append('      plan_%d [label="%s", fillcolor="%s", color="%s", style="rounded,filled,dashed"];'
+                   % (i, esc(p), C['plan'], C['plan_b']))
+    if L['ral_model']:
+        if L['ral']:
+            out.append('      ral [label=<<b>RAL</b> %s>, fillcolor="%s", color="%s"];'
+                       % (esc(L['ral_model']), C['ral'], C['ral_b']))
+            for r in L['ral']:
+                out.append('      ad_%s [label=<%s<br/><font point-size="9">frontdoor via %s</font>>, fillcolor="%s", '
+                           'color="%s"];' % (nid(r['adapter']), esc(r['adapter']), esc(r['seqr']), C['ral'], C['ral_b']))
+        else:
+            st = ral_state(model, L)
+            out.append('      ral [label=<<b>RAL</b> %s<br/><font point-size="9">%s</font>>, fillcolor="%s", color="%s"];'
+                       % (esc(L['ral_model']), esc(RAL_TEXT[st]), C['miss'] if st == 'missing' else C['ral'],
+                          C['miss_b'] if st == 'missing' else C['ral_b']))
+    out.append('    }')
+    ifmods = [i for i in L['interfaces'] if i['mod'] in L['members']]
+    if ifmods:
+        out.append('    { rank=same; %s }' % ' '.join('if_%s' % nid(i['mod']) for i in ifmods))
+    for i in ifmods:
+        key = i['mod'] + '_vif'
+        out.append('    if_%s [label=<%s<br/><font point-size="9">%s%s</font>>, fillcolor="%s", color="%s"];'
+                   % (nid(i['mod']), esc(i['type']), esc(i['inst']),
+                      esc(' -> config_db "%s"' % key) if key in L['vif_sets'] else '', C['ifc'], C['ifc_b']))
+    dut = ov.get('dut', {}).get(L['id'], '')
+    out.append('    dut [label=<<b>DUT %s</b><br/><font point-size="9">instance + %d x intf/&lt;mod&gt;_if_conn.sv: '
+               'hand work</font>>, fillcolor="%s", color="%s", width=6];'
+               % (esc(dut), len([c for c in L['if_conn'] if not c.endswith('gpls')]), C['dut'], C['dut_b']))
+    out.append('  }')
+    for i in ifmods:
+        act = L['drive'].get(i['mod']) == 'UVM_ACTIVE'
+        out.append('  env_%s -> if_%s [label="vif", dir=%s];' % (nid(i['mod']), nid(i['mod']), 'both' if act else 'back'))
+        out.append('  if_%s -> dut [dir=%s, color="%s"];' % (nid(i['mod']), 'both' if act else 'back', C['ifc_b']))
+    if L['vseqr']:
+        for m in L['members']:
+            out.append('  vseqr -> env_%s [style=dotted, arrowhead=none];' % nid(m))
+    for r in L['ral']:
+        out.append('  ral -> ad_%s [color="%s"]; ad_%s -> env_%s [color="%s", label="set_sequencer", style=dashed];'
+                   % (nid(r['adapter']), C['ral_b'], nid(r['adapter']), nid(r['host']), C['ral_b']))
+    out += legend(STD_LEGEND) + ['}']
+    return '\n'.join(out)
+
+
+def uvc_signature(u, mod):
+    def sig(n):
+        return (n['type'].replace(mod, '<m>'), n['inst'].replace(mod, '<m>'), bool(n.get('cond')),
+                tuple(p.replace(mod, '<m>') for p in sorted(n['ports'])),
+                tuple((c['src'].replace(mod, '<m>'), c['dst'].replace(mod, '<m>'), c['cond']) for c in n['connects']),
+                tuple(sig(k) for k in n['children']))
+    return (sig(u['env']), tuple(a.replace(mod, '<m>') for a in u['adapters']))
+
+
+def view_uvc(model, mod, same, ov):
+    u = model['uvcs'][mod]
+    sub = 'files: uvc/%s/ (%d) | * = created only when is_active == UVM_ACTIVE' % (mod, len(u['files']))
+    if same:
+        sub += ' | same shape: ' + ', '.join(same)
+    out = hdr('UVC %s - internal structure (template-exact)' % mod, sub, 'LR')
+    paths = {}
+
+    def emit(node, path, indent):
+        if node['children']:
+            out.append('%ssubgraph cluster_%s { label=<<b>%s</b>  <font point-size="9">%s : %s</font>>; '
+                       'style="rounded,filled"; fillcolor="%s"; color="%s";'
+                       % (indent, nid(path), esc(node['inst']), esc(node['type']), esc(node['extends']),
+                          '#eff6ff' if node['type'].endswith('_env') else '#ffffff', C['gen_b']))
+            if node['ports']:
+                out.append('%s  %s [label=<<font point-size="8">%s</font>>, shape=cds, fillcolor="%s", color="%s"];'
+                           % (indent, nid(path), esc(', '.join(sorted(node['ports']))), C['gen'], C['gen_b']))
+            else:
+                out.append('%s  %s [label="", shape=point, width=0.01, style=invis];' % (indent, nid(path)))
+            for k in node['children']:
+                emit(k, path + '.' + k['inst'], indent + '  ')
+            out.append('%s}' % indent)
+        else:
+            ports = ''.join('<tr><td align="left"><font point-size="8">%s %s</font></td></tr>'
+                            % ('imp' if 'imp' in v['kind'] else 'ap', esc(p)) for p, v in sorted(node['ports'].items()))
+            gets = ', '.join(node['gets'])
+            out.append('%s%s [shape=plaintext, style="", label=<<table border="1" cellborder="0" cellspacing="0" '
+                       'cellpadding="2" color="%s" bgcolor="%s" style="%s"><tr><td><b>%s%s</b></td></tr>'
+                       '<tr><td><font point-size="8">%s</font></td></tr>%s%s</table>>];'
+                       % (indent, nid(path), C['gen_b'], C['gen'], 'dashed' if node.get('cond') else 'rounded',
+                          esc(node['inst']), '*' if node.get('cond') else '', esc(node['type']), ports,
+                          ('<tr><td><font point-size="8" color="%s">config_db: %s</font></td></tr>' % (C['grey'], esc(gets)))
+                          if gets else ''))
+        paths[node['inst']] = path
+
+    emit(u['env'], u['env']['inst'], '  ')
+
+    def walk(node, path):
+        for c in node['connects']:
+            def res(expr):
+                parts = expr.split('.')
+                if len(parts) > 1 and any(k['inst'] == parts[0] for k in node['children']):
+                    return nid(path + '.' + parts[0]), parts[-1]
+                return nid(path), parts[-1]
+            (sn, sp), (dn, dp) = res(c['src']), res(c['dst'])
+            out.append('  %s -> %s [label="%s -> %s", style=%s, color="%s"];'
+                       % (sn, dn, esc(sp), esc(dp), 'dashed' if c['cond'] else 'solid', C['gen_b']))
+        for a in node['aliases']:
+            if a['field'] == 'm_sequencer':
+                out.append('  %s -> %s [label="%s = %s.m_sequencer (active)", style=dotted, color="%s", dir=none];'
+                           % (nid(path + '.' + a['lhs']), nid(path + '.' + a['obj'] + '.m_sequencer'),
+                              esc(a['lhs']), esc(a['obj']), C['grey']))
+        for k in node['children']:
+            walk(k, path + '.' + k['inst'])
+    walk(u['env'], u['env']['inst'])
+
+    for i, (cid, where, what) in enumerate(ov.get('checks', {}).get(mod, [])):
+        out.append('  chk_%d [label=<<b>%s</b>%s>, fillcolor="%s", color="%s", shape=note];'
+                   % (i, esc(cid), small(what), C['chk'], C['chk_b']))
+        if where in paths:
+            out.append('  chk_%d -> %s [style=dotted, arrowhead=none, color="%s"];' % (i, nid(paths[where]), C['chk_b']))
+    for i, p in enumerate(ov.get('planned', {}).get(mod, [])):
+        out.append('  plan_%d [label="%s", fillcolor="%s", color="%s", style="rounded,filled,dashed"];'
+                   % (i, esc(p), C['plan'], C['plan_b']))
+    for i, a in enumerate(u['adapters']):
+        out.append('  adp_%d [label=<%s<br/><font point-size="8">uvm_reg_adapter: reg2bus/bus2reg stub (G4)</font>>, '
+                   'fillcolor="%s", color="%s"];' % (i, esc(a), C['ral'], C['ral_b']))
+    out += legend(STD_LEGEND[:3] + STD_LEGEND[4:5]) + ['}']
+    return '\n'.join(out)
+
+
+def view_regpath(model, L, ov):
+    rp = ov.get('regpath', {}).get(L['id'], {})
+    out = hdr('%s - register access path (RAL frontdoor)' % level_title(L),
+              '; '.join('default_map.set_sequencer(%s, %s)' % (r['seqr'], r['adapter']) for r in L['ral'])
+              + ' - generated in ' + ', '.join(L['test']), 'LR')
+    out.append('  ral [label=<<b>RAL</b> %s>, fillcolor="%s", color="%s"];' % (esc(L['ral_model'] or ''), C['ral'], C['ral_b']))
+    dut = ov.get('dut', {}).get(L['id'], '')
+    out.append('  dut [label=<<b>DUT %s</b>>, fillcolor="%s", color="%s"];' % (esc(dut), C['dut'], C['dut_b']))
+    for r in L['ral']:
+        h = nid(r['host'])
+        out.append('  ad_%s [label=<<b>%s</b><br/><font point-size="9">reg2bus: uvm_reg_bus_op -&gt; %s item</font>>, '
+                   'fillcolor="%s", color="%s"];' % (h, esc(r['adapter']), esc(r['host']), C['ral'], C['ral_b']))
+        out.append('  sq_%s [label=<<b>%s</b><br/><font point-size="9">= agent m_sequencer when active</font>>, '
+                   'fillcolor="%s", color="%s"];' % (h, esc(r['seqr']), C['gen'], C['gen_b']))
+        out.append('  dr_%s [label=<<b>%s_driver</b>%s>, fillcolor="%s", color="%s"];'
+                   % (h, esc(r['host']), small(rp.get('pin_in', '')), C['gen'], C['gen_b']))
+        out.append('  mo_%s [label=<<b>%s_monitor</b>%s>, fillcolor="%s", color="%s"];'
+                   % (h, esc(r['host']), small(rp.get('pin_out', '')), C['gen'], C['gen_b']))
+        out.append('  ral -> ad_%s -> sq_%s -> dr_%s -> dut;' % (h, h, h))
+        out.append('  dut -> mo_%s [color="%s"];' % (h, C['ifc_b']))
+        out.append('  mo_%s -> ral [label="read data -> auto predict (bus2reg)", style=dashed, constraint=false, '
+                   'color="%s"];' % (h, C['ral_b']))
+    if rp.get('notes'):
+        out.append('  notes [shape=note, fillcolor="%s", color="%s", label=<%s<br align="left"/>>];'
+                   % (C['chk'], C['chk_b'], '<br align="left"/>'.join(esc(n) for n in rp['notes'])))
+    out += ['}']
+    return '\n'.join(out)
+
+
+def load_ports(path):
+    ports = []
+    for ln in _read(path).splitlines():
+        f = ln.rstrip('\n').split('\t')
+        if len(f) >= 3 and f[0].strip():
+            ports.append(dict(name=f[0].strip(), w=f[1].strip(), dir=f[2].strip().upper()[:1]))
+    return ports
+
+
+def view_dut(L, ov, ports):
+    groups = ov.get('port_groups', {}).get(L['id'], {})
+    dut = ov.get('dut', {}).get(L['id'], '')
+    out = hdr('%s - DUT boundary: %s (%d ports)' % (level_title(L), dut, len(ports)),
+              'grouping from the overlay | ports bind to dut_* nets in intf/<mod>_if_conn.sv (hand work)', 'LR')
+    assigned = {}
+    for p in ports:
+        g = next((g for g, rx in sorted(groups.items()) if re.match(rx, p['name'])), '_unassigned')
+        assigned.setdefault(g, []).append(p)
+    rows = ''.join('<tr><td port="%s" align="left">%s  <font point-size="8">(%d in / %d out)</font></td></tr>'
+                   % (nid(g), esc(g + '_if' if g != '_unassigned' else 'UNASSIGNED'),
+                      sum(p['dir'] == 'I' for p in ps), sum(p['dir'] == 'O' for p in ps))
+                   for g, ps in sorted(assigned.items()))
+    out.append('  dut [shape=plaintext, style="", label=<<table border="2" cellborder="1" cellspacing="0" cellpadding="3" '
+               'color="%s" bgcolor="%s"><tr><td><b>%s</b></td></tr>%s</table>>];' % (C['dut_b'], C['dut'], esc(dut), rows))
+    for g, ps in sorted(assigned.items()):
+        if g == '_unassigned':
+            continue
+        prow = ''.join('<tr><td align="left"><font point-size="8">%s %s%s</font></td></tr>'
+                       % ('&#8594;' if p['dir'] == 'I' else '&#8592;', esc(p['name']),
+                          '[%d:0]' % (int(p['w']) - 1) if p['w'].isdigit() and int(p['w']) > 1 else '') for p in ps)
+        out.append('  g_%s [shape=plaintext, style="", label=<<table border="1" cellborder="0" cellspacing="0" '
+                   'cellpadding="1" color="%s" bgcolor="%s"><tr><td><b>%s_if</b></td></tr>%s</table>>];'
+                   % (nid(g), C['ifc_b'], C['ifc'], esc(g), prow))
+        out.append('  dut:%s:e -> g_%s:w [dir=both, color="%s"];' % (nid(g), nid(g), C['ifc_b']))
+    out += ['}']
+    return '\n'.join(out)
+
+
+# ---------------------------------------------------------------------- text
+def text_view(model, title=''):
+    L_ = [title] if title else ['UVM ENV STRUCTURE (%s)' % NOTE_SHAPE]
+    L_.append('legend: * = created only when is_active == UVM_ACTIVE | role = drv_is_active at this level')
+    for L in model['levels']:
+        L_.append('')
+        head = '%s  %s -> %s' % (level_title(L), L['tb_top'] or '-', ', '.join(L['test']))
+        L_.append(head + (('   ' + L['desc']) if L.get('desc') else ''))
+        for m in L['members']:
+            u = model['uvcs'].get(m)
+            ak, ek = _kids(u, m) if u else ([], [])
+            role = 'active (drives)' if L['drive'].get(m) == 'UVM_ACTIVE' else 'passive (monitor only)'
+            L_.append('  %-20s %-24s agent[%s] env[%s]' % (m + '_env', role, ' '.join(ak), ' '.join(ek)))
+        if L['vseqr']:
+            L_.append('  vseqr   %s -> %s' % (L['vseqr'], ', '.join(m + '_seqr' for m in L['members'])))
+        if L['ral_model']:
+            if L['ral']:
+                for r in L['ral']:
+                    L_.append('  RAL     %s -> %s -> %s (frontdoor)' % (L['ral_model'], r['adapter'], r['seqr']))
+            else:
+                L_.append('  RAL     %s created, %s' % (L['ral_model'], RAL_TEXT[ral_state(model, L)]))
+        ifs = [i for i in L['interfaces'] if i['mod'] in L['members']]
+        if ifs:
+            L_.append('  if      ' + ', '.join('%s %s%s' % (i['type'], i['inst'], ' (vif set)' if i['mod'] + '_vif'
+                                                            in L['vif_sets'] else '') for i in ifs))
+        L_.append('  DUT     hand work: instance + %d if_conn file(s)' % len([c for c in L['if_conn']
+                                                                            if not c.endswith('gpls')]))
+    return '\n'.join(L_)
+
+
+# -------------------------------------------------------------------- output
+def find_dot():
+    d = os.environ.get('ENVDIAG_DOT') or shutil.which('dot')
+    return d if d and (os.path.isfile(d) or shutil.which(d)) else None
+
+
+def write_views(model, ov, cfg, outdir, prefix, renderer, title, ov_dir):
+    os.makedirs(outdir, exist_ok=True)
+    dot_bin = find_dot() if renderer in ('auto', 'dot') else None
+    if renderer == 'dot' and not dot_bin:
+        raise RuntimeError('renderer dot: no Graphviz dot found (set ENVDIAG_DOT or put dot on PATH)')
+    srcs = []
+    for L in model['levels']:
+        srcs.append(('%s_%s' % (prefix, L['id']), view_overview(model, L, ov)))
+        if L['ral']:
+            srcs.append(('%s_regpath_%s' % (prefix, L['id']), view_regpath(model, L, ov)))
+        pf = ov.get('ports', {}).get(L['id'])
+        if pf:
+            ports = load_ports(pf if os.path.isabs(pf) else os.path.join(ov_dir, pf))
+            if ports:
+                srcs.append(('%s_dut_%s' % (prefix, L['id']), view_dut(L, ov, ports)))
+    groups = {}
+    for m in sorted(model['uvcs']):
+        groups.setdefault(uvc_signature(model['uvcs'][m], m), []).append(m)
+    for mods in sorted(groups.values()):
+        srcs.append(('%s_uvc_%s' % (prefix, mods[0]), view_uvc(model, mods[0], mods[1:], ov)))
+    written = []
+    for name, src in srcs:
+        dp = os.path.join(outdir, name + '.dot')
+        with open(dp, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(src + '\n')
+        written.append(dp)
+        if dot_bin:
+            sp = os.path.join(outdir, name + '.svg')
+            r = subprocess.run([dot_bin, '-Tsvg', dp, '-o', sp], capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError('dot failed on %s: %s' % (dp, (r.stderr or '').strip()[:400]))
+            written.append(sp)
+    if not dot_bin and renderer in ('auto', 'builtin'):
+        written += builtin_svgs(cfg, outdir, prefix, title)
+    return written, bool(dot_bin)
+
+
+def builtin_svgs(cfg, outdir, prefix, title):
+    """Fallback without Graphviz: the config_view overview SVG per level (config-derived)."""
+    import config_view as cv
+    errs = []
+    cv.check(cfg, errs)
+    top_ral = bool(cfg.get('enable_ral', True))
+    facts = [cv.module_facts(m, top_ral) for m in cfg.get('modules', [])]
+    subviews = cv.env_subviews(cfg, facts, [], errs)
+    out = []
+    for suffix, svg in cv.env_svg_views(cfg, facts, subviews, title, errs):
+        p = os.path.join(outdir, '%s_%s.svg' % (prefix, suffix))
+        with open(p, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(svg)
+        out.append(p)
+    return out
+
+
+def build_model(cfg=None, tree=None, keep=False):
+    """(model, cfg). With cfg only: generate a scratch tree; with tree: read it."""
+    if tree:
+        tree = os.path.abspath(tree)
+        if cfg is None:
+            with open(os.path.join(tree, 'script', 'uvm_env_config_template.json'), encoding='utf-8') as f:
+                cfg = json.load(f)
+        cfg = full_config(cfg)
+        model = extract(tree, cfg)
+        model['source'] = 'tree'
+        return model, cfg
+    cfg = full_config(cfg)
+    from gen_uvm_env import config_errors
+    errs = config_errors(cfg)
+    if errs:
+        raise ValueError('config breaks a generator rule: ' + '; '.join(errs))
+    w = work_dir()
+    try:
+        t, _ = generate_tree(cfg, w)
+        model = extract(t, cfg)
+        model['source'] = 'generated'
+    finally:
+        if not keep:
+            shutil.rmtree(w, ignore_errors=True)
+            try:
+                os.rmdir(os.path.dirname(w))     # sim/envdiag_work/ when no other run uses it
+            except OSError:
+                pass
+    return model, cfg
+
+
+# ------------------------------------------------------------------ selftest
+SELFTEST_CFG = {
+    "modules": [
+        {"name": "zza", "is_active": True, "has_interface": True, "has_config": True, "adapter_type": "apb",
+         "enable_ral": True, "has_tb_top": True},
+        {"name": "zzb", "is_active": False, "has_interface": True, "has_config": True, "adapter_type": "",
+         "enable_ral": True, "has_tb_top": False}],
+    "subsystems": [{"name": "zzs", "members": ["zza", "zzb"], "drive": ["zza"], "desc": "selftest"}],
+    "ral_frontdoor": "zza"}
+
+
+def selftest():
+    """Every relation the views draw is still extracted from the current generator templates."""
+    cfg = dict(SELFTEST_CFG)
+    cfg['enable_ral'] = True
+    model, _ = build_model(cfg)
+    lv = {L['id']: L for L in model['levels']}
+    probs = []
+
+    def need(ok, what):
+        if not ok:
+            probs.append(what)
+    need(set(lv) == {'system', 'subsys_zzs', 'blk_zza'}, 'levels system/subsys/blk: got %s' % sorted(lv))
+    s, ss, b = lv.get('system', {}), lv.get('subsys_zzs', {}), lv.get('blk_zza', {})
+    need(s.get('members') == ['zza', 'zzb'], 'system members from top_env creates')
+    need(s.get('drive') == {'zza': 'UVM_ACTIVE', 'zzb': 'UVM_PASSIVE'}, 'system drive map from drv_is_active')
+    need(bool(s.get('vseqr')), 'system virtual sequencer')
+    need(s.get('ral_model') == 'ral_gen_main', 'system RAL model create')
+    need([r['host'] for r in s.get('ral', [])] == ['zza'], 'system RAL frontdoor (ral_frontdoor) set_sequencer')
+    need([i['mod'] for i in s.get('interfaces', [])][-2:] == ['zza', 'zzb'], 'system interfaces via vif_declare include')
+    need(ss.get('drive') == {'zza': 'UVM_ACTIVE', 'zzb': 'UVM_PASSIVE'}, 'subsystem drive map')
+    need([r['host'] for r in ss.get('ral', [])] == ['zza'], 'subsystem RAL set_sequencer')
+    need(set(ss.get('vif_sets', [])) >= {'zza_vif', 'zzb_vif'}, 'subsystem vif config_db sets')
+    need(b.get('members') == ['zza'] and b.get('drive') == {'zza': 'UVM_ACTIVE'}, 'block env + drive')
+    need([r['host'] for r in b.get('ral', [])] == ['zza'], 'block RAL set_sequencer')
+    u = model['uvcs'].get('zza', {})
+    ak, ek = _kids(u, 'zza') if u else ([], [])
+    need({'monitor', 'sequencer*', 'driver*', 'scoreboard'} <= set(ak), 'agent children with UVM_ACTIVE condition: %s' % ak)
+    need('coverage' in ek and 'vseqr' in ek, 'env children (coverage, vseqr): %s' % ek)
+    agent = next((c for c in u.get('env', {}).get('children', []) if c['type'].endswith('_agent')), {})
+    need(len(agent.get('connects', [])) >= 2, 'agent .connect() statements')
+    need(any(a['field'] == 'm_sequencer' for a in u.get('env', {}).get('aliases', [])), 'vseqr = agent.m_sequencer alias')
+    need(u.get('adapters') == ['zza_reg2apb_adapter'], 'adapter class')
+    return probs
+
+
+# ---------------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('-c', '--config', help='config JSON (draft or project); generated into a scratch tree')
+    ap.add_argument('--tree', help='read an existing verify/ tree instead of generating')
+    ap.add_argument('--overlay', help='overlay JSON (planned items, checks, DUT ports)')
+    ap.add_argument('-o', '--out', help='output directory for the model, .dot and .svg files')
+    ap.add_argument('--prefix', default='env_structure')
+    ap.add_argument('--title', default='')
+    ap.add_argument('--renderer', choices=('auto', 'dot', 'builtin'), default='auto')
+    ap.add_argument('--text', action='store_true', help='print the structure as text')
+    ap.add_argument('--keep-work', action='store_true', help='keep the scratch tree under sim/envdiag_work/')
+    ap.add_argument('--selftest', action='store_true')
+    a = ap.parse_args()
+    if a.selftest:
+        try:
+            probs = selftest()
+        except Exception as e:      # noqa: BLE001 - report any failure as a selftest failure
+            probs = ['%s: %s' % (type(e).__name__, e)]
+        print('envdiag selftest: %s' % ('OK' if not probs else 'FAIL'))
+        for p in probs:
+            print('  - ' + p)
+        sys.exit(1 if probs else 0)
+    if not a.config and not a.tree:
+        ap.error('give -c <config> or --tree <verify-dir>')
+    cfg = None
+    if a.config:
+        with open(a.config, encoding='utf-8') as f:
+            cfg = json.load(f)
+    try:
+        model, cfg = build_model(cfg, a.tree, a.keep_work)
+    except (RuntimeError, ValueError, OSError) as e:
+        print('ERROR: %s' % e, file=sys.stderr)
+        sys.exit(1)
+    ov, ov_dir = {}, os.getcwd()
+    if a.overlay:
+        with open(a.overlay, encoding='utf-8') as f:
+            ov = json.load(f)
+        ov_dir = os.path.dirname(os.path.abspath(a.overlay))
+    if a.text:
+        print(text_view(model, a.title))
+    if a.out:
+        os.makedirs(a.out, exist_ok=True)
+        with open(os.path.join(a.out, '%s_model.json' % a.prefix), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(model, f, indent=1, sort_keys=True)
+        try:
+            written, used_dot = write_views(model, ov, cfg, a.out, a.prefix, a.renderer, a.title, ov_dir)
+        except RuntimeError as e:
+            print('ERROR: %s' % e, file=sys.stderr)
+            sys.exit(1)
+        if not used_dot:
+            print('note: Graphviz dot not found (ENVDIAG_DOT / PATH) - wrote the .dot sources and %s'
+                  % ('the built-in overview SVGs' if a.renderer != 'dot' else 'no SVG'))
+        for p in written:
+            if p.endswith('.svg'):
+                print('svg: ' + p)
+
+
+if __name__ == '__main__':
+    main()
