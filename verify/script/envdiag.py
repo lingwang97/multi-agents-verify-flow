@@ -17,7 +17,9 @@ Usage (from anywhere):
   python3 envdiag.py --selftest                   # extraction still matches the generator templates
   python3 envdiag.py -c <config> --freeze docs/structure/baseline --note "<user confirmation>" [--overlay ..] [--rebaseline]
   python3 envdiag.py --compare docs/structure/baseline [-o docs/structure/current] [--log "<checkpoint>"]
-                                                  # exit 0 OK, 2 DRIFT (baseline facts removed/changed or config changed)
+                    [--scope <mod|ss>] [--strict]
+      # exit 0 OK, 2 DRIFT (unaccepted removed/changed baseline facts, or config changed),
+      # 3 (--strict only) open items: unplanned additions, planned items not found, manual checks
 
 Outputs in <dir> (<p> = --prefix, <lvl> = system | subsys_<ss> | blk_<mod>):
   <p>_model.json                 the extracted model (every view is rendered from it)
@@ -37,6 +39,18 @@ Overlay JSON (all keys optional; spec2json writes one per proposal):
    "regpath":   {"<lvl>": {"pin_in": "...", "pin_out": "...", "notes": ["..."]}},
    "ports":     {"<lvl>": "<ports.tsv: name<TAB>width<TAB>I|O>"},  # path relative to the overlay
    "port_groups": {"<lvl>": {"<if group>": "<regex on port name>"}}}
+A planned item is free text (manual check in --compare) or structured, the
+plan.json schema below (mod/level come from the overlay key when omitted).
+
+docs/structure/plan.json (planned items added after the freeze; dev_agent / spec2json):
+  {"planned": [{"id": "P1", "mod": "<mod>", "level": "<lvl>", "desc": "...",
+                "class": "<class>", "parent": "<inst path suffix>", "inst": "<inst>",
+                "connect": ["<src port> -> <dst port>"]}]}
+  found when a created component of that class (under parent / named inst) or the
+  connect exists; additions under a found component belong to its item.
+docs/structure/accepted.json (user decisions, written by the leader):
+  {"accepted": [{"fact": "<fact line, trailing * = prefix>", "change": "removed|added",
+                 "reason": "<user decision, date>"}]}
 """
 import argparse
 import glob
@@ -191,7 +205,8 @@ def extract_level(tree, kind, name, test_files, tb_file, modules):
                 tb_top=os.path.basename(tb_file) if tb_file else None,
                 members=members, drive={m: drive.get(m, 'UVM_PASSIVE') for m in members},
                 ral_model=ral_model, ral=ral, adapters=adapters, vseqr=vseqr,
-                interfaces=ifs, vif_sets=vif_sets, if_conn=if_conn)
+                interfaces=ifs, vif_sets=vif_sets, if_conn=if_conn,
+                creates=sorted({(c['inst'], c['type']) for c in creates}))
 
 
 def extract(tree, cfg):
@@ -277,6 +292,15 @@ def small(text, size=9):
     return '<br/><font point-size="%d">%s</font>' % (size, esc(text)) if text else ''
 
 
+def plan_label(p):
+    """Display text of a planned item: a string, or a structured item (plan.json schema)."""
+    if isinstance(p, str):
+        return p
+    t = p.get('desc') or ' '.join(x for x in (p.get('class'), p.get('inst')) if x) or \
+        ' -> '.join(p.get('connect') or []) or '?'
+    return ('%s: %s' % (p['id'], t)) if p.get('id') else t
+
+
 def nid(s):
     return re.sub(r'\W', '_', s)
 
@@ -351,7 +375,7 @@ def view_overview(model, L, ov):
             continue
         ak, ek = _kids(u, mod)
         role = 'active - drives' if L['drive'].get(mod) == 'UVM_ACTIVE' else 'passive - monitor only'
-        prow = ''.join('<tr><td bgcolor="%s" align="left"><font point-size="9">%s</font></td></tr>' % (C['plan'], esc(p))
+        prow = ''.join('<tr><td bgcolor="%s" align="left"><font point-size="9">%s</font></td></tr>' % (C['plan'], esc(plan_label(p)))
                        for p in ov.get('planned', {}).get(mod, []))
         out.append('      env_%s [shape=plaintext, style="", label=<<table border="1" cellborder="0" cellspacing="0" '
                    'cellpadding="3" color="%s" bgcolor="%s"><tr><td><b>%s_env</b></td></tr>'
@@ -366,7 +390,7 @@ def view_overview(model, L, ov):
     pl = ov.get('planned', {})
     for i, p in enumerate(pl.get('_test', []) + pl.get('_test:' + L['id'], [])):
         out.append('      plan_%d [label="%s", fillcolor="%s", color="%s", style="rounded,filled,dashed"];'
-                   % (i, esc(p), C['plan'], C['plan_b']))
+                   % (i, esc(plan_label(p)), C['plan'], C['plan_b']))
     if L['ral_model']:
         if L['ral']:
             out.append('      ral [label=<<b>RAL</b> %s>, fillcolor="%s", color="%s"];'
@@ -479,7 +503,7 @@ def view_uvc(model, mod, same, ov):
             out.append('  chk_%d -> %s [style=dotted, arrowhead=none, color="%s"];' % (i, nid(paths[where]), C['chk_b']))
     for i, p in enumerate(ov.get('planned', {}).get(mod, [])):
         out.append('  plan_%d [label="%s", fillcolor="%s", color="%s", style="rounded,filled,dashed"];'
-                   % (i, esc(p), C['plan'], C['plan_b']))
+                   % (i, esc(plan_label(p)), C['plan'], C['plan_b']))
     for i, a in enumerate(u['adapters']):
         out.append('  adp_%d [label=<%s<br/><font point-size="8">uvm_reg_adapter: reg2bus/bus2reg stub (G4)</font>>, '
                    'fillcolor="%s", color="%s"];' % (i, esc(a), C['ral'], C['ral_b']))
@@ -713,6 +737,7 @@ def facts(model):
         out += ['%s if %s %s%s' % (p, i['type'], i['inst'], ' vif_set' if i['mod'] + '_vif' in L['vif_sets'] else '')
                 for i in L['interfaces']]
         out += ['%s if_conn %s' % (p, c) for c in L['if_conn']]
+        out += ['%s create %s : %s' % (p, i, t) for i, t in L.get('creates', [])]
     for mod, u in sorted(model['uvcs'].items()):
         p = 'uvc %s:' % mod
         out += ['%s adapter %s' % (p, a) for a in u['adapters']]
@@ -802,17 +827,140 @@ def freeze(cfg, bdir, note, overlay_path, title, renderer, rebaseline):
     return fl, log
 
 
-def compare(bdir, tree, out, title, renderer, log_name):
-    """Compare the real tree against the baseline. Returns (report text, drift bool)."""
+def _load_json(path, default):
+    if not os.path.isfile(path):
+        return default
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def planned_items(bdir):
+    """Planned items: docs/structure/plan.json ("planned": [item]) + the baseline overlay
+    ("planned": {"<mod>|_test|_test:<lvl>": [item]}). Item: a string (manual check) or
+    {"id", "mod" | "level", "class", ["inst"], ["under"], ["desc"], ["feature"]} (a component)
+    or {"id", "mod", "connect": ["<src>", "<dst>"]} (a connection, as written in .connect())."""
+    root = os.path.dirname(os.path.abspath(bdir))
+    items = list(_load_json(os.path.join(root, 'plan.json'), {}).get('planned', []))
+    for key, lst in _load_json(os.path.join(bdir, 'overlay.json'), {}).get('planned', {}).items():
+        for it in lst:
+            it = dict(it) if isinstance(it, dict) else {'desc': it}     # free text: manual check
+            if key.startswith('_test:'):
+                it.setdefault('level', key[6:])
+            elif key == '_test':
+                it.setdefault('level', '*')                             # every level
+            else:
+                it.setdefault('mod', key)
+            items.append(it)
+    return [({'desc': it} if isinstance(it, str) else it) for it in items]
+
+
+def _match_planned(item, cur):
+    """Facts that implement a structured item -> (matched facts, prefixes owned by it)."""
+    if not (item.get('class') or item.get('connect')):
+        return None, []
+    hits, owned = [], []
+    if item.get('connect') and item.get('mod'):
+        src, dst = item['connect'][:2]
+        for f in cur:
+            m = re.match(r'^uvc %s: connect (\S+): (\S+) -> (\S+?)( \(active only\))?$' % re.escape(item['mod']), f)
+            if m and m.group(2) == src and m.group(3) == dst:
+                hits.append(f)
+        return hits, [('fact', f) for f in hits]
+    for f in cur:
+        if item.get('mod'):
+            m = re.match(r'^uvc %s: comp (\S+) : (\w+)' % re.escape(item['mod']), f)
+        else:
+            m = re.match(r'^%s: create (\w+) : (\w+)$' % re.escape(item.get('level', '')), f)
+        if not m or m.group(2) != item['class']:
+            continue
+        path = m.group(1)
+        if item.get('inst') and path.split('.')[-1] != item['inst']:
+            continue
+        if item.get('under') and item['under'] not in path.split('.')[:-1]:
+            continue
+        hits.append(f)
+        owned.append(('comp', item['mod'], path) if item.get('mod') else ('fact', f))
+    return hits, owned
+
+
+def _owns(owner, fact):
+    """True when an added fact belongs to a planned item: the fact itself, or for a component
+    every fact under its path plus the connections whose src/dst name its instance."""
+    if owner[0] == 'fact':
+        return fact == owner[1]
+    _, mod, path = owner
+    pre = 'uvc %s: ' % mod
+    if not fact.startswith(pre):
+        return False
+    words = fact[len(pre):].split(' ')
+    if len(words) < 2:
+        return False
+    fpath = words[1].rstrip(':')
+    if fpath == path or fpath.startswith(path + '.'):
+        return True
+    inst = path.split('.')[-1]
+    return words[0] == 'connect' and any(w == inst or w.startswith(inst + '.') for w in words[2:])
+
+
+def _accepted(root):
+    return _load_json(os.path.join(root, 'accepted.json'), {}).get('accepted', [])
+
+
+def _is_accepted(fact, change, acc):
+    for a in acc:
+        if a.get('change', change) != change:
+            continue
+        pat = a.get('fact', '')
+        if pat == fact or (pat.endswith('*') and fact.startswith(pat[:-1])):
+            return a
+    return None
+
+
+def _in_scope(fact, scope):
+    if not scope:
+        return True
+    return fact.startswith('uvc %s:' % scope) or fact.startswith('blk_%s:' % scope) or \
+        re.search(r'\b%s(_\w+)?\b' % re.escape(scope), fact.split(':', 1)[1] if ':' in fact else fact) is not None
+
+
+def compare(bdir, tree, out, title, renderer, log_name, scope=None, strict=False):
+    """Compare the real tree against the baseline. Returns (report text, exit code):
+    0 OK, 2 DRIFT (unaccepted removed/changed baseline facts or a changed config),
+    3 open items with --strict (planned not found, unplanned additions, manual checks)."""
     miss = [n for n in BASELINE_FILES if not os.path.isfile(os.path.join(bdir, n))]
     if miss:
         raise ValueError('%s is not a structure baseline (missing %s)' % (bdir, ', '.join(miss)))
+    root = os.path.dirname(os.path.abspath(bdir))
     meta = _read_meta(bdir)
     base = [l for l in _read(os.path.join(bdir, 'facts.txt')).splitlines() if l.strip()]
     model, cfg = build_model(None, tree)
     cur = facts(model)
-    removed = sorted(set(base) - set(cur))
-    added = sorted(set(cur) - set(base))
+    acc = _accepted(root)
+    removed_all = sorted(set(base) - set(cur))
+    added_all = sorted(set(cur) - set(base))
+    removed = [f for f in removed_all if _in_scope(f, scope)]
+    added = [f for f in added_all if _in_scope(f, scope)]
+    rem_open = [f for f in removed if not _is_accepted(f, 'removed', acc)]
+    rem_acc = [f for f in removed if f not in rem_open]
+    # classify additions: planned (item id) / accepted / unplanned
+    items = [it for it in planned_items(bdir)
+             if not scope or it.get('mod') == scope or scope in str(it.get('level', '')).split('_')]
+    cls = {}
+    found, missing, manual = [], [], []
+    for it in items:
+        hits, owned = _match_planned(it, cur)
+        if hits is None:
+            manual.append(it)
+            continue
+        (found if hits else missing).append(it)
+        for f in added:
+            if any(_owns(o, f) for o in owned):
+                cls.setdefault(f, 'planned %s' % (it.get('id') or plan_label(it)))
+    for f in added:
+        if f not in cls:
+            a = _is_accepted(f, 'added', acc)
+            cls[f] = ('accepted (%s)' % a.get('reason', '')) if a else 'UNPLANNED'
+    unplanned = [f for f in added if cls[f] == 'UNPLANNED']
     ch, gh = config_hash(cfg), generator_hash()
     notes = []
     if ch != meta.get('config sha256'):
@@ -822,18 +970,35 @@ def compare(bdir, tree, out, title, renderer, log_name):
         notes.append('generator templates changed since the baseline (%s -> %s, e.g. a framework sync): a '
                      'mechanical re-baseline with user approval when the diff is only template-driven'
                      % (meta.get('generator hash'), gh))
-    drift = bool(removed) or ch != meta.get('config sha256')
-    R_ = ['STRUCTURE CHECK against %s (frozen %s): %s' % (bdir, meta.get('frozen', '?'),
-                                                           'DRIFT' if drift else 'OK'),
-          '  baseline facts %d, current %d, removed/changed %d (blocking), added %d (not yet classified)'
-          % (len(base), len(cur), len(removed), len(added))]
+    drift = bool(rem_open) or ch != meta.get('config sha256')
+    open_items = bool(missing or unplanned or manual)
+    state = 'DRIFT' if drift else ('OPEN ITEMS' if open_items else 'OK')
+    R_ = ['STRUCTURE CHECK against %s (frozen %s)%s: %s' % (bdir, meta.get('frozen', '?'),
+                                                             ' scope %s' % scope if scope else '', state),
+          '  baseline facts %d, current %d | removed/changed %d (%d accepted) | added %d (%d unplanned) | '
+          'planned items %d found, %d not found, %d manual'
+          % (len(base), len(cur), len(removed), len(rem_acc), len(added), len(unplanned),
+             len(found), len(missing), len(manual))]
     R_ += ['  note: ' + n for n in notes]
-    if removed:
-        R_.append('  removed or changed (in the baseline, not in the tree):')
-        R_ += ['    - ' + l for l in removed]
-    if added:
-        R_.append('  added (in the tree, not in the baseline):')
-        R_ += ['    + ' + l for l in added]
+    if rem_open:
+        R_.append('  DRIFT - removed or changed (in the baseline, not in the tree; fix, accept or re-baseline):')
+        R_ += ['    - ' + l for l in rem_open]
+    if rem_acc:
+        R_.append('  removed, accepted (accepted.json):')
+        R_ += ['    - ' + l for l in rem_acc]
+    if missing:
+        R_.append('  planned, NOT FOUND in the code (implement, or the user drops / reshapes the item):')
+        R_ += ['    ? %s' % plan_label(it) for it in missing]
+    if unplanned:
+        R_.append('  UNPLANNED additions (the user decides: add to plan.json or accepted.json, or remove):')
+        R_ += ['    + ' + l for l in unplanned]
+    if manual:
+        R_.append('  manual check (free-text planned items - confirm by reading the code):')
+        R_ += ['    ~ %s' % plan_label(it) for it in manual]
+    done = [f for f in added if cls[f] != 'UNPLANNED']
+    if done:
+        R_.append('  added, planned or accepted:')
+        R_ += ['    + %s   [%s]' % (l, cls[l]) for l in done]
     report = '\n'.join(R_)
     if out:
         os.makedirs(out, exist_ok=True)
@@ -843,17 +1008,14 @@ def compare(bdir, tree, out, title, renderer, log_name):
             json.dump(model, f, indent=1, sort_keys=True)
         with open(os.path.join(out, 'diff.txt'), 'w', encoding='utf-8', newline='\n') as f:
             f.write(report + '\n')
-        ov = {}
-        if os.path.isfile(os.path.join(bdir, 'overlay.json')):
-            with open(os.path.join(bdir, 'overlay.json'), encoding='utf-8') as f:
-                ov = json.load(f)
+        ov = _load_json(os.path.join(bdir, 'overlay.json'), {})
         write_views(model, ov, cfg, out, 'env_structure', renderer, title, bdir)
     if log_name:
         _changelog(bdir, '## %s %s - %s\n\n```\n%s\n```\n\n- Resolution: %s\n'
-                   % (time.strftime('%Y-%m-%d %H:%M'), log_name, 'DRIFT' if drift else 'OK', report,
-                      'pending - the leader records the user decision (fix the tree / re-baseline)' if drift
-                      else 'none needed'))
-    return report, drift
+                   % (time.strftime('%Y-%m-%d %H:%M'), log_name, state, report,
+                      'pending - the leader records the user decision (fix the tree, accepted.json, plan.json, '
+                      're-baseline)' if (drift or open_items) else 'none needed'))
+    return report, (2 if drift else (3 if strict and open_items else 0))
 
 
 # ------------------------------------------------------------------ selftest
@@ -928,6 +1090,9 @@ def main():
     ap.add_argument('--rebaseline', action='store_true', help='--freeze over an existing baseline (user-approved)')
     ap.add_argument('--compare', metavar='DIR', help='compare --tree (default: this verify/) against the baseline DIR')
     ap.add_argument('--log', metavar='CHECKPOINT', help='--compare: append the result to CHANGELOG.md')
+    ap.add_argument('--scope', metavar='MOD', help='--compare: report only the facts and planned items of one module')
+    ap.add_argument('--strict', action='store_true',
+                    help='--compare: exit 3 on open items (planned not found, unplanned additions, manual checks)')
     a = ap.parse_args()
     if a.freeze or a.compare:
         try:
@@ -938,9 +1103,10 @@ def main():
                     fl, log = freeze(json.load(f), a.freeze, a.note, a.overlay, a.title, a.renderer, a.rebaseline)
                 print('baseline frozen: %s (%d facts) - logged in %s' % (a.freeze, len(fl), log))
                 sys.exit(0)
-            report, drift = compare(a.compare, a.tree or VERIFY_DIR, a.out, a.title, a.renderer, a.log)
+            report, code = compare(a.compare, a.tree or VERIFY_DIR, a.out, a.title, a.renderer, a.log,
+                                   a.scope, a.strict)
             print(report)
-            sys.exit(2 if drift else 0)
+            sys.exit(code)
         except (RuntimeError, ValueError, OSError) as e:
             print('ERROR: %s' % e, file=sys.stderr)
             sys.exit(1)

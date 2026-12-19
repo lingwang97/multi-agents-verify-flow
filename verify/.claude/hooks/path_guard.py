@@ -49,6 +49,7 @@ SOT_PREFIXES = ("script/", ".claude/", "utils/", "docs/ops/",
 # name in script/new_project/answers.json - no literal to rewrite per project.
 SOT_FILES_STATIC = {
     "CLAUDE.md",
+    "docs/structure/accepted.json",   # user decisions on structure drift (leader writes them)
     "json/module.json",
     "env/top_env.sv",
     "env/top_vseqr.sv",
