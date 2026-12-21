@@ -44,7 +44,7 @@
 ##   source ~/tools/oss-cad-suite/environment     # provides verilator/make
 ##   export UVM_HOME=$HOME/tools/uvm-1.2          # default if unset
 ##
-## Set WSIM_OEDA_COV=none (legacy name WSIM_LOCAL_COV still honoured) to regenerate
+## Set WSIM_OEDA_COV=none to regenerate
 ## the RAL without covergroups if the Verilator build chokes on the generated
 ## covergroup code.
 ## -----------------------------------------------------------------------------
@@ -63,7 +63,7 @@ OPTS_TAG_GIVEN=0
 OPTS_TIME_POSTFIX="TRUE"
 OPTS_JOBS=2
 CMD_PLUSARGS=()           # runtime plusargs from the command line, passed before the case JSON ones
-OPTS_COV_TYPE="${WSIM_OEDA_COV:-${WSIM_LOCAL_COV:-addr}}"
+OPTS_COV_TYPE="${WSIM_OEDA_COV:-addr}"
 
 wsim_dir_path=$(dirname $(realpath $0))
 database_path="$wsim_dir_path/.."

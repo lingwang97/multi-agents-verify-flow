@@ -95,9 +95,6 @@ def find_invocation(target):
         dats = glob.glob(os.path.join(d, 'sim_*_iter*', 'coverage.dat'))
         if dats:
             cands.append((max(os.path.getmtime(x) for x in dats), d))
-    legacy = os.path.join(SIM, 'oeda_cov_' + target)   # wsim_oeda 1.x had no per-run dat index here
-    if not cands and os.path.isdir(legacy):
-        sys.stderr.write('note: only the 1.x merged report %s exists - rerun with wsim_oeda 1.2 -covrpt\n' % legacy)
     return max(cands)[1] if cands else None
 
 

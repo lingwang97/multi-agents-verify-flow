@@ -12,9 +12,8 @@ Usage (from anywhere; paths resolved relative to this script):
 Where the results come from:
   oEDA  sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/result.txt - one dir
         per wsim_oeda invocation (-tag / -nopostfix change the suffix), its
-        lines name every case the invocation ran. Legacy 1.x layout (one fixed
-        uvm_scratch_oeda_<case>/ dir per case) is read the same way. The newest
-        invocation that ran a case wins.
+        lines name every case the invocation ran. The newest invocation that
+        ran a case wins.
   VCS   sim/uvm_scratch_<case|mod|group>_<timestamp>_..._<level>/result.txt (one
         dir per wsim invocation; -tag / -nopostfix change the suffix). Its lines
         name a run "<case>_<prefix>_iter<N>" (prefix: empty for -c, the module
@@ -38,7 +37,6 @@ REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..'))
 SIM = os.path.join(REPO, 'sim')
 VERIFY = os.path.join(REPO, 'verify')
 OEDA_PREFIX = 'uvm_scratch_oeda_'
-LEGACY_PREFIX = 'uvm_scratch_local_'
 VCS_PREFIX = 'uvm_scratch_'
 GROUPS = ('smoke', 'stage1', 'stage2', 'full')
 
@@ -99,9 +97,8 @@ def vcs_case_name(run_name, cases, prefixes):
 def scan_oeda():
     """case -> (status, newest invocation dir that ran it)
 
-    Handles both layouts: one dir per wsim_oeda invocation (result.txt names
-    every case it ran) and the 1.x fixed per-case dir (same file, its own case
-    only). The newest result.txt that lists a case wins.
+    One dir per wsim_oeda invocation (result.txt names every case it ran).
+    The newest result.txt that lists a case wins.
     """
     best = {}   # case -> (mtime, statuses, dir)
     for d in glob.glob(os.path.join(SIM, OEDA_PREFIX + '*')):
@@ -124,7 +121,7 @@ def scan_vcs(cases, modules):
     best = {}   # case -> (mtime, statuses, dir)
     for d in glob.glob(os.path.join(SIM, VCS_PREFIX + '*')):
         base = os.path.basename(d)
-        if base.startswith(OEDA_PREFIX) or base.startswith(LEGACY_PREFIX):
+        if base.startswith(OEDA_PREFIX):
             continue
         f = os.path.join(d, 'result.txt')
         if not os.path.isfile(f):
@@ -143,11 +140,8 @@ def cov_mark(case, scratch, flow):
     if not scratch:
         return '-'
     if flow == 'oEDA':
-        # annotated report: invocation dirs keep cov_report_<case>/ (legacy 1.x
-        # per-case dirs keep comp_<case>/cov_report/)
-        if os.path.isdir(os.path.join(scratch, 'cov_report_' + case)):
-            return 'yes'
-        return 'yes' if glob.glob(os.path.join(scratch, 'comp_' + case, 'cov_report')) else 'no'
+        # annotated report: the invocation dir keeps cov_report_<case>/
+        return 'yes' if os.path.isdir(os.path.join(scratch, 'cov_report_' + case)) else 'no'
     # wsim -cm writes the coverage database into comp_<case>/simv.vdb of the invocation dir
     return 'yes' if os.path.isdir(os.path.join(scratch, 'comp_' + case, 'simv.vdb')) else 'no'
 
