@@ -644,9 +644,15 @@ def scan_design(root):
 
 
 # ----------------------------------------------------------------------- detect
-def _python_candidates():
+def _python_candidates(eda_root=None):
     seen, out = set(), []
-    for c in (_which("python3"), _which("python"), "/opt/anaconda3/bin/python", "/usr/bin/python3"):
+    eda = []   # Python / Anaconda installs under the shared EDA root, up to <root>/<Vendor>/<ver>/bin
+    for er in [x for x in (eda_root, os.environ.get("EDA_ROOT")) if x]:
+        er = os.path.expandvars(er)
+        for pat in ("*/bin/python3", "*/*/bin/python3", "*/*/*/bin/python3"):
+            eda += sorted(p for p in glob.glob(os.path.join(er, pat))
+                          if re.search(r"python|conda", p[len(er):], re.I))
+    for c in [_which("python3"), _which("python"), "/opt/anaconda3/bin/python", "/usr/bin/python3"] + eda:
         if not c or c in seen or not os.path.exists(c):
             continue
         seen.add(c)
@@ -758,10 +764,12 @@ def _eda_expand(s, eda):
     return s.replace("${EDA_ROOT}", eda).replace("$EDA_ROOT", eda)
 
 
-def write_shell_setup(entries, shell_override, doit):
+def write_shell_setup(entries, shell_override, doit, replace=False):
     """Append the tool-env lines to the login shell rc: ~/.bashrc for bash/zsh, ~/.cshrc for
     csh/tcsh and whenever the shell is unknown (user decision). Dry-run by default: returns
-    (rc_file, add_lines, skipped); writes only with doit=True. Never touches existing lines."""
+    (rc_file, add_lines, skipped, replaced); writes only with doit=True. Existing lines are kept,
+    except with replace=True: a variable the rc sets to a different value gets its setenv/export
+    line(s) rewritten in place (the rc is first copied to <rc>.bak)."""
     shell = shell_override or (os.environ.get("SHELL") or "").rsplit("/", 1)[-1].lower()
     kind = "csh" if ("csh" in shell or "tcsh" in shell or not shell or
                      ("bash" not in shell and "zsh" not in shell)) else "bash"
@@ -772,7 +780,7 @@ def write_shell_setup(entries, shell_override, doit):
     eda = (next((v for k, a, v in entries if k == "env" and a == "EDA_ROOT"), None)
            or _rc_env_value("EDA_ROOT", existing) or os.environ.get("EDA_ROOT"))
     existing_x = _eda_expand(existing, eda)
-    add, skipped = [], []
+    add, skipped, replaced = [], [], []
     for l in lines:
         if l == SHELL_TAG or l == "" or not _rc_line_present(_eda_expand(l, eda), existing_x):
             add.append(l)
@@ -782,15 +790,27 @@ def write_shell_setup(entries, shell_override, doit):
             cur = _rc_env_value(m.group(1), existing)
             proposed = _rc_env_value(m.group(1), l)
             if cur is not None and _eda_expand(cur, eda) != _eda_expand(proposed or "", eda):
-                skipped.append(l + "   (rc holds a different value: %s - remove that line if you want the new one)" % cur)
+                if replace:
+                    replaced.append((m.group(1), cur, l))
+                else:
+                    skipped.append(l + "   (rc holds a different value: %s - rerun with --replace to rewrite it)" % cur)
             else:
                 skipped.append(l)
         else:
             skipped.append(l)
+    if not any(l and l != SHELL_TAG for l in add):
+        add = []                       # nothing new: no orphan tag header
+    if doit and replaced:
+        shutil.copy2(rc, rc + ".bak")
+        text, nl = read_text(rc)
+        for var, _cur, l in replaced:
+            text = re.sub(r"^[ \t]*(?:setenv[ \t]+%s[ \t]|export[ \t]+%s=)[^\n]*$" % (var, var),
+                          lambda _m: l, text, flags=re.M)
+        write_text(rc, text, nl)
     if doit and add:
         with open(rc, "a", encoding="utf-8", newline="") as f:
             f.write("\n".join(add) + "\n")
-    return rc, add, skipped
+    return rc, add, skipped, replaced
 
 
 # ------------------------------------------------------------- oEDA toolchain
@@ -915,7 +935,18 @@ def _vcs_info():
         return {"path": vh, "on_path": False}
     v = verilator_info()
     sib = _sibling_tools(v["path"], ("vcs",))["vcs"] if v and v.get("path") else []
-    return {"path": sib[0], "on_path": False} if sib else None
+    if sib:
+        return {"path": sib[0], "on_path": False}
+    # a Synopsys tree installs VCS next to Verdi: <root>/verdi/<ver> -> <root>/vcs/<ver>/bin/vcs
+    vd = _verdi_info()
+    if vd and vd.get("home"):
+        sroot = os.path.dirname(os.path.dirname(os.path.normpath(vd["home"])))
+        hits = []
+        for pat in ("vcs*/*/bin/vcs", "VCS*/*/bin/vcs", "vcs*/bin/vcs", "VCS*/bin/vcs"):
+            hits += [p for p in glob.glob(os.path.join(sroot, pat)) if os.path.isfile(p)]
+        if hits:
+            return {"path": sorted(set(hits))[-1], "on_path": False}
+    return None
 
 
 def _verdi_info():
@@ -1190,7 +1221,7 @@ def toolchain_findings(root=None):
         where = "on PATH" if vc["on_path"] else "%s - not on this session's PATH; add its bin (or the synopsys environment) to use it" % vc["path"]
         out["vcs"] = ("READY", "vcs%s (%s)" % ((" - " + ver) if ver else "", where))
     else:
-        out["vcs"] = ("WARN", "vcs not found (PATH, $VCS_HOME, installs next to Verilator) - the VCS flow then runs as "
+        out["vcs"] = ("WARN", "vcs not found (PATH, $VCS_HOME, installs next to Verilator or Verdi) - the VCS flow then runs as "
                       "a command list for the user (debug_agent)")
     # LSF dispatch prerequisites (the P3 switch WSIM_LSF_ENABLE lives in the project's flow_env.sh)
     bsub, bqueues = _which("bsub"), _which("bqueues")
@@ -1249,7 +1280,7 @@ def detect(root, stage=None):
                 vc = _vcs_info()
                 if vc:
                     if not vc["on_path"]:
-                        d["candidates"].append({"value": vc["path"], "note": "via $VCS_HOME or next to Verilator"})
+                        d["candidates"].append({"value": vc["path"], "note": "via $VCS_HOME, next to Verilator or next to Verdi"})
                     ver = _vcs_version(vc["path"])
                     if ver:
                         d["version"] = ver
@@ -1260,7 +1291,7 @@ def detect(root, stage=None):
                         d["candidates"].append({"value": vd["home"], "note": "found at %s" % vd["path"]})
                     d["pli"] = "ok" if vd["pli_ok"] else "VCS PLI missing (-fsdb fails)"
         elif how == "python":
-            d["candidates"] = _python_candidates()
+            d["candidates"] = _python_candidates(a["answers"].get("eda_root") or a["applied"].get("eda_root"))
         elif how == "eda_root":
             v = verilator_info()
             cands = []
@@ -1320,7 +1351,19 @@ def detect(root, stage=None):
 
 
 # ------------------------------------------------------------------- set/status
+def _structured(var):
+    """A json_field holding a JSON structure (no scalar type), e.g. the config `subsystems` list."""
+    return var["kind"] == "json_field" and "type" not in var and not var.get("list")
+
+
 def validate(var, raw):
+    if _structured(var):
+        if not isinstance(raw, str):
+            return raw
+        try:
+            return json.loads(raw)
+        except ValueError as e:
+            die("%s: not valid JSON (%s) - give the value as JSON, or id=@file.json" % (var["id"], e))
     if var.get("list"):
         if raw.strip().lower() in NO_LIST:
             return []
@@ -1345,7 +1388,8 @@ def cmd_set(root, pairs, defers, src=None):
             other = json.load(f)
         for k, v in other.get("answers", {}).items():
             if k in vb:
-                a["answers"][k] = validate(vb[k], "\n".join(v) if isinstance(v, list) else str(v))
+                a["answers"][k] = validate(vb[k], v if _structured(vb[k]) else
+                                           "\n".join(v) if isinstance(v, list) else str(v))
         for k in other.get("deferred", []):
             if k in vb and k not in a["answers"] and k not in a["deferred"]:
                 a["deferred"].append(k)
@@ -1355,6 +1399,11 @@ def cmd_set(root, pairs, defers, src=None):
         k, raw = p.split("=", 1)
         if k not in vb:
             die("unknown variable '%s'" % k)
+        if raw.startswith("@"):   # id=@file: the value is the file's content (JSON values)
+            try:
+                raw = read_text(os.path.abspath(raw[1:]))[0].strip()
+            except OSError as e:
+                die("%s: cannot read %s (%s)" % (k, raw[1:], e))
         a["answers"][k] = validate(vb[k], raw)
         if k in a["deferred"]:
             a["deferred"].remove(k)
@@ -1561,6 +1610,14 @@ def cmd_check(root, stage, markdown, lint, top, defines=()):
             res.append(("PENDING", i, "deferred by the user"))
             continue
         if i not in ans:
+            if v.get("owner") and v["kind"] == "json_field":
+                cur = current_value(v, root)   # the owner writes the target; no recorded answer needed
+                if cur not in (None, ""):
+                    res.append(("READY", i, "config holds %s (owner %s; no answer recorded - nothing to compare)"
+                                % (json.dumps(cur, ensure_ascii=False)[:80], v["owner"])))
+                    continue
+                res.append(("PENDING", i, "not written yet - the owner (%s) writes it" % v["owner"]))
+                continue
             res.append(("PENDING", i, "not answered yet"))
             continue
         if v["kind"] in ("record_only", "choice_rewrite"):
@@ -1861,12 +1918,22 @@ def audit(repo):
     res = []
     files = _source_files_of(repo)
     carried = []
+    # in a project the manifest governs the framework files only: design data, specs and other
+    # project files outside verify/ are not the framework's to classify
+    in_project = "bootstrapped_from" in load_answers(os.path.join(repo, "verify"))
+    outside = []
     for f in files:
         c = classify(f, m)
-        if c is None:
+        if c is None and in_project and not f.startswith("verify/"):
+            outside.append(f)
+        elif c is None:
             res.append(("FAIL", "manifest", "unclassified file %s - add it to manifest.txt (carry/reset/regen/state/exclude)" % f))
         elif c in ("carry", "reset"):
             carried.append(f)
+    if outside:
+        tops = sorted({f.split("/")[0] for f in outside})
+        res.append(("READY", "manifest", "project: %d file(s) outside verify/ not classified (project data: %s)"
+                    % (len(outside), ", ".join(tops[:8]))))
     verify = os.path.join(repo, "verify")
     # module names of this repo in carried instruction/doc text (maintenance.md R1)
     mods = known_modules(verify)
@@ -2652,6 +2719,7 @@ def main():
     sh.add_argument("--source", action="append", default=[], metavar="FILE", help="environment script to source (bash rc only; the OSS CAD Suite environment is POSIX sh)")
     sh.add_argument("--path", action="append", default=[], metavar="DIR", help="directory to prepend to PATH (repeatable)")
     sh.add_argument("--shell", choices=("csh", "bash"), help="override the shell detected from $SHELL (unknown shells default to csh)")
+    sh.add_argument("--replace", action="store_true", help="rewrite in place a variable the rc already sets to a different value (rc copied to <rc>.bak first)")
     sh.add_argument("--doit", action="store_true", help="write (default: print what would be added)")
     args = ap.parse_args()
     if not args.cmd:
@@ -2679,9 +2747,11 @@ def main():
     elif args.cmd == "shell-setup":
         entries = [("env",) + tuple(e.split("=", 1)) for e in args.env]
         entries += [("source", "", e) for e in args.source] + [("path", "", e) for e in args.path]
-        rc, add, skipped = write_shell_setup(entries, args.shell, args.doit)
-        print("shell rc: %s%s" % (rc, " - %d line(s) added" % len(add) if args.doit and add else
-                                  " - DRY RUN, rerun with --doit to write"))
+        rc, add, skipped, replaced = write_shell_setup(entries, args.shell, args.doit, args.replace)
+        print("shell rc: %s%s" % (rc, " - %d line(s) added, %d replaced" % (len(add), len(replaced))
+                                  if args.doit and (add or replaced) else " - DRY RUN, rerun with --doit to write"))
+        for var, cur, l in replaced:
+            print("  ~ %s: %s  ->  %s%s" % (var, cur, l, "" if args.doit else "   (with --doit; backup <rc>.bak)"))
         for l in add:
             if l and l != SHELL_TAG:
                 print("  + " + l)

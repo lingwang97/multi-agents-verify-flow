@@ -2637,8 +2637,8 @@ def get_rtl_define():
 // Please Use file relative path.
 //----------------------------------------------------------------------------------------
 
-//eg.
-//../../../hdl/chip_define.sv
+//eg. (paths relative to the compile dir, three levels below the repo root)
+//../../../<design_root>/<macro_dir>/<defines>.sv
 
 // RTL define files Start
 // RTL define files End
@@ -2711,9 +2711,9 @@ def get_inclue_dir():
 //----------------------------------------------------------------------------------------
 
 // --------------DESIGN-RELATIVE Start-------------------- 
-// eg.
-// +incdir+../../../hdl/file1/
-// +incdir+../../../hdl/file2/
+// eg. (paths relative to the compile dir, three levels below the repo root)
+// +incdir+../../../<design_root>/<include_dir_1>/
+// +incdir+../../../<design_root>/<include_dir_2>/
 
 // --------------DESIGN-RELATIVE End----------------------
 
