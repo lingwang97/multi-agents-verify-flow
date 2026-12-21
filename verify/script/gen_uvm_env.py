@@ -3702,45 +3702,29 @@ def generate_default_config():
         "ral_frontdoor": "",
         "ral_hdl_path_root": "tb_top",
         "subsystems": [],
+        # neutral example modules, one per knob combination: passive RAL-only,
+        # active block-level without RAL, active block-level with a bus adapter
         "modules": [
             {
-                "name": "reg",
+                "name": "mod_a",
                 "has_interface": True,
                 "has_config": True,
                 "has_tb_top": False,
                 "is_active": False,
-                "adapter_type":"",
-                "enable_ral":True
+                "adapter_type": "",
+                "enable_ral": True
             },
             {
-                "name": "apb_master",
+                "name": "mod_b",
                 "has_interface": True,
                 "has_config": True,
                 "has_tb_top": True,
                 "is_active": True,
-                "adapter_type":"",
-                "enable_ral":False
+                "adapter_type": "",
+                "enable_ral": False
             },
             {
-                "name": "cpft",
-                "has_interface": True,
-                "has_config": True,
-                "has_tb_top": False,
-                "is_active": False,
-                "adapter_type":"",
-                "enable_ral":True
-            },
-            {
-                "name": "uart",
-                "has_interface": True,
-                "has_config": True,
-                "has_tb_top": True,
-                "is_active": True,
-                "adapter_type":"uart",
-                "enable_ral":True
-            },
-            {
-                "name": "efuse",
+                "name": "mod_c",
                 "has_interface": True,
                 "has_config": True,
                 "has_tb_top": True,
@@ -3782,8 +3766,7 @@ def main():
         config = generate_default_config()
         #config_file = os.path.join(args.output, 'json/uvm_env_config_template.json')
         config_file = os.path.join(args.output, 'script/uvm_env_config_template.json')
-        os.makedirs(args.output, exist_ok=True)
-        #os.makedirs(os.path.join(args.output, 'json'), exist_ok=True)
+        os.makedirs(os.path.dirname(config_file), exist_ok=True)
         with open(config_file, 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2)
         print(f"Generated default config: {config_file}")

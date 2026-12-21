@@ -1418,11 +1418,7 @@ def cmd_check(root, stage, markdown, lint, top):
                         if needle in line and (f, n, needle) not in seen:
                             seen.add((f, n, needle))
                             res.append(("WARN", "source-value", "%s:%d still says '%s' (%s of the source project)" % (f, n, needle, i)))
-        try:
-            with open(os.path.join(root, "json", "module.json"), encoding="utf-8") as fh:
-                cur_mods = set(json.load(fh).get("modules", {}))
-        except (OSError, ValueError):
-            cur_mods = set()
+        cur_mods = set(known_modules(root))
         # a source module that is a module (or the project name) of this project is no residue
         own = cur_mods | {str(x) for x in (ans.get("project_name"), a["applied"].get("project_name")) if x}
         rx = module_name_re([m for m in bf.get("source_modules") or [] if m not in own])
@@ -1588,6 +1584,32 @@ def classify(f, m=None):
     return None
 
 
+def known_modules(verify):
+    """Module names a verify tree knows: json/module.json, uvc/<mod>/ dirs and json/case/<mod>.json.
+    The framework repo lists no modules in module.json; its generated environment is a local,
+    untracked fixture - its names must still count as source-project names."""
+    names = set()
+    try:
+        with open(os.path.join(verify, "json", "module.json"), encoding="utf-8") as fh:
+            names.update(json.load(fh).get("modules", {}))
+    except (OSError, ValueError):
+        pass
+    uvc = os.path.join(verify, "uvc")
+    if os.path.isdir(uvc):
+        names.update(d for d in os.listdir(uvc) if os.path.isdir(os.path.join(uvc, d)))
+    names.update(os.path.basename(p)[:-5] for p in glob.glob(os.path.join(verify, "json", "case", "*.json")))
+    return sorted(n for n in names if re.fullmatch(r"[A-Za-z_]\w*", n))
+
+
+def module_name_py_re(mods):
+    """Module names in Python code: inside a string or path ("<mod>", "<mod>_x.sv", /<mod>/),
+    not identifiers (gen_reg_model's reg_* variables are no module names)."""
+    if not mods:
+        return None
+    alt = "|".join(re.escape(m) for m in sorted(mods, key=len, reverse=True))
+    return re.compile(r"""(?<=["'/])(?:%s)(?=["'/._])""" % alt)
+
+
 def module_name_re(mods):
     """Module names in an 'own-code' context: <mod>_<uvm-ish suffix> or a backticked bare name."""
     if not mods:
@@ -1635,17 +1657,17 @@ def audit(repo):
             carried.append(f)
     verify = os.path.join(repo, "verify")
     # module names of this repo in carried instruction/doc text (maintenance.md R1)
-    try:
-        with open(os.path.join(verify, "json", "module.json"), encoding="utf-8") as fh:
-            mods = list(json.load(fh).get("modules", {}))
-    except (OSError, ValueError):
-        mods = []
-    rx = module_name_re(mods)
-    text_files = [f for f in carried if f.endswith((".md", ".sh", ".json")) and classify(f, m) == "carry"]
+    mods = known_modules(verify)
+    # a module name that is also a directory of the framework itself (utils/reg/) is framework
+    # vocabulary in code - Python is scanned for the others only
+    fw_dirs = {p for f in carried for p in f.split("/")[:-1]}
+    rx, rx_py = module_name_re(mods), module_name_py_re([x for x in mods if x not in fw_dirs])
+    text_files = [f for f in carried if f.endswith((".md", ".sh", ".json", ".py")) and classify(f, m) == "carry"]
     if rx:
         for f in text_files:
+            r = rx_py if f.endswith(".py") else rx
             for n, line in enumerate(read_text(os.path.join(repo, f))[0].split("\n"), 1):
-                hit = rx.search(line)
+                hit = r.search(line)
                 if hit:
                     res.append(("FAIL", "module-name", "%s:%d names a module (%s) - carried files stay module-agnostic (maintenance.md R1)" % (f, n, hit.group(0))))
     # every occurrence of a registered project value in carried text must sit in a file of its rewrite
@@ -2044,11 +2066,7 @@ def cmd_bootstrap(dst, with_flags, force):
             cv = infer_from_rewrites(v, SRC_VERIFY) if v["kind"] == "record_only" else current_value(v, SRC_VERIFY)
             if cv:
                 applied[v["id"]] = cv
-    try:
-        with open(os.path.join(SRC_VERIFY, "json", "module.json"), encoding="utf-8") as fh:
-            src_mods = sorted(json.load(fh).get("modules", {}))
-    except (OSError, ValueError):
-        src_mods = []
+    src_mods = known_modules(SRC_VERIFY)
     ctx = {"src": src_label(), "sha": sha.strip() if rc == 0 else "unknown", "with": with_flags,
            "applied": applied, "modules": src_mods}
     reset_paths = {p for p, _ in reset}

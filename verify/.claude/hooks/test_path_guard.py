@@ -15,6 +15,16 @@ HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 V = os.path.dirname(os.path.dirname(HOOK_DIR))  # verify/
 R = os.path.dirname(V)                          # repo root
 ENV = dict(os.environ, CLAUDE_PROJECT_DIR=V)
+
+
+def _project():
+    """Project name as path_guard derives it (answers.json, fallback 'chip')."""
+    try:
+        with open(os.path.join(V, "script", "new_project", "answers.json"), encoding="utf-8") as f:
+            a = json.load(f)
+        return ((a.get("applied") or {}).get("project_name") or (a.get("answers") or {}).get("project_name") or "chip").strip()
+    except (OSError, ValueError):
+        return "chip"
 SUB = {"agent_id": "a1", "agent_type": "dev_agent"}
 fails = 0
 
@@ -49,7 +59,7 @@ def W(p):
 
 def main():
     s = os.path.join(V, "script", "gen_uvm_env.py")
-    rm = os.path.join(V, "uvc", "efuse", "src", "efuse_ref_model.sv")
+    rm = os.path.join(V, "uvc", "mod_a", "src", "mod_a_ref_model.sv")
     for m, e in [("default", "ask"), ("plan", "ask"), (None, "ask"), ("auto", "deny"),
                  ("acceptEdits", "deny"), ("bypassPermissions", "deny"), ("dontAsk", "deny")]:
         run("sub: edit script/ mode=%s" % m, e, "Edit", W(s), True, m)
@@ -65,10 +75,14 @@ def main():
     run("sub: create ref model", "ask", "Write", W(rm), True, "default")
     run("sub: create ref model mode=auto", "deny", "Write", W(rm), True, "auto")
     run("sub: edit ref model mode=auto", "allow", "Edit", W(rm), True, "auto")
-    run("sub: uvc driver mode=auto", "allow", "Edit", W(os.path.join(V, "uvc", "efuse", "src", "efuse_driver.sv")), True, "auto")
-    run("sub: json/case/<mod>.json mode=auto", "allow", "Edit", W(os.path.join(V, "json", "case", "efuse.json")), True, "auto")
-    run("sub: uvm_blk_<mod>.f mode=auto", "allow", "Edit", W(os.path.join(V, "tb_top", "filelist", "uvm_blk_efuse.f")), True, "auto")
-    run("sub: tb_top_<mod>.f mode=auto", "allow", "Edit", W(os.path.join(V, "tb_top", "filelist", "tb_top_efuse.f")), True, "auto")
+    run("sub: uvc driver mode=auto", "allow", "Edit", W(os.path.join(V, "uvc", "mod_a", "src", "mod_a_driver.sv")), True, "auto")
+    run("sub: json/case/<mod>.json mode=auto", "allow", "Edit", W(os.path.join(V, "json", "case", "mod_a.json")), True, "auto")
+    run("sub: uvm_blk_<mod>.f mode=auto", "allow", "Edit", W(os.path.join(V, "tb_top", "filelist", "uvm_blk_mod_a.f")), True, "auto")
+    run("sub: tb_top_<mod>.f mode=auto", "allow", "Edit", W(os.path.join(V, "tb_top", "filelist", "tb_top_mod_a.f")), True, "auto")
+    run("sub: uvm_subsys_<ss>.f mode=auto", "allow", "Edit", W(os.path.join(V, "tb_top", "filelist", "uvm_subsys_ss_a.f")), True, "auto")
+    run("sub: tb_top_<ss>.f mode=auto", "allow", "Edit", W(os.path.join(V, "tb_top", "filelist", "tb_top_ss_a.f")), True, "auto")
+    run("sub: system top tb_top_<project>.f", "ask", "Edit", W(os.path.join(V, "tb_top", "filelist", "tb_top_%s.f" % _project())), True, "default")
+    run("sub: source list rtl_file_lst.f mode=auto", "deny", "Edit", W(os.path.join(V, "tb_top", "filelist", "rtl_file_lst.f")), True, "auto")
     run("sub: arch_memory mode=auto", "allow", "Edit", W(os.path.join(V, "docs", "memory", "arch_memory.md")), True, "auto")
     run("sub: docs/ops runbook", "ask", "Edit", W(os.path.join(V, "docs", "ops", "multi_agent_ops.md")), True, "default")
     run("sub: docs/ops mode=auto", "deny", "Edit", W(os.path.join(V, "docs", "ops", "oeda_local_setup.md")), True, "auto")
@@ -128,8 +142,8 @@ def rtl_cases():
     proj = os.path.join(tmp, "verify")
     os.makedirs(os.path.join(proj, "script", "new_project"))
     os.makedirs(os.path.join(proj, ".claude", "state"))
-    os.makedirs(os.path.join(tmp, "design", "rtl", "uart"))
-    rtl = os.path.join(tmp, "design", "rtl", "uart", "uart.v")
+    os.makedirs(os.path.join(tmp, "design", "rtl", "ip_a"))
+    rtl = os.path.join(tmp, "design", "rtl", "ip_a", "ip_a.v")
     other = os.path.join(tmp, "design", "rtl", "spi.v")
     saved = ENV
     ENV = dict(os.environ, CLAUDE_PROJECT_DIR=proj)
@@ -153,7 +167,7 @@ def rtl_cases():
         run("rtl: doc mode, sub Grep repo root (above)", "deny", "Grep", {"pattern": "x", "path": tmp}, True, "auto")
         run("rtl: doc mode, sub Grep verify/", "allow", "Grep", {"pattern": "x", "path": proj}, True, "auto")
         run("rtl: doc mode, sub Glob abs pattern in RTL", "deny", "Glob", {"pattern": os.path.join(tmp, "design", "**", "*.v"), "path": proj}, True, "auto")
-        grants([{"task": "T1", "agent": "dev_agent", "paths": ["design/rtl/uart/**"], "category": "gray-box", "reason": "r"}])
+        grants([{"task": "T1", "agent": "dev_agent", "paths": ["design/rtl/ip_a/**"], "category": "gray-box", "reason": "r"}])
         run("rtl: granted agent, granted path", "allow", "Read", W(rtl), True, "auto")
         run("rtl: granted agent, other path", "deny", "Read", W(other), True, "auto")
         run("rtl: granted path, other agent", "deny", "Read", W(rtl), True, "auto", {"agent_type": "review_agent"})
