@@ -276,6 +276,36 @@ def text_view(cfg, facts, subviews, title, errs):
 
 
 # ------------------------------------------------------------------ mermaid
+def _brief_mod(f, driven=None):
+    """name + compact tags: A/P (agent role at that level), R (RAL), adapter bus."""
+    role = ("A" if driven else "P") if driven is not None else ("A" if f["mode"] == "active" else "P")
+    return "%s(%s)" % (f["name"], ",".join([role] + (["R"] if f["ral"] else []) + ([f["adapter"]] if f["adapter"] else [])))
+
+
+def brief_view(cfg, facts, subviews, title, errs):
+    """Compact preview: one line per level (option previews of a partition choice)."""
+    reg, chk = summary(cfg, facts, errs)
+    L = ["%s: %d module(s), chip RAL %s, check %s" % (title or "config", len(facts), ral_label(cfg), chk)]
+    if facts:
+        L.append("  system   top_env: " + " ".join(_brief_mod(f) for f in facts))
+    for sv in subviews:
+        L.append("  subsys   %s [%s]: %s%s%s" % (
+            sv["name"], "planned" if sv["planned"] else "generated",
+            " ".join(_brief_mod(f, f["name"] in sv["drive"]) for f in sv["fs"]),
+            "  frontdoor " + sv["fd"] if sv.get("fd") else "",
+            "  - " + _trunc(sv["desc"], 50) if sv["desc"] else ""))
+    blocks = [f for f in facts if f["block"]]
+    if blocks:
+        L.append("  block    " + " ".join(_brief_mod(f, True) for f in blocks))
+    for f in facts:
+        if f["desc"]:
+            L.append("  %-8s %s" % (f["name"], _trunc(f["desc"], 70)))
+    L.append("  reg table %s" % reg)
+    L.append("  legend: A/P = agent active/passive at that level, R = RAL, apb/... = adapter bus")
+    L.extend("  ERROR: " + e for e in errs)
+    return "\n".join(L)
+
+
 def mermaid_view(cfg, facts, subviews, title):
     proj = cfg.get("project_name", "chip")
     top_ral = bool(cfg.get("enable_ral", True))
@@ -969,6 +999,8 @@ def main():
                          "what --guvc generates; the views show both)")
     ap.add_argument("--svg", metavar="FILE", help="also write the level box diagram as SVG")
     ap.add_argument("--mermaid", action="store_true", help="also print a Mermaid diagram")
+    ap.add_argument("--brief", action="store_true",
+                    help="print only the compact one-line-per-level preview (option previews), then exit")
     ap.add_argument("--files", action="store_true", help="also print the generated files per module")
     ap.add_argument("--env", action="store_true", help="also print the per-level UVM env structure as text")
     ap.add_argument("--env-svg", metavar="PREFIX",
@@ -991,6 +1023,9 @@ def main():
     facts = [module_facts(m, top_ral) for m in cfg.get("modules", [])]
     subs = parse_subsystems(args.subsystem, {f["name"] for f in facts}, errs)
     subviews = env_subviews(cfg, facts, subs, errs)
+    if args.brief:
+        print(brief_view(cfg, facts, subviews, args.title, errs))
+        sys.exit(1 if errs else 0)
     print(text_view(cfg, facts, subviews, args.title, errs))
     if args.svg:
         d = os.path.dirname(os.path.abspath(args.svg))

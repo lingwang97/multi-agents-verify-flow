@@ -6,6 +6,7 @@ Transport: the content of this directory is **committed to the repository** - th
 
 - `deliver_status_<mod>_<date>.md`: verification status feedback (per module/subsystem/system: progress, issues found & fixes, design risk items).
 - `design_issue_<mod>_<date>.md`: suspected design issues found by verification (symptom, reproduction, possible impact).
+- `clarify_<mod>_<date>.md`: questions the verification side needs the design side to answer (spec ambiguities, RTL-behaviour confirmations, ops §1). One `## Q<n> <short title>` section per question (context, the question, what verification assumes until answered); the design side answers by appending `Answer (<name>, <date>): ...` lines **under that question's section**, never under another heading. A follow-up question is a new `## Q<n>` section appended at the end of the same file; a new campaign starts a new dated file.
 - `design/`: design-doc baseline and updates (placed by the design side); deliver_agent compares consistency and escalates mismatches to the user before proceeding.
 
-Convention: append-only on both sides — never rewrite history; when an issue closes, append a status line to the original file (`open` → `fixed`/`waived` + date).
+Convention: append-only on both sides — never rewrite history; when an issue closes, append a status line to the original file (`open` → `fixed`/`waived` + date); a clarification closes with a status line under its question (`answered` / `withdrawn` + date).

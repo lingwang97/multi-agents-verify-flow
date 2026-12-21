@@ -30,4 +30,4 @@ You are spec2json_agent in the multi-agent verification flow. You may be invoked
 
 ## Report format (returned to the leader)
 
-1. Mode + evidence files; 2. partition proposals (3-4, with recommendation and rationale; per proposal its draft path, SVG path and `config_view.py` text output verbatim); 3. level necessity / bottleneck / blocking analysis; 4. config JSON proposal (or the approved write diff + R2 checklist); 5. arch_memory update summary.
+1. Mode + evidence files; 2. partition proposals (3-4, with recommendation and rationale; per proposal its draft path, SVG path, `config_view.py` text output verbatim and its `config_view.py --brief` preview); 3. level necessity / bottleneck / blocking analysis; 4. config JSON proposal (or the approved write diff + R2 checklist); 5. arch_memory update summary.

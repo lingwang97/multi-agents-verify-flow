@@ -37,7 +37,7 @@ Overlay JSON (all keys optional; spec2json writes one per proposal):
    "checks":    {"<mod>": [["<vplan id>", "<inst>", "what"]]}, # notes on UVC components
    "dut":       {"<lvl>": "DUT name"},
    "regpath":   {"<lvl>": {"pin_in": "...", "pin_out": "...", "notes": ["..."]}},
-   "ports":     {"<lvl>": "<ports.tsv: name<TAB>width<TAB>I|O>"},  # path relative to the overlay
+   "ports":     {"<lvl>": "<ports.tsv: name<TAB>width<TAB>I|O>"},  # path relative to the overlay; --freeze copies it into <baseline>/ports/
    "port_groups": {"<lvl>": {"<if group>": "<regex on port name>"}}}
 A planned item is free text (manual check in --compare) or structured, the
 plan.json schema below (mod/level come from the overlay key when omitted).
@@ -790,12 +790,24 @@ def freeze(cfg, bdir, note, overlay_path, title, renderer, rebaseline):
     os.makedirs(bdir, exist_ok=True)
     with open(os.path.join(bdir, 'config.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(full, f, indent=2, sort_keys=True)
-    ov, ov_dir = {}, os.getcwd()
+    ov, ov_dir = {}, bdir
     if overlay_path:
         with open(overlay_path, encoding='utf-8') as f:
             ov = json.load(f)
-        ov_dir = os.path.dirname(os.path.abspath(overlay_path))
-        shutil.copyfile(overlay_path, os.path.join(bdir, 'overlay.json'))
+        src_dir = os.path.dirname(os.path.abspath(overlay_path))
+        # the port tables the overlay names (paths relative to the overlay) are copied into
+        # <baseline>/ports/ and the baseline overlay points there - the baseline is self-contained
+        for lvl, pf in sorted(ov.get('ports', {}).items()):
+            src = pf if os.path.isabs(pf) else os.path.join(src_dir, pf)
+            if not os.path.isfile(src):
+                raise ValueError('overlay ports[%s]: %s not found (paths are relative to the overlay)' % (lvl, pf))
+            dst = 'ports/%s_%s' % (lvl, os.path.basename(src))
+            os.makedirs(os.path.join(bdir, 'ports'), exist_ok=True)
+            shutil.copyfile(src, os.path.join(bdir, dst))
+            ov['ports'][lvl] = dst
+        with open(os.path.join(bdir, 'overlay.json'), 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(ov, f, indent=2, ensure_ascii=False)
+            f.write('\n')
     with open(os.path.join(bdir, 'env_structure_model.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(model, f, indent=1, sort_keys=True)
     fl = facts(model)
@@ -819,7 +831,8 @@ def freeze(cfg, bdir, note, overlay_path, title, renderer, rebaseline):
                 '(per-level views)%s.\n'
                 % (time.strftime('%Y-%m-%d %H:%M'), config_hash(full), generator_hash(), len(fl),
                    'dot' if used_dot else 'built-in', note.replace('`', "'"),
-                   ', `overlay.json`' if overlay_path else ''))
+                   (', `overlay.json`' + (' + `ports/` (the port tables it names)' if ov.get('ports') else ''))
+                   if overlay_path else ''))
     log = _changelog(bdir, '## %s %s\n\n- %s: config `%s`, generator `%s`, %d facts.\n- Confirmation: %s\n'
                      % (time.strftime('%Y-%m-%d %H:%M'), 're-baseline' if rebaseline else 'baseline frozen',
                         'Re-baselined (previous moved to history/%s)' % stamp if rebaseline else 'Frozen',

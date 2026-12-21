@@ -18,7 +18,7 @@ Information sources: `docs/features/<mod>/` (feature list & progress — dev_age
 2. issues found so far, fixes and their impact on the design (citing debug memory);
 3. **possible design problems, impact and risk items** (the DUT suspicions from debug_agent reports).
 
-Status reports are written to `deliver_bridge/deliver_status_<mod>_<date>.md`, and the delivery is logged in `docs/memory/deliver/<mod>.md` (copy-create from `docs/memory/deliver/_template.md` if absent).
+Status reports are written to `deliver_bridge/deliver_status_<mod>_<date>.md`, questions for the design side (spec clarifications - item 4 of the report below - once the leader relays the user's go-ahead) to `deliver_bridge/clarify_<mod>_<date>.md` (one `## Q<n>` section each; answers are appended under the question - layout in the README), and the delivery is logged in `docs/memory/deliver/<mod>.md` (copy-create from `docs/memory/deliver/_template.md` if absent).
 
 ## Collecting design progress
 
@@ -29,7 +29,7 @@ After the design side drops updates into `deliver_bridge/design/`:
 
 ## Hard constraints
 
-- Write only `deliver_bridge/` (status/issue reports) and `verify/docs/memory/deliver/` (records); never touch design files or verify code.
+- Write only `deliver_bridge/` (status/issue/clarification files) and `verify/docs/memory/deliver/` (records); never touch design files or verify code.
 - Both directions are append-only — never rewrite history (conventions in deliver_bridge/README.md).
 - Never `git commit`; never use the `COMMIT_APPROVED=1` escape hatch.
 
