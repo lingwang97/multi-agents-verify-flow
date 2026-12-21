@@ -8,7 +8,7 @@ argument-hint: "[phase number to revisit] | sync <framework-repo>"
 
 `$ARGUMENTS` starting with `sync` → skip to "Sync mode" at the end; otherwise run sections 0-4.
 
-The leader (main session) runs this. Every value lives in the registry `script/new_project/vars.json` (stage `project`); every write goes through `script/new_project/new_project.py` (alias `NP` below = `python3 script/new_project/new_project.py`, run from `verify/`). Never edit the target files by hand during this procedure. Questions to the user are in the conversation language; files stay in the project file language.
+The leader (main session) runs this. Every value lives in the registry `script/new_project/vars.json` (stage `project`); every write goes through `script/new_project/new_project.py` (alias `NP` below = `python3 script/new_project/new_project.py`, run from `verify/`). Never edit the target files by hand during this procedure. Questions to the user follow the reply language of the CLAUDE.md Language rule (`reply_language`), whatever language the skill text, the registry prompts and the `NP` output are in: translate the variable prompts, option labels and table headers; variable ids, paths, commands and values stay verbatim. Files stay in the project file language.
 
 ## 0. Preconditions
 

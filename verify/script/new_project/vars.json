@@ -272,7 +272,7 @@
           "files": [
             "CLAUDE.md"
           ],
-          "pattern": "(replies, reports) is in {v};"
+          "pattern": "options, previews) is in {v};"
         },
         {
           "files": [

@@ -80,7 +80,7 @@ python3 gen_uvm_env.py -c ... --prune [--yes]         # list/delete files of mod
 
 - Naming is load-bearing: module `foo` ⇒ class prefix `foo_`, package `foo_pkg`, interface `foo_if`, config-db keys `foo_vif`/`foo_cfg`, macro guards `__FOO_*__`. The generators assume it. Structural UVM facts (UVC pattern, top assembly, base classes, runtime toggles, DUT/interface wiring): `.claude/rules/uvm-architecture.md`.
 - `script/` is the source of truth; `sim/wsim*`, `tb_top/scripts/` and `utils/` are deployed copies — edit under `script/`, then rerun `script/file_manage.sh`. Project-level flow settings live only in `script/sflow/flow_env.sh`; details: `.claude/rules/flow-scripts.md`, RAL: `.claude/rules/ral.md`.
-- Language: conversational output (replies, reports) is in Chinese; every file written into the project is in English.
+- Language: conversational output (replies, reports and every question to the user - AskUserQuestion questions, options, previews) is in Chinese; every file written into the project is in English.
 - Committed files may carry shared-root absolute paths (`/eda/...`, `/tools/...`, `/project/...` - tool and design installs every user reaches) but never user-level absolute paths (`/home/<user>/...`, `/Users/...`): write those as `$HOME/...` or through a variable (`$UVM_HOME`). When the project defines `eda_root` (`/new-project` P1), tool paths in `flow_env.sh` are written as `$EDA_ROOT/...` and the rc exports it. `new_project.py check` warns on user-level paths in `flow_env.sh` and `answers.json`. A design database outside the repo is set once, as the design root, through `/new-project`.
 
 ## Multi-agent verification flow
