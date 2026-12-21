@@ -1988,6 +1988,11 @@ class {env_name}_env extends uvm_env;
     // module envs declarations
 {env_declarations}
 
+    // system-level checking and coverage: env/top_scoreboard.sv, env/top_coverage.sv
+    // (generated once, user-maintained; each connects itself to the module monitors)
+    top_scoreboard          top_scoreboard_h;
+    top_coverage            top_coverage_h;
+
     // add reg-model-relative component declaration  
 {top_fd_decl}
 
@@ -2013,6 +2018,10 @@ class {env_name}_env extends uvm_env;
         // Setting the active driver
 {env_drv_mode}
 
+        // system-level scoreboard and coverage
+        top_scoreboard_h = top_scoreboard::type_id::create("top_scoreboard_h", this);
+        top_coverage_h   = top_coverage::type_id::create("top_coverage_h", this);
+
         // Create reg-model related component 
 {top_fd_create}
 
@@ -2037,8 +2046,7 @@ class {env_name}_env extends uvm_env;
 {vsqr_connect}
 
 
-        // top connect between different module component  
-
+        // cross-module connections live in top_scoreboard / top_coverage (their own connect_phase)
 
 
         // RAL frontdoor (config ral_frontdoor): the chip map's bus sequencer + adapter
@@ -2081,6 +2089,8 @@ package top_pkg;
   //add VIP-relative pkg end
 
   `include "top_vseqr.sv"
+  `include "top_scoreboard.sv"   // generated once, user-maintained
+  `include "top_coverage.sv"     // generated once, user-maintained
   `include "{env_name}_env.sv"
   `include "{pid}_sequence_lib.sv"
   
@@ -2230,9 +2240,9 @@ def get_tif_template():
   //Real-time update of the flag signal in specific test scenarios
   always@(IF_CHECKS_ENABLE["{name}_if"]) checks_enable = IF_CHECKS_ENABLE["{name}_if"];
   always@(IF_COVERAGE_ENABLE["{name}_if"]) coverage_enable = IF_COVERAGE_ENABLE["{name}_if"];
-  //add common interface signal here
-
- `include "{name}_if_pc.sv" //maybe need to update
+  // project signals, assertions and coverage of this interface: {name}_if_pc.sv
+  // (generated once, user-maintained - this file is regenerated)
+ `include "{name}_if_pc.sv"
 endinterface : {name}_if
 '''
 
@@ -3685,9 +3695,12 @@ def generate_top_env(config, output_dir):
         filepath = os.path.join(env_dir, 'top_if.sv')
         with open(filepath, 'w', encoding='utf-8') as f:
             f.write(if_content)
-        filepath = os.path.join(env_dir, 'top_if_pc.sv')
-        with open(filepath, 'w', encoding='utf-8') as f:
-            f.write("//==Add top-relative property asserion and coverage here==")
+        # generated once, user-maintained (included by top_if.sv, which is regenerated)
+        write_new(os.path.join(env_dir, 'top_if_pc.sv'), TOP_IF_PC_SKELETON)
+
+    # system-level scoreboard / coverage: generated once, user-maintained
+    write_new(os.path.join(env_dir, 'top_scoreboard.sv'), get_top_sb_skeleton(env_name, modules))
+    write_new(os.path.join(env_dir, 'top_coverage.sv'), get_top_cov_skeleton(env_name, modules))
         
 
 def generate_default_config():
@@ -3818,6 +3831,119 @@ def main():
     print(f"{'='*60}")
 
     
+
+TOP_IF_PC_SKELETON = '''// top_if_pc.sv - included inside interface top_if (env/top_if.sv).
+// Generated once by gen_uvm_env.py, then user-maintained (never overwritten): project-level
+// signals of the top interface, system-level assertions and interface coverage. SVA is VCS-only:
+// wrap it in `ifndef OPEN_EDA ... `endif (dual-track rule, .claude/rules/oeda-verilator.md).
+'''
+
+
+def _sys_examples(modules, fmt):
+    mods = [m['name'].lower() for m in modules] or ['<mod>']
+    return '\n'.join(fmt.format(m=m) for m in mods)
+
+
+def get_top_sb_skeleton(env_name, modules):
+    """env/top_scoreboard.sv: the system-level (cross-UVC) scoreboard, generated once."""
+    return '''`ifndef __TOP_SCOREBOARD__SV__
+`define __TOP_SCOREBOARD__SV__
+
+// System-level (cross-UVC) scoreboard. Generated once by gen_uvm_env.py, then user-maintained
+// (never overwritten). The generated {env}_env creates it as top_scoreboard_h; it connects
+// itself to the module monitors in connect_phase (every component is built by then).
+// A system reference model is a member of this class; larger helper classes go in their own
+// files under env/ and are `included here (top_pkg.sv is regenerated).
+typedef class {env}_env;
+
+class top_scoreboard extends uvm_scoreboard;
+
+  `uvm_component_utils(top_scoreboard)
+  string report_id = "top_scoreboard";
+  {env}_env env_h;
+
+  // one analysis fifo per monitored stream, e.g.
+{decl}
+
+  function new(string name = "top_scoreboard", uvm_component parent = null);
+    super.new(name, parent);
+  endfunction
+
+  function void build_phase(uvm_phase phase);
+    super.build_phase(phase);
+{build}
+  endfunction
+
+  function void connect_phase(uvm_phase phase);
+    super.connect_phase(phase);
+    if (!$cast(env_h, get_parent()))
+      `uvm_fatal(report_id, "parent is not {env}_env")
+{conn}
+  endfunction
+
+  task run_phase(uvm_phase phase);
+    // take items from the fifos and compare across the streams (empty skeleton: no checks)
+  endtask
+
+endclass
+`endif // __TOP_SCOREBOARD__SV__
+'''.format(env=env_name,
+           decl=_sys_examples(modules, "  // uvm_tlm_analysis_fifo #({m}_item) {m}_fifo;"),
+           build=_sys_examples(modules, '    // {m}_fifo = new("{m}_fifo", this);'),
+           conn=_sys_examples(modules, "    // env_h.{m}_env_h.{m}_agent_h.{m}_monitor_h.{m}_monitor_main_ap.connect({m}_fifo.analysis_export);"))
+
+
+def get_top_cov_skeleton(env_name, modules):
+    """env/top_coverage.sv: system-level (cross-module) functional coverage, generated once."""
+    return '''`ifndef __TOP_COVERAGE__SV__
+`define __TOP_COVERAGE__SV__
+
+// System-level (cross-module) functional coverage. Generated once by gen_uvm_env.py, then
+// user-maintained (never overwritten). The generated {env}_env creates it as top_coverage_h;
+// it connects itself to the module monitors in connect_phase. Per-module coverage stays in
+// each UVC; this class holds what crosses modules (concurrent traffic, interrupts x bus state,
+// reset behaviour). Covergroups are collected on VCS only (oEDA parses them).
+typedef class {env}_env;
+
+class top_coverage extends uvm_component;
+
+  `uvm_component_utils(top_coverage)
+  string report_id = "top_coverage";
+  {env}_env env_h;
+
+  // one analysis fifo per sampled stream, e.g.
+{decl}
+
+  // covergroup sys_cg; ... endgroup
+
+  function new(string name = "top_coverage", uvm_component parent = null);
+    super.new(name, parent);
+    // sys_cg = new();
+  endfunction
+
+  function void build_phase(uvm_phase phase);
+    super.build_phase(phase);
+{build}
+  endfunction
+
+  function void connect_phase(uvm_phase phase);
+    super.connect_phase(phase);
+    if (!$cast(env_h, get_parent()))
+      `uvm_fatal(report_id, "parent is not {env}_env")
+{conn}
+  endfunction
+
+  task run_phase(uvm_phase phase);
+    // take items from the fifos and sample the covergroups (empty skeleton: nothing sampled)
+  endtask
+
+endclass
+`endif // __TOP_COVERAGE__SV__
+'''.format(env=env_name,
+           decl=_sys_examples(modules, "  // uvm_tlm_analysis_fifo #({m}_item) {m}_fifo;"),
+           build=_sys_examples(modules, '    // {m}_fifo = new("{m}_fifo", this);'),
+           conn=_sys_examples(modules, "    // env_h.{m}_env_h.{m}_agent_h.{m}_monitor_h.{m}_monitor_main_ap.connect({m}_fifo.analysis_export);"))
+
 
 def write_new(filepath, content):
     """Module-private files and the user-maintained skeletons (tb_top/config/*.cfg, the

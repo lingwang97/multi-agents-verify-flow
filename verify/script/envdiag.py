@@ -579,6 +579,9 @@ def view_dut(L, ov, ports):
 
 
 # ---------------------------------------------------------------------- text
+SYS_COMPONENTS = ('top_scoreboard', 'top_coverage')   # system-level skeletons top_env creates
+
+
 def text_view(model, title=''):
     L_ = [title] if title else ['UVM ENV STRUCTURE (%s)' % NOTE_SHAPE]
     L_.append('legend: * = created only when is_active == UVM_ACTIVE | role = drv_is_active at this level')
@@ -599,6 +602,10 @@ def text_view(model, title=''):
                     L_.append('  RAL     %s -> %s -> %s (frontdoor)' % (L['ral_model'], r['adapter'], r['seqr']))
             else:
                 L_.append('  RAL     %s created, %s' % (L['ral_model'], RAL_TEXT[ral_state(model, L)]))
+        sysc = [c for c in L.get('creates', []) if c[1] in SYS_COMPONENTS]
+        if sysc:
+            L_.append('  system  ' + ', '.join('%s %s' % (t, i) for i, t in sysc)
+                      + '  (env/<type>.sv: generated once, hand-filled)')
         ifs = [i for i in L['interfaces'] if i['mod'] in L['members']]
         if ifs:
             L_.append('  if      ' + ', '.join('%s %s%s' % (i['type'], i['inst'], ' (vif set)' if i['mod'] + '_vif'
@@ -1063,6 +1070,7 @@ def selftest():
          'system drive map from drv_is_active')
     need(bool(s.get('vseqr')), 'system virtual sequencer')
     need(s.get('ral_model') == 'ral_gen_main', 'system RAL model create')
+    need({t for _i, t in s.get('creates', [])} >= set(SYS_COMPONENTS), 'system top_scoreboard/top_coverage create')
     need([r['host'] for r in s.get('ral', [])] == ['zza'], 'system RAL frontdoor (ral_frontdoor) set_sequencer')
     need([i['mod'] for i in s.get('interfaces', [])][-3:] == ['zza', 'zzb', 'zzc'],
          'system interfaces via vif_declare include')

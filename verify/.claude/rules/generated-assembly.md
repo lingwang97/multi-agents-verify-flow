@@ -4,7 +4,6 @@ paths:
   - "env/top_vseqr.sv"
   - "env/top_pkg.sv"
   - "env/top_if.sv"
-  - "env/top_if_pc.sv"
   - "json/module.json"
   - "test/base_test.sv"
   - "seq/base_seq.sv"
@@ -23,4 +22,4 @@ The files matched here are **template-pure**: `gen_uvm_env.py --guvc` rewrites t
 - When a generated file already carries a needed fix (e.g. the `OPEN_EDA` guards in `top_pkg`, `tb_top_*`, `dump_wave`, `vif_declare`), fix the template and the generated file together, otherwise a regeneration drops the oEDA support.
 - Templates are Python strings: an SV escape such as `"\n"` must be written `\\n` in the template, or the generated file gets a raw line break inside a string literal (Verilator: syntax error).
 - Commit (or be ready to `git checkout --`) before regenerating.
-- The opposite class - module-private files (generated once, then hand-extended) and the user-maintained skeletons (the system top `tb_top/tb_top/tb_top_chip.sv`, `tb_top/filelist/` source lists, `tb_top/macro/rtl_define.f`, `tb_top/config/*.cfg`) - is canonized in `verify/CLAUDE.md` ("Regenerating the environment"); this file only marks the template-pure ones.
+- The opposite class - module-private files (generated once, then hand-extended) and the user-maintained skeletons (the system top `tb_top/tb_top/tb_top_chip.sv`, `env/top_scoreboard.sv`, `env/top_coverage.sv`, `env/top_if_pc.sv`, `tb_top/filelist/` source lists, `tb_top/macro/rtl_define.f`, `tb_top/config/*.cfg`) - is canonized in `verify/CLAUDE.md` ("Regenerating the environment"); this file only marks the template-pure ones.
