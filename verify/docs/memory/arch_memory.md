@@ -29,7 +29,4 @@ Progress: the change that completes an item prefixes it with `[done <YYYY-MM-DD>
 
 Confirmed gaps of the generated environment that a developer hits when writing tests. IDs are stable - a closed gap leaves its number unused. **Lifecycle:** when a gap closes, delete its row here, log the fix in `docs/memory/fw_env_memory.md` (state lives here, history there).
 
-| ID | Gap | Where | Done looks like |
-|---|---|---|---|
-| G8 | Generated block-base RAL wiring not confirmed on VCS | `<mod>_block_base_test/_seq` wire `ral`/adapter/sequencer; validated on oEDA (scratch project: block `ral.<reg>.write/read/mirror` with `.parent(this)`, 10 rounds, 0 errors) | The same block-level register access passes on VCS |
-| G10 | System-level RAL frontdoor and backdoor root not confirmed on VCS | wired by the generator only when config `ral_frontdoor` names the bus module (top_env: adapter + `ral.default_map.set_sequencer` + auto predict); empty (the default) = backdoor / `hdl_path` only; the frontdoor is validated on oEDA (scratch project, system `ral.<reg>.write/read/mirror`, 0 errors); the backdoor root `ral_hdl_path_root` cannot run on oEDA (`UVM_NO_DPI`) | One system-level frontdoor access and one backdoor access (`UVM_BACKDOOR` through `ral_hdl_path_root`) pass on VCS |
+No open gaps.
