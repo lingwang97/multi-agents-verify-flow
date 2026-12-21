@@ -9,7 +9,7 @@ Subcommands (run from anywhere; --root selects the target verify/ dir):
   status   [--stage S]          every registered variable: answer / deferred / pending
   set id=value ... [--defer id] [--from answers.json]   record answers (validated)
   apply    [--stage S] [--dry-run]   write the answers into their target files (idempotent)
-  check    [--stage S] [--markdown] [--lint [--top T]]   readiness report
+  check    [--stage S] [--markdown] [--lint [--top T] [--define N[=V]]]   readiness report
   audit    [--markdown]         framework self-audit (run in the framework repo)
   resync   [--dry-run] [--delete F] [--base SHA]   pull this framework's HEAD into the
                                 project at --root (3-way per carried file, conflicts -> .fw-new)
@@ -20,6 +20,7 @@ The registry is vars.json; the interviews live in the two skills.
 Python 3.6+ (no 3.7-only APIs: no capture_output/text, no required subparsers).
 """
 import argparse
+import bisect
 import csv
 import datetime
 import glob
@@ -154,11 +155,11 @@ def default_of(var, root, a=None):
 
 
 # ------------------------------------------------------------- filelist paths
-FLAG_RE = re.compile(r"^(-[fvy])\s+(.*)$")
+FLAG_RE = re.compile(r"^(-[fFvy])\s+(.*)$")
 
 
 def render_path(item):
-    """Filelist path for a repo-root relative or absolute item; keeps -f/-v/-y."""
+    """Filelist path for a repo-root relative or absolute item; keeps -f/-F/-v/-y."""
     m = FLAG_RE.match(item)
     flag, p = (m.group(1) + " ", m.group(2)) if m else ("", item)
     if not (os.path.isabs(p) or p.startswith("$") or p.startswith("/")):
@@ -271,7 +272,7 @@ PKG_RE = re.compile(r"^\s*package\s+(?:automatic\s+|static\s+)?(\w+)\s*;", re.M)
 IMPORT_RE = re.compile(r"\bimport\s+(\w+)\s*::")
 INCLUDE_RE = re.compile(r'`include\s+"([^"]+)"')
 DEFINE_RE = re.compile(r"^\s*`define\s+\w+", re.M)
-INST_RE = re.compile(r"^\s*([A-Za-z_]\w*)\s*(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?\(", re.M)
+INST_RE = re.compile(r"^\s*([A-Za-z_]\w*)\b\s*(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?\(", re.M)
 KEYWORDS = set("""module macromodule endmodule interface endinterface program endprogram package endpackage
 if else for foreach while do case casex casez endcase assign always always_ff always_comb always_latch
 initial final function endfunction task endtask begin end fork join join_any join_none wire reg logic
@@ -281,6 +282,19 @@ default disable wait repeat forever posedge negedge or and not nand nor xor xnor
 notif0 notif1 pmos nmos cmos tran tranif0 tranif1 rtran pullup pulldown supply0 supply1 tri real
 string void automatic static const signed unsigned var specify endspecify defparam primitive
 endprimitive table endtable config endconfig""".split())
+STR_RE = re.compile(r'"(?:\\.|[^"\\\n])*"')
+MACRO_USE_RE = re.compile(r"`([A-Za-z_]\w*)")
+DEFINE_NAME_RE = re.compile(r"^\s*`define\s+(\w+)", re.M)
+COND_RE = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b\s*(\w*)")
+PLUSDEF_RE = re.compile(r"\+define\+([^\s]+)")
+# an instance starts a statement: the previous code line ends one (or is a directive)
+PREV_OK_RE = re.compile(r"(?:[;)]|\b(?:begin|end|generate|else|endgenerate|endcase)(?:\s*:\s*\w+)?)\s*$")
+DIRECTIVES = set("""define undef undefineall ifdef ifndef elsif else endif include timescale celldefine
+endcelldefine resetall default_nettype pragma protect endprotect protected endprotected line begin_keywords
+end_keywords unconnected_drive nounconnected_drive __FILE__ __LINE__ uselib default_decay_time
+default_trireg_strength delay_mode_distributed delay_mode_path delay_mode_unit delay_mode_zero
+accelerate noaccelerate suppress_faults nosuppress_faults enable_portfaults disable_portfaults""".split())
+STD_PKGS = {"std", "uvm_pkg"}
 REG_COLS = ("RegName", "FieldName", "OffsetAddr", "EndAddr", "BitEnd")
 
 
@@ -306,6 +320,88 @@ def _classify(path, text):
     if PKG_RE.search(body):
         return "package"
     return "rtl"
+
+
+def _strip(text):
+    """Comments and string literals blanked; line numbers kept."""
+    return STR_RE.sub('""', COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text))
+
+
+def _cond_lines(lines):
+    """Per line: (enclosing `ifdef/`ifndef branches, inside a `define body)."""
+    stack, out, in_def = [], [], False
+    for line in lines:
+        m = COND_RE.match(line)
+        if m:
+            d, n = m.groups()
+            if d in ("ifdef", "ifndef"):
+                stack.append("`%s %s" % (d, n))
+            elif d == "elsif" and stack:
+                stack[-1] = "`elsif %s" % n
+            elif d == "else" and stack:
+                stack[-1] = "`else of " + stack[-1]
+            elif d == "endif" and stack:
+                stack.pop()
+        is_def = in_def or bool(re.match(r"\s*`define\b", line))
+        out.append((" / ".join(stack), is_def))
+        in_def = is_def and line.rstrip().endswith("\\")
+    return out
+
+
+def _hdl_facts(body):
+    """Instances (type, name, condition, line) and macro uses (name, condition, line) of a stripped body."""
+    lines = body.split("\n")
+    cond = _cond_lines(lines)
+    starts, pos = [], 0
+    for l in lines:
+        starts.append(pos)
+        pos += len(l) + 1
+    insts = []
+    for m in INST_RE.finditer(body):
+        typ, inst = m.groups()
+        if typ in KEYWORDS or inst in KEYWORDS:
+            continue
+        ln = bisect.bisect_right(starts, m.start(1)) - 1
+        if cond[ln][1]:
+            continue
+        prev = next((l.strip() for l in reversed(lines[:ln]) if l.strip()), "")
+        if prev and not prev.startswith("`") and not PREV_OK_RE.search(prev):
+            continue
+        insts.append((typ, inst, cond[ln][0], ln + 1))
+    uses = []
+    for ln, l in enumerate(lines):
+        if COND_RE.match(l) or re.match(r"\s*`(?:undef|include)\b", l):
+            continue
+        dm = re.match(r"\s*`define\s+\w+", l)
+        for m in MACRO_USE_RE.finditer(l, dm.end() if dm else 0):
+            if m.group(1) not in DIRECTIVES:
+                uses.append((m.group(1), cond[ln][0] or ("`define body" if cond[ln][1] else ""), ln + 1))
+    switches = {m.group(2) for l in lines for m in [COND_RE.match(l)] if m and m.group(2)}
+    return insts, uses, switches
+
+
+def _fl_flag(p):
+    """-F when the list's relative entries resolve against its own directory, else -f."""
+    d, own, other = os.path.dirname(p), 0, 0
+    try:
+        lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        return "-f"
+    for l in lines:
+        l = l.split("//")[0].strip()
+        if l.startswith("+incdir+"):
+            l = l[len("+incdir+"):].split("+")[0]
+        elif l[:3] in ("-f ", "-F ", "-v ", "-y "):
+            l = l[3:].strip()
+        elif l.startswith(("+", "-")):
+            continue
+        if not l or l.startswith("$") or os.path.isabs(l):
+            continue
+        if os.path.exists(os.path.join(d, l)):
+            own += 1
+        else:
+            other += 1
+    return "-F" if own and own >= other else "-f"
 
 
 def scan_design(root):
@@ -337,11 +433,13 @@ def scan_design(root):
         except OSError:
             continue
         cat = _classify(os.path.relpath(p, base), text)
-        body = COMMENT_RE.sub("", text) if not cat.startswith("skip") else ""
+        body = _strip(text) if not cat.startswith("skip") else ""
+        insts, uses, switches = _hdl_facts(body) if body else ([], [], set())
         info[p] = {"cat": cat, "mods": MOD_RE.findall(body), "ifcs": IFC_RE.findall(body),
                    "pkgs": PKG_RE.findall(body), "imports": set(IMPORT_RE.findall(body)),
-                   "includes": INCLUDE_RE.findall(body),
-                   "insts": INST_RE.findall(body) if cat in ("rtl", "ip", "package") else []}
+                   "includes": INCLUDE_RE.findall(COMMENT_RE.sub("", text)) if body else [],
+                   "defines": set(DEFINE_NAME_RE.findall(body)), "uses": uses, "switches": switches,
+                   "insts": insts if cat in ("rtl", "ip", "package") else []}
     stats = {}
     for i in info.values():
         stats[i["cat"]] = stats.get(i["cat"], 0) + 1
@@ -368,15 +466,60 @@ def scan_design(root):
         for m in i["mods"]:
             children.setdefault(m, set())
         own = i["mods"][0] if i["mods"] else None
-        for typ, _inst in i["insts"]:
-            if typ in KEYWORDS or not own:
+        for typ, _inst, _cond, _ln in i["insts"]:
+            if not own:
                 continue
             children.setdefault(own, set()).add(typ)
     instantiated = set(c for cs in children.values() for c in cs)
     known = set(defined) | set(n for i in info.values() for n in i["ifcs"])
     missing = sorted(c for c in instantiated if c not in known)
-    if missing:
-        res["warnings"].append("instantiated but not defined in the scan (IP/library missing?): %s" % ", ".join(missing[:20]))
+    plain, condl = [], []
+    for c in missing:
+        sites = [(p, cd, ln) for p, i in info.items() for t, _n, cd, ln in i["insts"] if t == c]
+        if all(cd for _p, cd, _l in sites):
+            condl.append("%s [%s - %s:%d]" % (c, sites[0][1], R(sites[0][0]), sites[0][2]))
+        else:
+            plain.append(c)
+    if plain:
+        res["warnings"].append("instantiated but not defined in the scan (IP/library missing?): %s" % ", ".join(plain[:20]))
+    if condl:
+        res["warnings"].append("instantiated only under a conditional branch and not defined in the scan "
+                               "(missing only when that branch is compiled): %s" % "; ".join(condl[:10]))
+
+    # packages: imported but defined nowhere in the scan
+    pkg_def = set(n for i in info.values() for n in i["pkgs"])
+    miss_pkg = {}
+    for p, i in info.items():
+        for n in i["imports"]:
+            if n not in pkg_def and n not in STD_PKGS:
+                miss_pkg.setdefault(n, []).append(R(p))
+    if miss_pkg:
+        res["warnings"].append("package imported but not defined in the scan (package file missing from the design tree?): %s"
+                               % "; ".join("%s (%s)" % (n, ", ".join(ps[:2])) for n, ps in sorted(miss_pkg.items())[:20]))
+
+    # macros: used but `defined nowhere in the scan (sources, headers, design file lists' +define+)
+    mdef = set(n for i in info.values() for n in i["defines"])
+    for fl in filelists:
+        try:
+            mdef |= {y.split("=")[0] for x in PLUSDEF_RE.findall(open(fl, encoding="utf-8", errors="replace").read())
+                     for y in x.split("+") if y}
+        except OSError:
+            pass
+    undef = {}
+    for p, i in info.items():
+        for n, cd, ln in i["uses"]:
+            if n not in mdef:
+                undef.setdefault(n, []).append((cd, R(p), ln))
+    hard = {n: s for n, s in undef.items() if any(not cd for cd, _p, _l in s)}
+    soft = {n: s for n, s in undef.items() if n not in hard}
+    fmt = lambda d: "; ".join("%s (%s:%d)" % (n, s[0][1], s[0][2]) for n, s in sorted(d.items())[:15])
+    if hard:
+        res["warnings"].append("macro used outside any `ifdef but `defined nowhere in the scan - compile fails unless "
+                               "a +define+ / rtl_define.f supplies it: %s" % fmt(hard))
+    if soft:
+        res["warnings"].append("macro used only under `ifdef / in a `define body and `defined nowhere in the scan: %s" % fmt(soft))
+    sw = sorted(set(n for i in info.values() for n in i["switches"]) - mdef)
+    res["switches"] = sw
 
     def size(m, seen=None):
         seen = seen if seen is not None else set()
@@ -408,10 +551,13 @@ def scan_design(root):
     sugg = {}
     skipped = ", ".join("%s %d" % (k, v) for k, v in sorted(stats.items()) if k.startswith("skip")) or "none"
     if fl_rank:
-        sugg["rtl_files"] = {"value": ["-f " + R(fl_rank[0])], "confidence": "high",
-                             "reasons": ["design filelist found: %s - referencing it keeps the list maintained by the design side" % R(fl_rank[0])],
+        fl0 = _fl_flag(fl_rank[0])
+        sugg["rtl_files"] = {"value": [fl0 + " " + R(fl_rank[0])], "confidence": "high",
+                             "reasons": ["design filelist found: %s - referencing it keeps the list maintained by the design side" % R(fl_rank[0])]
+                             + (["its relative entries resolve against its own directory - referenced with -F "
+                                 "(paths inside the list relative to the list; VCS and wsim_oeda)"] if fl0 == "-F" else []),
                              "alternatives": [{"value": rtl_list, "note": "explicit list from the scan (%d files)" % len(rtl_list)}]
-                             + [{"value": ["-f " + R(p)], "note": "other filelist"} for p in fl_rank[1:4]]}
+                             + [{"value": [_fl_flag(p) + " " + R(p)], "note": "other filelist"} for p in fl_rank[1:4]]}
     else:
         sugg["rtl_files"] = {"value": rtl_list, "confidence": "medium" if rtl_list else "low",
                              "reasons": ["%d package file(s) first (import order), then %d RTL file(s); skipped: %s"
@@ -834,6 +980,56 @@ def _cxx_name():
     return cxx, tag
 
 
+def coroutine_probe(cxxflags=""):
+    """(ok, compiler tag) whether the C++ compiler Verilator builds simv with compiles a
+    coroutine program. Verilator --timing (every UVM build of wsim_oeda) generates coroutines and
+    its verilated.mk calls the first g++ on PATH (CXX = g++, -std=gnu++17 -fcoroutines); g++ < 10
+    has no <coroutine> (RHEL 8's system g++ 8.5), so the first build fails although verilator
+    itself runs. ok is None when no compiler is found."""
+    cxx = _which("g++") or _which("c++") or _which("clang++")
+    if not cxx:
+        return None, ""
+    rc, o = _run([cxx, "--version"], timeout=30)
+    tag = (o or "").strip().split("\n")[0][:60] if rc == 0 else cxx
+    import tempfile
+    d = tempfile.mkdtemp(prefix="np_coro_")
+    try:
+        src = os.path.join(d, "t.cpp")
+        with open(src, "w") as fh:
+            fh.write("#include <coroutine>\nstruct T { struct promise_type { T get_return_object() { return {}; }\n"
+                     "  std::suspend_never initial_suspend() { return {}; } std::suspend_never final_suspend() noexcept "
+                     "{ return {}; }\n  void return_void() {} void unhandled_exception() {} }; };\n"
+                     "T f() { co_return; }\nint main() { f(); return 0; }\n")
+        for std in (["-std=gnu++17", "-fcoroutines"], ["-std=c++20"]):   # verilated.mk flags first; clang: c++20
+            rc, _ = _run([cxx] + std + cxxflags.split() + ["-c", src, "-o", os.path.join(d, "t.o")], timeout=60)
+            if rc == 0:
+                return True, tag
+        return False, tag
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def solver_info():
+    """Constraint solver for Verilator randomize() with constraints: $VERILATOR_SOLVER, else
+    z3 (Verilator's default 'z3 --in'), else cvc5. -> (level, detail)."""
+    env = (os.environ.get("VERILATOR_SOLVER") or "").strip()
+    if env:
+        exe = env.split()[0]
+        if _which(exe) or os.path.isfile(exe):
+            return "READY", "VERILATOR_SOLVER=%s" % env
+        return "WARN", "VERILATOR_SOLVER=%s but %s is not found - constrained randomize() fails" % (env, exe)
+    z3 = _which("z3")
+    if z3:
+        rc, o = _run([z3, "--version"], timeout=20)
+        return "READY", "%s (%s)" % ((o or "z3").strip().split("\n")[0][:40], z3)
+    cvc5 = _which("cvc5")
+    hint = ("constrained randomize() then fails at time 0 (UVM_FATAL from the first cfg/seq randomize) - "
+            "put z3 on PATH (OSS CAD Suite ships it in bin/; or the OS z3 package) or export VERILATOR_SOLVER")
+    if cvc5:
+        return "WARN", "z3 not on PATH, cvc5 found (%s): export VERILATOR_SOLVER='cvc5 --incremental' - %s" % (cvc5, hint)
+    return "WARN", "no constraint solver (z3/cvc5) on PATH and VERILATOR_SOLVER unset: " + hint
+
+
 def _sys_lz4_headers():
     """True when the OS lz4/zlib development headers are installed where compilers normally
     find them (/usr/include, Debian multiarch)."""
@@ -951,6 +1147,18 @@ def toolchain_findings(root=None):
             out["lz4"] = ("WARN", "lz4/zlib development headers or libraries missing: every waved oEDA build fails at link "
                           "time or compile time (-nowave still passes) - install liblz4-dev + zlib1g-dev (Debian/Ubuntu) or "
                           "lz4-devel + zlib-devel (RHEL/CentOS/Rocky) - %s" % doc)
+    # Verilator --timing builds need C++20 coroutines; constrained randomize() needs a solver
+    if v:
+        ok, tag = coroutine_probe(os.environ.get("WSIM_OEDA_CXXFLAGS", ""))
+        if ok is None:
+            out["cxx_coroutines"] = ("WARN", "not probed - no C++ compiler on PATH (Verilator needs one to build simv)")
+        elif ok:
+            out["cxx_coroutines"] = ("READY", "C++20 coroutines compile (%s) - Verilator --timing builds" % tag)
+        else:
+            out["cxx_coroutines"] = ("WARN", "the C++ compiler (%s) cannot compile C++20 coroutines: every oEDA build fails "
+                                     "(Verilator --timing; its makefile calls the first g++ on PATH) - put a g++ >= 10 first on PATH "
+                                     "in the flow shell rc (RHEL/Rocky 8: gcc-toolset-12/13 'enable' script) - %s" % (tag, doc))
+        out["solver"] = solver_info()
     # waveform viewers: optional GUIs; the OSS CAD Suite ships both, other sites install
     # each tool standalone next to Verilator; a headless server views waves elsewhere
     sib = _sibling_tools(v["path"], WAVE_VIEWERS) if v and v.get("path") else {}
@@ -1307,7 +1515,7 @@ def cmd_apply(root, stage, dry, force):
 
 
 # ------------------------------------------------------------------------ check
-def _lint(root, a, top):
+def _lint(root, a, top, defines=()):
     repo = repo_of(root)
     verilator = _which("verilator")
     files = ["verify/tb_top/macro/rtl_define.f", "verify/tb_top/filelist/include.f",
@@ -1315,6 +1523,7 @@ def _lint(root, a, top):
     files = [f for f in files if os.path.isfile(os.path.join(repo, f))]
     tops = [top] if top else (a["answers"].get("rtl_tops") or [])
     args = ["--lint-only", "-Wno-fatal", "-Wno-lint", "-Wno-style"] + (["--top-module", tops[0]] if tops else [])
+    args += ["+define+" + d for d in defines]
     for f in files:
         args += ["-f", "../../../" + f]
     cmd = "verilator " + " ".join(args)
@@ -1330,7 +1539,7 @@ def _lint(root, a, top):
     return [("FAIL", "lint", e[:160]) for e in errs[:10]] or [("FAIL", "lint", "verilator exit %d" % rc)]
 
 
-def cmd_check(root, stage, markdown, lint, top):
+def cmd_check(root, stage, markdown, lint, top, defines=()):
     reg = registry()
     a = load_answers(root)
     repo = repo_of(root)
@@ -1483,7 +1692,7 @@ def cmd_check(root, stage, markdown, lint, top):
         except (OSError, ValueError) as e:
             res.append(("FAIL", "config", str(e)))
         if lint:
-            res += _lint(root, a, top)
+            res += _lint(root, a, top, defines)
 
     order = {"FAIL": 0, "PENDING": 1, "WARN": 2, "READY": 3}
     res.sort(key=lambda r: order[r[0]])
@@ -1515,6 +1724,9 @@ def cmd_scan(root, markdown):
         print("| `%s` | %s | %s | %s | %s |" % (k, shown, s["confidence"], "; ".join(s["reasons"]), dd))
     if res["tops"]:
         print("\ntop candidates: " + ", ".join("%s (%d below)" % (t["module"], t["instances_below"]) for t in res["tops"][:6]))
+    if res.get("switches"):
+        print("\n`ifdef/`ifndef switches never defined in the scan (choose per target - rtl_define.f or `check --lint --define`): "
+              + ", ".join(res["switches"][:30]))
     for w in res["warnings"]:
         print("WARN: " + w)
 
@@ -1735,6 +1947,18 @@ def audit(repo):
     # a framework change to arch_memory (a reset file: projects keep their own) reaches a project
     # only as a hand-migration line - every such commit's fw_env entry names it (R8)
     res.extend(_arch_migration_check(repo))
+    # carried Python runs on the project machines' python3, which may be 3.6 (RHEL/Rocky 8)
+    py37 = re.compile(r"\bcapture_output\s*=|\btext\s*=\s*True|\bfrom\s+dataclasses\b|"
+                      r"from\s+__future__\s+import\s+annotations|\.fromisoformat\(|\basyncio\.run\(|"
+                      r"\badd_subparsers\([^)]*required\s*=|\bbreakpoint\(\)")
+    for f in carried:
+        if f.endswith(".py") and classify(f, m) == "carry":
+            for n, line in enumerate(read_text(os.path.join(repo, f))[0].split("\n"), 1):
+                code = line.split("#", 1)[0]
+                hit = py37.search(code)
+                if hit:
+                    res.append(("FAIL", "python3.6", "%s:%d uses %s - Python 3.7+ only; carried scripts stay "
+                                "3.6-compatible (stdout/stderr=PIPE + universal_newlines)" % (f, n, hit.group(0).strip())))
     # names a function reads but nothing defines (a NameError on a path nobody ran yet)
     for f in files:
         if f.startswith("verify/") and f.endswith(".py"):
@@ -2412,6 +2636,8 @@ def main():
     c.add_argument("--markdown", action="store_true")
     c.add_argument("--lint", action="store_true", help="verilator --lint-only of the design file lists (verification stage)")
     c.add_argument("--top", help="top module for --lint (default: rtl_tops answer)")
+    c.add_argument("--define", action="append", default=[], metavar="NAME[=VAL]",
+                   help="extra +define+ for --lint (repeatable), e.g. a target switch the scan listed")
     au = sub.add_parser("audit", help="framework self-audit (run in the framework repo before committing framework changes)")
     au.add_argument("--markdown", action="store_true")
     rs = sub.add_parser("resync", help="pull this framework's HEAD into the project at --root (run THIS repo's script)")
@@ -2445,7 +2671,7 @@ def main():
     elif args.cmd == "apply":
         cmd_apply(root, args.stage, args.dry_run, args.force)
     elif args.cmd == "check":
-        cmd_check(root, args.stage, args.markdown, args.lint, args.top)
+        cmd_check(root, args.stage, args.markdown, args.lint, args.top, args.define)
     elif args.cmd == "audit":
         cmd_audit(args.markdown)
     elif args.cmd == "resync":

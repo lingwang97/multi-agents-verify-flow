@@ -68,8 +68,8 @@ def newest_mtime(root, depth=3):
 def processes():
     """[(pid, elapsed_s, args)] of simulator/flow processes, None when ps is unavailable"""
     try:
-        cp = subprocess.run(['ps', '-eo', 'pid=,etimes=,args='], capture_output=True,
-                            text=True, timeout=10)
+        cp = subprocess.run(['ps', '-eo', 'pid=,etimes=,args='], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, universal_newlines=True, timeout=10)  # 3.6-safe
     except (OSError, subprocess.SubprocessError):
         return None
     if cp.returncode != 0:          # a ps without POSIX -o (e.g. Git Bash/msys)
@@ -119,8 +119,8 @@ def scan_runs(since_s):
 
 def git_dirty():
     try:
-        out = subprocess.run(['git', '-C', REPO, 'status', '--porcelain'], capture_output=True,
-                             text=True, timeout=20)
+        out = subprocess.run(['git', '-C', REPO, 'status', '--porcelain'], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, universal_newlines=True, timeout=20)  # 3.6-safe
     except (OSError, subprocess.SubprocessError):
         return None
     return [l for l in out.stdout.splitlines() if l.strip()] if out.returncode == 0 else None

@@ -52,10 +52,12 @@ The R2 sync rewrote the state docs (arch §0/§2, `docs/modules/`): ask the user
 
 `NP scan --markdown`, then per list variable present the scan suggestion with its reasons and confidence and, on a rerun, the +added/-removed diff against the current list (option previews).
 
-- Round A: `rtl_files` (a design-side filelist referenced with `-f` vs the explicit scanned list), `include_dirs`, `rtl_define_files`, `ip_files`, `rtl_tops`.
+- Round A: `rtl_files` (a design-side filelist referenced with `-f`, or `-F` when its relative paths are relative to the list itself, vs the explicit scanned list), `include_dirs`, `rtl_define_files`, `ip_files`, `rtl_tops`.
 - Round B (gate level, default "defer"): `gate_files`, `gate_ip_files`, `std_libs`, `gpls_libs`.
 
-Summary table → confirm → `NP apply --stage verification` → `NP check --stage verification --lint` (Verilator lint of the lists; where Verilator is not on PATH, run the printed command where it is) → deferred items become taskboard rows, one fw_env entry. These lists are user-maintained skeletons - later `--guvc` runs keep them. The scan reads structure only (file, module, package, include names); it is not RTL behaviour reading, so the ops §1 RTL-access rule does not apply - in doc mode its hierarchy output feeds the file lists and the tb_top DUT wiring, not the spec analysis.
+The scan WARN lines (modules, packages or macros used but defined nowhere in the scan, each with a location and its `ifdef branch) and the `ifdef switches it lists are design questions for the user - a missing IP/package file, or a macro/target switch that belongs in `rtl_define.f`; ask, do not guess.
+
+Summary table → confirm → `NP apply --stage verification` → `NP check --stage verification --lint [--define NAME[=VAL]]` (Verilator lint of the lists, `--define` for a target switch not yet in `rtl_define.f`; where Verilator is not on PATH, run the printed command where it is) → deferred items become taskboard rows, one fw_env entry. These lists are user-maintained skeletons - later `--guvc` runs keep them. The scan reads structure only (file, module, package, include names); it is not RTL behaviour reading, so the ops §1 RTL-access rule does not apply - in doc mode its hierarchy output feeds the file lists and the tb_top DUT wiring, not the spec analysis.
 
 ## New chip
 

@@ -642,7 +642,7 @@ def write_views(model, ov, cfg, outdir, prefix, renderer, title, ov_dir):
         written.append(dp)
         if dot_bin:
             sp = os.path.join(outdir, name + '.svg')
-            r = subprocess.run([dot_bin, '-Tsvg', dp, '-o', sp], capture_output=True, text=True)
+            r = subprocess.run([dot_bin, '-Tsvg', dp, '-o', sp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)  # 3.6-safe
             if r.returncode != 0:
                 raise RuntimeError('dot failed on %s: %s' % (dp, (r.stderr or '').strip()[:400]))
             written.append(sp)

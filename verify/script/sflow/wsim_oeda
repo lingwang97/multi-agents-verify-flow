@@ -255,9 +255,12 @@ function parse_case_line() {
 }
 
 ################################################################################
-# Filelist preprocessing: expand -f recursively, strip //-comments, and add an
+# Filelist preprocessing: expand -f / -F recursively, strip //-comments, and add an
 # +incdir for every source directory (VCS searches the including file's dir;
 # Verilator needs explicit +incdir). Roots follow the VCS Makefile assembly.
+# -F <list> (VCS/Verilator semantics): the list's own paths - sources, +incdir,
+# nested -f/-F - are relative to the directory of that list, so a design-side
+# filelist can be referenced from anywhere; -f keeps the cwd-first lookup.
 # Runs in the build dir (three levels below the repo root, like comp_<case>/).
 ################################################################################
 function preprocess_filelist() {
@@ -278,7 +281,8 @@ def resolve(path, includer_dir):
     cand = os.path.join(includer_dir, path)
     return cand if os.path.exists(cand) else path
 
-def walk(path, includer_dir):
+def walk(path, includer_dir, self_rel=False):
+    # self_rel: the list was given with -F - the paths written in it are relative to its own dir
     p = resolve(path, includer_dir)
     if not os.path.exists(p):
         sys.exit("filelist entry not found: %s (from %s)" % (path, includer_dir))
@@ -287,16 +291,25 @@ def walk(path, includer_dir):
         return
     seen_f.add(rp)
     base = os.path.dirname(rp)
+    in_F = self_rel                    # this list itself was given with -F
+    def own(x):                        # a path written in this list
+        return os.path.normpath(os.path.join(base, x)) if in_F and not os.path.isabs(x) else x
     for raw in open(p, encoding="utf-8", errors="replace"):
         line = raw.split("//")[0].strip()
         if not line or line.startswith("#"):
             continue
         if line.startswith("-f "):
-            walk(line[3:].strip(), base)
+            walk(own(line[3:].strip()), base)
+        elif line.startswith("-F "):
+            walk(own(line[3:].strip()), base, True)
         elif line.startswith("+incdir+"):
-            add_inc(line[len("+incdir+"):].strip())
+            for d in line[len("+incdir+"):].strip().split("+"):
+                if d:
+                    add_inc(own(d))
+        elif line.startswith(("+", "-")):
+            outs_files.append(line)    # +define+, -v, -y, +libext+ ...: passed through to Verilator
         else:
-            fp = resolve(line, base)
+            fp = own(line) if in_F else resolve(line, base)
             if fp not in seen_file:
                 seen_file.add(fp)
                 outs_files.append(fp)
