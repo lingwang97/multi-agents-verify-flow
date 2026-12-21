@@ -48,7 +48,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 ### R8. A framework change that existing projects must finish by hand gets an `Existing projects:` line
 - **Rule:** when a framework change needs a hand step in projects bootstrapped earlier - a module-private template change (never regenerated for existing modules), an edit to a reset or state file (arch_memory, taskboard), a one-time sync conflict - its `docs/memory/fw_env_memory.md` entry carries one line starting exactly `- Existing projects:` that names the action.
 - **Why:** a project's fw_env is reset at bootstrap and module-private files are skip-if-exists, so neither sync nor `--guvc` carries these steps; `new_project.py resync` prints every such line of the framework entries new since the project's base commit as a `hand migration` NOTE (new-project SKILL, sync step 7).
-- **Check:** before committing, every fw_env entry whose Impact mentions projects already bootstrapped has the tagged line, on a line of its own (`new_project.py audit` fails on the tag inside a line - resync would never print it).
+- **Check:** before committing, every fw_env entry whose Impact mentions projects already bootstrapped has the tagged line, on a line of its own (`new_project.py audit` fails on the tag inside a line - resync would never print it - and on a commit or work tree that changes `arch_memory.md` without such a line naming the arch_memory edit).
 
 ### R9. Skill commands
 - **Rule:** a skill's SKILL.md calls its scripts as `python3 ${CLAUDE_SKILL_DIR}/<script>.py`. `${CLAUDE_SKILL_DIR}` is substituted only in SKILL.md: charters, manuals and other files read as plain files use the repo-relative path (`python3 .claude/skills/<skill>/<script>.py`).

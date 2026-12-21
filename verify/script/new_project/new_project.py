@@ -1710,6 +1710,9 @@ def audit(repo):
         if re.search(r"\S.*(?<!`)%s" % re.escape(MIGRATION_TAG), line):     # quoted mentions are fine
             res.append(("FAIL", "migration", "fw_env_memory.md:%d: '%s' inside a line - put it on its own line, "
                         "resync reads only lines that start with it (maintenance.md R8)" % (n, MIGRATION_TAG)))
+    # a framework change to arch_memory (a reset file: projects keep their own) reaches a project
+    # only as a hand-migration line - every such commit's fw_env entry names it (R8)
+    res.extend(_arch_migration_check(repo))
     # names a function reads but nothing defines (a NameError on a path nobody ran yet)
     for f in files:
         if f.startswith("verify/") and f.endswith(".py"):
@@ -1723,13 +1726,49 @@ def audit(repo):
     # match the generator templates (a template change that breaks a pattern fails here)
     ed = os.path.join(verify, "script", "envdiag.py")
     if os.path.isfile(ed):
-        r = subprocess.run([sys.executable, ed, "--selftest"], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, ed, "--selftest"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         detail = " ".join((r.stdout + r.stderr).split())[:600]
         res.append(("READY" if r.returncode == 0 else "FAIL", "envdiag",
                     detail if r.returncode else "selftest OK - extraction matches the generator templates"))
     if not any(r[0] == "FAIL" for r in res):
         res.append(("READY", "audit", "%d files classified, %d carried, no module names, doc map and registry complete" % (len(files), len(carried))))
     return res
+
+
+def _arch_migration_check(repo):
+    """FAIL for each commit (since the hand-migration mechanism exists) and for the
+    uncommitted work tree that change arch_memory.md while none of the fw_env entries they
+    add carries a '- Existing projects:' line mentioning arch_memory / arch section."""
+    arch, fe = "verify/docs/memory/arch_memory.md", "verify/docs/memory/fw_env_memory.md"
+
+    def git(*a):        # bytes + utf-8: the diffs hold non-ASCII text (the locale codec may not)
+        rc, so = _git_bytes(repo, list(a))
+        return so.decode("utf-8", "replace") if rc == 0 and so else ""
+
+    first = git("log", "--reverse", "--format=%H", "-S" + MIGRATION_TAG, "--", fe).split()
+    fe_p = os.path.join(repo, fe)
+    if not first or not os.path.isfile(fe_p):
+        return []
+    lines = {}
+    for head, line in _fw_migrations(read_text(fe_p)[0]):
+        lines.setdefault(head, []).append(line)
+
+    def heads(diff):
+        return [l[4:].strip() for l in diff.splitlines() if l.startswith("+## ")]
+
+    todo = [(c, heads(git("show", "--format=", c, "--", fe)))
+            for c in git("rev-list", first[0] + "^..HEAD", "--", arch).split()]
+    if git("diff", "HEAD", "--name-only", "--", arch).strip():
+        todo.append(("work tree", heads(git("diff", "HEAD", "--", fe))))
+    out = []
+    for c, hs in todo:
+        if any(re.search(r"\barch(_memory| ?§)", l) for h in hs for l in lines.get(h, [])):
+            continue
+        out.append(("FAIL", "migration", "%s changes arch_memory.md but %s - add a '%s' line naming the arch_memory "
+                    "edit to its fw_env entry, or the projects never learn it (maintenance.md R8)"
+                    % (c if c == "work tree" else c[:7], "adds no fw_env entry" if not hs else "its fw_env entry ('%s') has none" % hs[0][:60],
+                       MIGRATION_TAG)))
+    return out
 
 
 def _undefined_names(path):
@@ -1829,7 +1868,7 @@ def _resync_selftest(repo):
     me = os.path.abspath(__file__)
     env = dict(os.environ, NP_RESYNC_SELFTEST="1")
     try:
-        r = subprocess.run([sys.executable, me, "bootstrap", "--dst", dst], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, me, "bootstrap", "--dst", dst], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
                            env=env, timeout=300)
         if r.returncode != 0:
             return ("FAIL", "resync", "selftest bootstrap failed: " + " ".join((r.stdout + r.stderr).split())[:300])
@@ -1850,8 +1889,8 @@ def _resync_selftest(repo):
         os.remove(os.path.join(dst, addf))
 
         def resync(*extra):
-            rr = subprocess.run([sys.executable, me, "--root", pv, "resync"] + list(extra), capture_output=True,
-                                text=True, env=env, timeout=300)
+            rr = subprocess.run([sys.executable, me, "--root", pv, "resync"] + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                universal_newlines=True, env=env, timeout=300)
             rows = {}
             for l in rr.stdout.splitlines():
                 p = l.split()
