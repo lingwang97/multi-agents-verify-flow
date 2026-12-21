@@ -30,7 +30,7 @@ python3 ${CLAUDE_SKILL_DIR}/add_test_case.py \
 
 # block-level (the module needs its block base pair - see Gotchas)
 python3 ${CLAUDE_SKILL_DIR}/add_test_case.py \
-  --module <mod> --function burn_and_read --level block --stage2 true --iteration 4
+  --module <mod> --function reg_access --level block --stage2 true --iteration 4
 
 # block-level with an extra compile define for this case only
 python3 ${CLAUDE_SKILL_DIR}/add_test_case.py \

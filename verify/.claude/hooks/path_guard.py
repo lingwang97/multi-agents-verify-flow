@@ -41,11 +41,12 @@ import re
 import sys
 
 # Source-of-truth paths, relative to the project dir (verify/), "/" separators.
-# Module-private filelists (uvm_blk_<mod>.f, tb_top_<mod>.f) are excluded below.
+# Module-private filelists (uvm_blk_<mod>.f, tb_top_<mod>.f, uvm_subsys_<ss>.f, tb_top_<ss>.f)
+# are excluded below; the system top's tb_top_<project>.f stays gated (sot_files).
 SOT_PREFIXES = ("script/", ".claude/", "utils/", "docs/ops/",
                 "docs/structure/baseline/")   # structure baseline: changed only by a user-approved re-baseline
-# The two project-derived assembly names (seq/<project>_sequence_lib.sv,
-# tb_top/tb_top/tb_top_<project>.sv) are built at runtime from the project
+# The project-derived names (seq/<project>_sequence_lib.sv, the system top
+# tb_top/tb_top/tb_top_<project>.sv and its tb_top/filelist/tb_top_<project>.f) are built at runtime from the project
 # name in script/new_project/answers.json - no literal to rewrite per project.
 SOT_FILES_STATIC = {
     "CLAUDE.md",
@@ -82,9 +83,11 @@ def _project_name():
 
 def sot_files():
     n = _project_name()
-    return SOT_FILES_STATIC | {"seq/%s_sequence_lib.sv" % n, "tb_top/tb_top/tb_top_%s.sv" % n}
+    return SOT_FILES_STATIC | {"seq/%s_sequence_lib.sv" % n, "tb_top/tb_top/tb_top_%s.sv" % n,
+                               "tb_top/filelist/tb_top_%s.f" % n}   # checked before SOT_GLOB_EXCEPT
 SOT_GLOBS = ("tb_top/filelist/*.f",)
-SOT_GLOB_EXCEPT = ("tb_top/filelist/uvm_blk_*.f", "tb_top/filelist/tb_top_*.f")
+SOT_GLOB_EXCEPT = ("tb_top/filelist/uvm_blk_*.f", "tb_top/filelist/uvm_subsys_*.f",
+                   "tb_top/filelist/tb_top_*.f")
 REF_MODEL_GLOB = "uvc/*/src/*_ref_model.sv"
 # Permission modes that settle prompts without a human: "ask" would not gate.
 NO_PROMPT_MODES = {"auto", "acceptEdits", "bypassPermissions", "dontAsk"}

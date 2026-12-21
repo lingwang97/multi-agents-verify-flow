@@ -5,7 +5,7 @@ conventions. See SKILL.md in this directory for the full walkthrough.
 
 Usage:
   python add_test_case.py --module <mod> --function write_read --level system
-  python add_test_case.py --module <mod> --function burn_and_read --level block \
+  python add_test_case.py --module <mod> --function reg_access --level block \
       --stage1 true --smoke true --iteration 1
   python add_test_case.py --module <ss> --function ping_pong --level subsys
 
