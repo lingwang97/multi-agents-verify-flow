@@ -6,6 +6,7 @@
   "has_top_if_cfg": true,
   "enable_ral": true,
   "ral_frontdoor": "",
+  "ral_hdl_path_root": "tb_top",
   "subsystems": [],
   "modules": []
 }

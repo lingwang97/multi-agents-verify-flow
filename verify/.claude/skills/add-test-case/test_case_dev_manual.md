@@ -16,7 +16,7 @@ This is a task-oriented guide for engineers writing a new test case in this `ver
 - **Coverage** has two generic single-bin covergroups on the ctrl signal — no protocol-state bins, no crosses.
 - **`seq/comm_<mod>_methods.sv`** (reusable per-module helper tasks, `` `include ``-d into `base_seq`'s class body — `.claude/rules/uvm-architecture.md` "Test/sequence base") is an empty placeholder.
 - **Tests and sequences**: `test/<mod>_test.sv` holds `<mod>_base_test` plus an inert `<mod>_smoke_test`; `seq/<mod>_seq.sv` holds `<mod>_base_seq` plus an empty `<mod>_smoke_seq`. A module generated with `has_tb_top: true` also gets the block-level pair `test/<mod>_block_base_test.sv` / `seq/<mod>_block_base_seq.sv` (with an inert `<mod>_smoke_block_test`), `tb_top/tb_top/tb_top_<mod>.sv` and `tb_top/filelist/uvm_blk_<mod>.f`.
-- **JSON** (`json/case/<mod>.json`) starts with placeholder entries (`<mod>_smoke_test`, `<mod>_smoke_block_test`, `<mod>_random1_test`, `<mod>_random2_test`) using fake tokens (`+DEFINE1+DEFINE2+DEFINE3=100`, `+PLUSARGS1…`); most of their `UVM_TESTNAME`s have no class.
+- **JSON** (`json/case/<mod>.json`) starts with the inert smoke entries only: `<mod>_smoke_test` (system level, out of every regression group until the system bring-up) and, for a `has_tb_top` module, `<mod>_smoke_block_test` (in `smoke`/`stage1`/`full`); macro fields carry only the level token.
 
 **Writing a test for a template module means filling in real content at every layer**, not just adding a JSON entry to something that already works end-to-end.
 
@@ -92,7 +92,7 @@ ral.default_map.set_auto_predict(1);
 
 **Subsystem-level:** extend `<ss>_subsys_base_test` / `<ss>_subsys_base_seq` the same way; the base test creates the member envs directly (no `top_env`), wires the subsystem's `ral_frontdoor` member onto the ONE chip RAL model (`ral.default_map.set_sequencer(<mod>_env_h.vseqr_h, <mod>_adapter_h);` - one bus sequencer per map; register accesses go over that member's bus) and sets `drv_is_active` per the config drive map. A subsystem seq coordinates members: start member sequences from the leaf seq's `body()` via `seq.start(<mod>_env_h.vseqr_h)` on the drive members, and coordinate cross-module timing with plain waits on the member vifs (`<mod>_vif`, fetched by the base seq).
 
-The generated `reg2<bus>` adapter is a stub (bare field copy): write the real bus conversion before trusting a RAL access, and prove the path with one real `ral.<reg>.write()/read()`. Whether a module's adapter and RAL path are validated: arch_memory §2.
+The generated `reg2<bus>` adapter is a stub (bare field copy): write the real bus conversion before trusting a RAL access, and prove the path with one real `ral.<reg>.write()/read()`. The adapter sets `provides_responses = 1` because the generated driver returns a response (`item_done(rsp)`): the driver must put a read's sampled data into `rsp` (`rsp.data`), which `bus2reg` reads. Until then the adapter is an open gap of the module (`docs/features/<mod>/PROGRESS.md` **Open gaps**); whether the generated RAL wiring itself is validated: arch_memory §2.
 
 ### 3.3 Start a sequence on the (virtual) sequencer
 
@@ -139,11 +139,11 @@ Only the literal string `"true"` counts for the regression groups. Running a sin
 
 ### 4.2 JSON key vs. `UVM_TESTNAME` — these can differ
 
-The dict **key** (e.g. `"<mod>_random1_test"`) is the label you pass to `wsim -c <key>`; the `UVM_TESTNAME` **value** is the class actually run. Two keys can point at the same class with different `iteration` / `VCS_MACRO_OPT` — that is how one test class gets several regression entries with different knobs.
+The dict **key** (e.g. `"<mod>_burst_long_test"`) is the label you pass to `wsim -c <key>`; the `UVM_TESTNAME` **value** is the class actually run. Two keys can point at the same class with different `iteration` / `VCS_MACRO_OPT` — that is how one test class gets several regression entries with different knobs.
 
-### 4.3 Don't copy the placeholders
+### 4.3 Only the macros a case needs
 
-The generated entries (§2) use fake tokens and point at classes that may not exist. When you add a real test, use only the macros/plusargs the case really needs, and make sure `UVM_TESTNAME` matches the class you wrote in §3.
+When you add a real test, use only the macros/plusargs the case really needs, and make sure `UVM_TESTNAME` matches the class you wrote in §3.
 
 ## 5. Running and debugging
 

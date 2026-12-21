@@ -617,7 +617,7 @@ def env_text_view(cfg, facts, subviews, title, errs):
                  "backdoor / hdl_path only")
     L.append("  top_if  %s" % ("yes" if cfg.get("has_top_if_cfg") else "no"))
     L.append("  flow    seq -> seqr -> drv -> DUT -> mon -> sb/cov   (drv only on active modules)")
-    L.append("  tbd     sb check logic, comm_<mod>_methods, adapter conversion (G4), hdl_path (G9)")
+    L.append("  tbd     sb check logic, comm_<mod>_methods, adapter conversion (stub), chip hdl_path (config ral_hdl_path_root)")
 
     for sv in subviews:
         L += env_subsys_text(sv)
@@ -718,7 +718,7 @@ def env_mermaid_view(cfg, facts, subviews, title):
             "tb_top_%s.sv (clk/rst from template)" % f["name"],
             "%s_block_base_test" % f["name"], [f], lambda f: True,
             "DUT %s (module; if_conn dut_* nets, hand work)" % f["name"],
-            ['  RAL["chip RAL model - block wiring (G8: unvalidated)"] --> %s_ad --> E_%s'
+            ['  RAL["chip RAL model - block wiring (unvalidated)"] --> %s_ad --> E_%s'
              % (node_id(f["name"]), node_id(f["name"]))] if f["adapter"] else [])))
     return "\n\n".join(blocks_out)
 
@@ -876,7 +876,7 @@ def env_svg_views(cfg, facts, subviews, title, errs):
             lx += 42 + int(6.4 * len(label)) + 26
         reg, chk = summary(cfg, facts, errs)
         ly += 24
-        text(PAD, ly, "tbd: sb check logic, comm methods, adapter conversion (G4), RAL hdl_path (G9), virtual seqs", 11, color=COL["muted"])
+        text(PAD, ly, "tbd: sb check logic, comm methods, adapter conversion (stub), RAL hdl_path (config ral_hdl_path_root), virtual seqs", 11, color=COL["muted"])
         ly += 22
         text(PAD, ly, "register table: " + reg, 12)
         ly += 20

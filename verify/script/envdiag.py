@@ -505,7 +505,7 @@ def view_uvc(model, mod, same, ov):
         out.append('  plan_%d [label="%s", fillcolor="%s", color="%s", style="rounded,filled,dashed"];'
                    % (i, esc(plan_label(p)), C['plan'], C['plan_b']))
     for i, a in enumerate(u['adapters']):
-        out.append('  adp_%d [label=<%s<br/><font point-size="8">uvm_reg_adapter: reg2bus/bus2reg stub (G4)</font>>, '
+        out.append('  adp_%d [label=<%s<br/><font point-size="8">uvm_reg_adapter: reg2bus/bus2reg stub</font>>, '
                    'fillcolor="%s", color="%s"];' % (i, esc(a), C['ral'], C['ral_b']))
     out += legend(STD_LEGEND[:3] + STD_LEGEND[4:5]) + ['}']
     return '\n'.join(out)

@@ -268,6 +268,8 @@ constraint {name}_cfg::constr_{name}_ctrl1
 
     `uvm_info(get_full_name(), "Driving transaction in {name}_driver...", UVM_MEDIUM)
     // begin your drv logic here.
+    // A read returns its data in rsp (rsp.data = <sampled read data>): the RAL adapter's
+    // bus2reg takes it from the response (provides_responses).
 
     @(posedge vif.clk);
     vif.card_sel  <= req.card_sel;
@@ -618,6 +620,10 @@ endpackage : {name}_pkg
 
    function new(string name = "{name}_reg2{type}_adapter");
       super.new(name);
+      // the generated driver returns a response (item_done(rsp)): the map consumes it,
+      // and bus2reg reads the read data from it - without this the sequence's response
+      // queue overflows after 8 accesses started with .parent(this)
+      provides_responses = 1;
    endfunction
 
   virtual function uvm_sequence_item reg2bus(const ref uvm_reg_bus_op rw);

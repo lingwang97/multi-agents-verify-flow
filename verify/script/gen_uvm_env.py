@@ -27,6 +27,15 @@ from datetime import datetime
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 VERIFY_DIR = os.path.dirname(SCRIPT_DIR)
 
+TOP_IF_SEQ_TASKS = '''    virtual task wait_cycles(input bit[31:0] n_cycles);
+        repeat(n_cycles) @(posedge top_vif.clk);
+    endtask: wait_cycles
+
+    virtual task wait_rst_n();
+        wait(top_vif.rst == 1'b1);
+    endtask: wait_rst_n
+'''
+
 def get_base_sequence_template():
     return '''`ifndef __{name_upper}_SEQ_SV_
 `define __{name_upper}_SEQ_SV_
@@ -98,14 +107,7 @@ class {name}_seq extends uvm_sequence;
     //**  DEFINE YOUR GLOBAL TASKS AND FUNCTIONS   **
     //*************************************************
 
-    virtual task wait_cycles(input bit[31:0] n_cycles);
-        repeat(n_cycles) @(posedge top_vif.clk);
-    endtask: wait_cycles
-
-    virtual task wait_rst_n();
-        wait(top_vif.rst == 1'b1);
-    endtask: wait_rst_n
-
+{top_if_tasks}
 
 
 
@@ -851,7 +853,7 @@ endfunction
 `endif //`ifndef __{name_upper}_TEST_SV_
 '''
 
-def get_top_ral_snippets(enable_ral, env_name='top'):
+def get_top_ral_snippets(enable_ral, env_name='top', hdl_path_root='tb_top'):
     """Chip-level RAL wiring for the system flow (top_env / top_vseqr / base_seq / uvm.f).
     The system has ONE chip model built from the whole reg table CSV - per-module
     enable_ral has no system-level meaning; this flag is chip-global."""
@@ -866,7 +868,7 @@ def get_top_ral_snippets(enable_ral, env_name='top'):
                                "        ral.set_coverage(UVM_CVR_ALL);" + chr(10) +
                                "        ral.lock_model();" + chr(10) +
                                "        ral.reset();" + chr(10) +
-                               '        ral.set_hdl_path_root("tb_top"); //need to be updated - real chip hierarchy' + chr(10) +
+                               '        ral.set_hdl_path_root("%s"); // config ral_hdl_path_root: chip hierarchy for backdoor access' % hdl_path_root + chr(10) +
                                chr(10) +
                                '        uvm_config_db#(RAL_PKG::ral_gen_main)::set(uvm_root::get(), "*", "ral", ral);',
             "top_ral_connect": "vseqr_h.ral = this.ral;",
@@ -1949,7 +1951,7 @@ def get_subsys_mjson_template():
     derive the uvm_subsys_<ss>.f filelist from)."""
     return '''{{
     "name":"{ss}",
-    "COMMON_VCS_MACRO_OPT":"+COM_DEFINE1+COM_DEFINE2",
+    "COMMON_VCS_MACRO_OPT":"",
     "tests":
     {{
     "{ss}_smoke_subsys_test":
@@ -1961,8 +1963,8 @@ def get_subsys_mjson_template():
 			"codecoverage":"true",
 			"iteration":"1",
 			"UVM_TESTNAME":"{ss}_smoke_subsys_test",
-			"VCS_MACRO_OPT":"+{ss_upper}_SUBSYS_TEST+DEFINE1+DEFINE2+DEFINE3=100",
-			"VCS_PLUSARGS_OPT":"+PLUSARGS1+PLUSARG2"
+			"VCS_MACRO_OPT":"+{ss_upper}_SUBSYS_TEST",
+			"VCS_PLUSARGS_OPT":""
         }}
 	}}
 }}
@@ -2246,24 +2248,12 @@ def get_testjson_template():
 }}
 '''
 
-def get_mjson_template():
-    return '''{{
-    "name":"{module_name}",
-    "COMMON_VCS_MACRO_OPT":"+COM_DEFINE1+COM_DEFINE2",
-    "tests":
-    {{
-    "{module_name}_smoke_test":
-        {{
-            "stage1":"true",
-			"stage2":"false",
-			"smoke":"true",
-			"full":"true",
-			"codecoverage":"true",
-			"iteration":"1",
-			"UVM_TESTNAME":"{module_name}_smoke_test",
-			"VCS_MACRO_OPT":"+DEFINE1+DEFINE2+DEFINE3=100",
-			"VCS_PLUSARGS_OPT":"+PLUSARGS1+PLUSARG2"
-        }},
+def get_mjson_template(has_block=False):
+    """json/case/<mod>.json (module-private, generated once). Only cases whose test class is
+    generated: the system smoke case stays out of the regression groups until the system
+    bring-up wires the chip DUT (arch section 1); the block smoke case exists only for
+    has_tb_top modules. Macro/plusarg fields carry only the level token."""
+    block = ''',
     "{module_name}_smoke_block_test":
         {{
             "stage1":"true",
@@ -2273,36 +2263,30 @@ def get_mjson_template():
 			"codecoverage":"true",
 			"iteration":"1",
 			"UVM_TESTNAME":"{module_name}_smoke_block_test",
-			"VCS_MACRO_OPT":"+{module_name_upper}_BLOCK_TEST+DEFINE1+DEFINE2+DEFINE3=100",
-			"VCS_PLUSARGS_OPT":"+PLUSARGS1+PLUSARG2"
-        }},
-    "{module_name}_random1_test":
-        {{
-            "stage1":"false",
-			"stage2":"true",
-			"smoke":"false",
-			"full":"true",
-			"codecoverage":"true",
-			"iteration":"6",
-			"UVM_TESTNAME":"{module_name}_random_test",
-			"VCS_MACRO_OPT":"+DEFINE1+DEFINE2+DEFINE3=100",
-			"VCS_PLUSARGS_OPT":"+PLUSARGS1+PLUSARG2"
-        }},
-    "{module_name}_random2_test":
-        {{
-            "stage1":"false",
-			"stage2":"true",
-			"smoke":"false",
-			"full":"true",
-			"codecoverage":"true",
-			"iteration":"10",
-			"UVM_TESTNAME":"{module_name}_random_test",
-			"VCS_MACRO_OPT":"+DEFINE4",
+			"VCS_MACRO_OPT":"+{module_name_upper}_BLOCK_TEST",
 			"VCS_PLUSARGS_OPT":""
-        }}
+        }}''' if has_block else ""
+    return '''{{
+    "name":"{module_name}",
+    "COMMON_VCS_MACRO_OPT":"",
+    "tests":
+    {{
+    "{module_name}_smoke_test":
+        {{
+            "stage1":"false",
+			"stage2":"false",
+			"smoke":"false",
+			"full":"false",
+			"codecoverage":"true",
+			"iteration":"1",
+			"UVM_TESTNAME":"{module_name}_smoke_test",
+			"VCS_MACRO_OPT":"",
+			"VCS_PLUSARGS_OPT":""
+        }}''' + block + '''
 	}}
 }}
 '''
+
 def get_vif_declare():
     return '''//========================================
 //==   instance all module interface    ==
@@ -3078,7 +3062,8 @@ def generate_tb_top(config, output_dir):
 
     glb_uvm_f = get_glb_uvm_f()
     content = glb_uvm_f.format(module_uvm_f='\n'.join(module_uvm_f),pid=pid,
-                               **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top')))
+                               **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top'),
+                                                     hdl_path_root=config.get('ral_hdl_path_root') or 'tb_top'))
     filepath = os.path.join(filelist,  'uvm.f')
     with open(filepath, 'w', encoding='utf-8') as f:
         f.write(content)
@@ -3174,7 +3159,6 @@ def generate_testjson(config, output_dir):
     """generate test json and json file"""
   
     testjson_template=get_testjson_template()
-    mjson_template=get_mjson_template()
     
     modules = config.get('modules', [])
     # module.json's "modules" map drives wsim/testjson2lst case selection (-m, -c, groups);
@@ -3205,7 +3189,8 @@ def generate_testjson(config, output_dir):
     for module in modules:
         module_name = module['name'].lower()
         fname=module_name+".json"
-        mcontent=mjson_template.format(module_name=module_name,module_name_upper=module_name.upper())
+        mcontent=get_mjson_template(bool(module.get('has_tb_top'))).format(module_name=module_name,
+                                                                            module_name_upper=module_name.upper())
         write_new(os.path.join(module_dir,fname), mcontent)
 
     for ss in subsystem_facts(config):
@@ -3313,7 +3298,10 @@ def generate_base_sequence(config, output_dir):
         vif_get='\n'.join(vif_get),
         cfg_get='\n'.join(cfg_get),
         inlcude_module_base_seq='\n'.join(inlcude_module_base_seq),
-        **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top'))
+        # wait_cycles/wait_rst_n need top_vif, which exists only with has_top_if_cfg
+        top_if_tasks=(TOP_IF_SEQ_TASKS if config['has_top_if_cfg'] else ''),
+        **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top'),
+                                                     hdl_path_root=config.get('ral_hdl_path_root') or 'tb_top')
     )
     
     seq_dir = os.path.join(output_dir, 'seq')
@@ -3629,7 +3617,8 @@ def generate_top_env(config, output_dir):
         envs_create='\n'.join(envs_create),
         vsqr_connect='\n'.join(vsqr_connect),
         env_drv_mode='\n'.join(env_drv_mode),
-        **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top')),
+        **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top'),
+                                                     hdl_path_root=config.get('ral_hdl_path_root') or 'tb_top'),
         **get_top_frontdoor_snippets(config)
     )
     
@@ -3678,7 +3667,8 @@ def generate_top_env(config, output_dir):
     content = top_vsqr_template.format(
         seqr_declaration='\n'.join(seqr_declaration),
         seqr_automation='\n'.join(seqr_automation),
-        **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top'))
+        **get_top_ral_snippets(config.get('enable_ral', True), env_name=config.get('env_name', 'top'),
+                                                     hdl_path_root=config.get('ral_hdl_path_root') or 'tb_top')
     )
 
     filepath = os.path.join(env_dir, f'top_vseqr.sv')
@@ -3710,6 +3700,7 @@ def generate_default_config():
         "has_top_if_cfg":  True,
         "enable_ral": True,
         "ral_frontdoor": "",
+        "ral_hdl_path_root": "tb_top",
         "subsystems": [],
         "modules": [
             {
@@ -3947,6 +3938,10 @@ def config_errors(config):
     config_view.py. The reg2<bus> adapter converts uvm_reg front-door access to bus
     transactions; it is meaningless without the RAL model, so adapter_type implies enable_ral."""
     errs = []
+    hp = config.get('ral_hdl_path_root') or 'tb_top'
+    if not isinstance(hp, str) or not re.fullmatch(r'[A-Za-z_]\w*(\[\d+\])?(\.[A-Za-z_]\w*(\[\d+\])?)*', hp):
+        errs.append("ral_hdl_path_root '%s' is not a hierarchical path (inst.inst[N]...) - the chip RAL "
+                    "model's backdoor root, e.g. tb_top.u_chip" % hp)
     pid = str(config.get('project_name', '')).lower()
     mod_names = {str(m.get('name', '')).lower() for m in config.get('modules', [])}
     seen_ss, ss_owner = set(), {}

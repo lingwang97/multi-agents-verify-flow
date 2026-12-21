@@ -376,6 +376,19 @@
       "validate": "^[a-z0-9_]*$"
     },
     {
+      "id": "ral_hdl_path_root",
+      "stage": "verification",
+      "phase": 2,
+      "kind": "json_field",
+      "file": "script/uvm_env_config_template.json",
+      "key": "ral_hdl_path_root",
+      "type": "str",
+      "prompt": "Chip RAL backdoor root: the hierarchical path of the chip DUT instance in the system tb top (e.g. tb_top.u_chip), used by ral.set_hdl_path_root in the generated top_env. Set it when the system bring-up instantiates the DUT; until then the placeholder tb_top stays.",
+      "default": "tb_top",
+      "validate": "^[A-Za-z_][A-Za-z0-9_]*(\\[[0-9]+\\])?(\\.[A-Za-z_][A-Za-z0-9_]*(\\[[0-9]+\\])?)*$",
+      "deferrable": true
+    },
+    {
       "id": "subsystems",
       "stage": "verification",
       "phase": 2,
