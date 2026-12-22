@@ -150,6 +150,24 @@
       "prompt": "VERDI_HOME (FSDB dump / Verdi GUI)."
     },
     {
+      "id": "eda_site_init",
+      "stage": "project",
+      "phase": 2,
+      "kind": "record_only",
+      "prompt": "Site EDA environment init script that sets up the VCS/Verdi tools and their licenses (e.g. a shared init.csh; empty = none). Written into the login rc by shell-setup --site-init, guarded by a file-exists check.",
+      "validate": "^\\S*$",
+      "deferrable": true
+    },
+    {
+      "id": "eda_modules",
+      "stage": "project",
+      "phase": 2,
+      "kind": "record_only",
+      "prompt": "Environment modules to load after the site init (e.g. vcs/<ver>, verdi/<ver>; none = no module system). Written into the login rc by shell-setup --module.",
+      "list": true,
+      "deferrable": true
+    },
+    {
       "id": "graphviz_dot",
       "stage": "project",
       "phase": 2,

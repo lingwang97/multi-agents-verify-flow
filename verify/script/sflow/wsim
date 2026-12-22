@@ -71,16 +71,32 @@ source $flow_env
 
 
 
-trap "interrupt_pclean" SIGINT
+trap "interrupt_pclean" SIGINT SIGTERM
+
+# stop this invocation's own process tree (compile/sim subshells, make, vcs, simv) - never
+# other processes of the user
+function kill_tree()
+{
+    local c
+    for c in $(pgrep -P "$1" 2>/dev/null); do
+        kill_tree "$c"
+        kill -15 "$c" 2>/dev/null
+    done
+}
 
 function interrupt_pclean()
 {
-    local accept_inter
+    trap - SIGINT SIGTERM
     echo " "
-    echo "detect ctrl+c interrupt,try to clean old useless processes..."
-    #print_result $folder $testname  | tee -a sim.log | tee -a $simlog_dir
-    ps -f | grep $USER | grep -v csh | cut -c 10-15 | xargs kill -15
-    
+    echo "interrupted - stopping this run's processes..."
+    kill_tree $$
+    # close result.txt: the "pass rate is:" line marks a finished invocation (ops_watch,
+    # conv-report, agents); an interrupted one is finished too
+    if [[ $RUN_STARTED == "TRUE" && -f ${sim_dir}/result.txt ]] && ! grep -q "^pass rate is:" ${sim_dir}/result.txt; then
+        local p=$(grep -c "PASS" ${sim_dir}/result.txt)
+        echo "pass rate is: $(( ${casecnt:-0} > 0 ? p * 100 / casecnt : 0 ))%. interrupted (${p}/${casecnt:-0} runs passed before the interrupt)" >> ${sim_dir}/result.txt
+    fi
+    exit 130
 }
 
 function print_Opts()
@@ -119,6 +135,8 @@ function usage()
     echo "    -cm                         :   Open code coverage sample switch"
     echo "    -fm  |--funccov             :   Open function coverage sample switch"
     echo "    -CC  |+c_compile_option     :   Add C inner compile option"
+    echo "    -timeout + seconds          :   Limit each compile/sim make (coreutils timeout); a sim run waits"
+    echo "                                    for its compile at most seconds+60 (default wait 7200 s)"
     # echo "    -fpga|                      :   Open fpga switch"
     echo "    -h   |--help                :   Show help information"
     echo "    -v   |--version             :   Show version information"
@@ -226,41 +244,36 @@ function print_result()
     fi
 }
 
+# Wait for the compile of this case (cstatus.log written by the compile run). Returns 0 when
+# simv is ready; 1 = compile failed (the compile run already logged it in result.txt), 2 = the
+# compile reported PASS but produced no simv, 3 = no compile result within the timeout.
 wait_file_timeout() {
     local tfile="$1"
     local timeout="$2"
     local interval="$3"
     local cstatus_file="$4"
     local elapsed=0
-    if [ -f $cstatus_file ];then
-        comp_status=$(cat $cstatus_file)
-    fi
-    while [ ! -f "$tfile" ] || [[ $comp_status != "PASS" ]]; do
-
-        # echo "cstatus_file: $cstatus_file"
-        # echo "comp_status: $comp_status"
- 
-        if [[ $comp_status == "FAIL" ]]; then
-            echo "COMPILE FAIL,Simulatin Failed!!!"
-            exit 1
-        elif [[ $comp_status == "SDF_ERROR" ]]; then
-            echo "SDF ERROR,Simulatin Failed!!!"
-            exit 1
-        # else
-        #     echo "waiting vcs compile ..."
+    local comp_status=""
+    while true; do
+        [ -f "$cstatus_file" ] && comp_status=$(cat "$cstatus_file")
+        if [[ $comp_status == "PASS" ]]; then
+            if [ -f "$tfile" ]; then
+                echo "generated $tfile file done,continus to run simv"
+                return 0
+            fi
+            echo "ERROR: compile reported PASS but $tfile is missing"
+            return 2
+        elif [[ $comp_status == "FAIL" || $comp_status == "SDF_ERROR" ]]; then
+            echo "COMPILE FAIL ($comp_status), simulation skipped"
+            return 1
         fi
-
-        sleep $interval
-        elapsed=$((elapsed + interval))        
         if [ $elapsed -ge "$timeout" ]; then
-            echo "wait compile to simv timeout!!"
-            exit 1
+            echo "ERROR: no compile result after ${timeout}s"
+            return 3
         fi
-        if [ -f $cstatus_file ];then
-        	comp_status=$(cat $cstatus_file)
-    	fi
+        sleep $interval
+        elapsed=$((elapsed + interval))
     done
-    echo "generated $tfile file done,continus to run simv"
 }
 
 ###
@@ -432,7 +445,16 @@ function buildUvmCase()
         make_option+=" cm_name=$folder"
         make_option+=" cm_dir=../$comp_dir/simv.vdb"
 
-        wait_file_timeout "$comp_dir/simv" "7200" "10" "$comp_dir/cstatus.log"   #Could be optimize
+        # bounded by -timeout (the compile itself runs under it) plus a margin; 7200 s without it
+        local wait_max=7200
+        [[ $OPTS_TIMEOUT =~ ^[0-9]+$ ]] && wait_max=$((OPTS_TIMEOUT + 60))
+        wait_file_timeout "$comp_dir/simv" "$wait_max" "10" "$comp_dir/cstatus.log"
+        case $? in
+            0) ;;
+            1) cd $wsim_dir_path; exit 1 ;;
+            2) echo "$testname			sim_setup_error" >> ${sim_dir}/result.txt; cd $wsim_dir_path; exit 1 ;;
+            *) echo "$testname			compile_timeout" >> ${sim_dir}/result.txt; cd $wsim_dir_path; exit 1 ;;
+        esac
         if [[ -n $OPTS_MODULE || -n $OPTS_REGRESSION_MODE ]]; then
             if [[ $make_define = *"REAL_CORE"* ]]; then
                 scene="REALCORE_"
@@ -577,33 +599,40 @@ function buildUvmCase()
         make_para="make $make_define $make_option"
         log 2 "running compile command: ${bsub_option} ${timeout_option} ${make_para} at `pwd`"
         ${bsub_option} ${timeout_option} ${make_para}
-        if [[ -f compile.log ]]; then
-            touch cstatus.log
-            if grep -q "^Error-\[.*\]" compile.log; then
-                #echo "COMPILE FAILED" | tee -a compile.log
-                echo "FAIL" > cstatus.log
-                echo "$testname			compile_error" >> ${sim_dir}/result.txt
-                cd $wsim_dir_path
-                exit 1
-            elif grep -q "SDF Error:" compile.log; then
-                #echo "SDF FAILED" | tee -a compile.log
-                echo "SDF_ERROR" > cstatus.log
-                echo "$testname			compile_error" >> ${sim_dir}/result.txt
-                cd $wsim_dir_path
-                exit 1
-            else
-                #echo "COMPILE SUCCESSED" | tee -a compile.log
-                echo "PASS" > cstatus.log
-            fi
+        local mrc=$?
+        # the compile verdict: make's exit code first, then the log. cstatus.log is written on
+        # every path - the sim runs of this case wait on it.
+        local creason=""
+        if [[ ! -f compile.log ]]; then
+            creason="compile_error"
+            log 1 "compile failed before vcs wrote compile.log (make exit $mrc) - see the wsim output above"
+        elif grep -qE "Failed to obtain license|Cannot find license file|Licensed number of users already reached|Unable to checkout|License checkout failed" compile.log; then
+            creason="license_error"
+            log 1 "VCS license error (compile.log) - an environment problem, not a test failure: check SNPSLMD_LICENSE_FILE / LM_LICENSE_FILE (docs/ops/eda_setup.md)"
+        elif [[ $mrc -eq 124 ]]; then
+            creason="compile_timeout"
+            log 1 "compile stopped by -timeout $OPTS_TIMEOUT"
+        elif grep -q "SDF Error:" compile.log; then
+            creason="sdf_error"
+        elif [[ $mrc -ne 0 ]] || grep -q "^Error-\[.*\]" compile.log; then
+            creason="compile_error"
         fi
+        if [[ -n $creason ]]; then
+            [[ $creason == "sdf_error" ]] && echo "SDF_ERROR" > cstatus.log || echo "FAIL" > cstatus.log
+            [[ $creason == "sdf_error" ]] && creason="compile_error"
+            echo "$testname			$creason" >> ${sim_dir}/result.txt
+            cd $wsim_dir_path
+            exit 1
+        fi
+        echo "PASS" > cstatus.log
 
     else
         make_para="make sim $make_define $make_option"
         log 2 "running sim command: ${bsub_option} ${timeout_option} ${make_para} at `pwd`"
         ${bsub_option} ${timeout_option} ${make_para}
+        local status=$?
 
         if [[ -f sim.log ]]; then
-            status=$?
             if [[ $status -eq 0 ]]; then
                 echo "simulation status exit code: $status" | tee -a sim.log
             fi
@@ -773,6 +802,7 @@ function parse_list()
 	casecnt=0
     touch ./result.txt
     touch ./fail_wave.txt
+    RUN_STARTED="TRUE"     # from here an interrupt closes result.txt
 
     exec 3<${outputfile}
 

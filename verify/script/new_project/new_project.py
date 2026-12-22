@@ -9,7 +9,7 @@ Subcommands (run from anywhere; --root selects the target verify/ dir):
   status   [--stage S]          every registered variable: answer / deferred / pending
   set id=value ... [--defer id] [--from answers.json]   record answers (validated)
   apply    [--stage S] [--dry-run]   write the answers into their target files (idempotent)
-  check    [--stage S] [--markdown] [--lint [--top T] [--define N[=V]]]   readiness report
+  check    [--stage S] [--markdown] [--lint [--top T] [--define N[=V]]] [--probe-license]   readiness report
   audit    [--markdown]         framework self-audit (run in the framework repo)
   resync   [--dry-run] [--delete F] [--base SHA]   pull this framework's HEAD into the
                                 project at --root (3-way per carried file, conflicts -> .fw-new)
@@ -30,6 +30,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -701,9 +702,11 @@ def _home_rel(path):
 
 
 def shell_setup_lines(shell, entries):
-    """rc lines for the entries: [('env', NAME, VALUE), ('source', '', FILE), ('path', '', DIR)].
-    csh/tcsh: setenv + the suite bin/ on path (the OSS CAD Suite `environment` is a POSIX-sh
-    script and cannot be sourced from csh); bash/zsh: export + source."""
+    """rc lines for the entries: [('env', NAME, VALUE), ('source', '', FILE), ('path', '', DIR),
+    ('site', INIT, MODULES)]. csh/tcsh: setenv + the suite bin/ on path (the OSS CAD Suite
+    `environment` is a POSIX-sh script and cannot be sourced from csh); bash/zsh: export + source.
+    'site' is the site EDA environment: its init script (sourced only when present) followed by
+    `module load <MODULES>`, written as one if-block (one rc element)."""
     out = ["", SHELL_TAG]
     for kind, a, b in entries:
         if kind == "env":
@@ -712,6 +715,14 @@ def shell_setup_lines(shell, entries):
             out.append('source "%s"' % b)
         elif kind == "path":
             out.append('set path = ( "%s" $path )' % b if shell == "csh" else 'export PATH="%s:$PATH"' % b)
+        elif kind == "site":
+            load = ("    module load %s" % " ".join(b)) if b else ""
+            if a and shell == "csh":
+                out.append("\n".join(x for x in ('if ( -f "%s" ) then' % a, '    source "%s"' % a, load, "endif") if x))
+            elif a:
+                out.append("\n".join(x for x in ('if [ -f "%s" ]; then' % a, '    source "%s"' % a, load, "fi") if x))
+            elif load:
+                out.append(load.strip())
     return out
 
 
@@ -720,6 +731,11 @@ def _rc_line_present(line, existing):
     variable set (comments do not count), or a source/path line carrying the same quoted path.
     A substring inside an unrelated line does not count - a hand-written tool line containing
     /project/eda is not an existing EDA_ROOT setting."""
+    if line.startswith("if ") and "\n" in line:   # site block: present when its init is sourced
+        line = next(l.strip() for l in line.split("\n") if l.strip().startswith("source "))
+    if line.startswith("module load "):
+        want = set(line.split()[2:])
+        return any(want <= set(el.split()[2:]) for el in existing.splitlines() if el.strip().startswith("module load "))
     qs = re.findall(r'"([^"]*)"', line)
     if line.startswith("source ") and qs:
         return any(el.lstrip().startswith("source ") and qs[0] in re.findall(r'"([^"]*)"', el)
@@ -774,7 +790,8 @@ def write_shell_setup(entries, shell_override, doit, replace=False):
     kind = "csh" if ("csh" in shell or "tcsh" in shell or not shell or
                      ("bash" not in shell and "zsh" not in shell)) else "bash"
     rc = os.path.expanduser("~/.cshrc" if kind == "csh" else "~/.bashrc")
-    lines = shell_setup_lines(kind, [(k, a, _home_rel(v)) for k, a, v in entries])
+    lines = shell_setup_lines(kind, [(k, _home_rel(a) if k == "site" and a else a,
+                                      v if k == "site" else _home_rel(v)) for k, a, v in entries])
     existing = read_text(rc)[0] if os.path.isfile(rc) else ""
     # the EDA root the comparison expands: the value being written, else the rc's, else the shell's
     eda = (next((v for k, a, v in entries if k == "env" and a == "EDA_ROOT"), None)
@@ -814,13 +831,13 @@ def write_shell_setup(entries, shell_override, doit, replace=False):
 
 
 # ------------------------------------------------------------- oEDA toolchain
-# Recommended versions: docs/ops/oeda_local_setup.md "Recommended toolchain" (single home).
+# Recommended versions: docs/ops/eda_setup.md "Recommended toolchain" (single home).
 VERILATOR_RECOMMENDED = (5, 54)
 VERILATOR_GUESS = ("~/tools/oss-cad-suite/bin/verilator", "/opt/oss-cad-suite/bin/verilator",
                    "/tools/oss-cad-suite/bin/verilator", "/usr/local/oss-cad-suite/bin/verilator")
 UVM_GUESS = ("~/tools/uvm-1.2", "/opt/uvm-1.2", "/tools/uvm-1.2", "/usr/local/uvm-1.2")
 VENDOR_HINTS = ("synopsys", "/vcs", "questa", "mentor", "xcelium", "cadence", "/etc/uvm")
-TOOLCHAIN_IDS = ("verilator", "uvm_home", "lz4", "wave_viewer", "vcs", "verdi")   # P2 ids reported by toolchain_findings()
+TOOLCHAIN_IDS = ("verilator", "uvm_home", "lz4", "wave_viewer", "vcs", "verdi_home")   # P2 ids reported by toolchain_findings()
 WAVE_VIEWERS = ("surfer", "gtkwave")
 
 
@@ -1100,7 +1117,34 @@ def link_probe(libs, cxxflags="", ldflags=""):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def toolchain_findings(root=None):
+LICENSE_ERR_RE = re.compile(r"Failed to obtain license|Cannot find license file|Licensed number of users already "
+                            r"reached|Unable to checkout|License checkout failed", re.I)
+LICENSE_VARS = ("SNPSLMD_LICENSE_FILE", "LM_LICENSE_FILE")
+
+
+def probe_vcs_license(vcs):
+    """Compile + run a one-line module with vcs (no -licqueue: fail fast). -> (level, message)."""
+    d = tempfile.mkdtemp(prefix="np_vcs_probe_")
+    try:
+        with open(os.path.join(d, "t.sv"), "w") as f:
+            f.write('module t; initial begin $display("NP_PROBE_OK"); $finish; end endmodule\n')
+        rc, out = _run([vcs, "-full64", "-sverilog", "t.sv", "-l", "comp.log"], timeout=600, cwd=d)
+        if LICENSE_ERR_RE.search(out or ""):
+            return ("FAIL", "probe: VCS compile license not obtained (%s)" % LICENSE_ERR_RE.search(out).group(0))
+        if rc != 0 or not os.path.isfile(os.path.join(d, "simv")):
+            first = next((l for l in (out or "").splitlines() if "rror" in l), "exit %d" % rc)
+            return ("FAIL", "probe: VCS compile failed, not a license message - %s" % first.strip()[:120])
+        rc, out = _run(["./simv", "-l", "sim.log"], timeout=300, cwd=d)
+        if LICENSE_ERR_RE.search(out or ""):
+            return ("FAIL", "probe: compiled, but the VCS runtime license was not obtained (%s)" % LICENSE_ERR_RE.search(out).group(0))
+        if "NP_PROBE_OK" in (out or ""):
+            return ("READY", "probe: VCS compile + run OK (licenses obtained)")
+        return ("FAIL", "probe: simv exit %d without the probe output" % rc)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def toolchain_findings(root=None, probe_license=False):
     """{id: (level, detail)} for the TOOLCHAIN_IDS plus the machine prerequisites
     (lsf / shell_tools / git) - /new-project P2 and check. root = the project verify/
     whose flow_env.sh holds WSIM_LSF_ENABLE."""
@@ -1111,7 +1155,7 @@ def toolchain_findings(root=None):
         if os.path.isfile(fe):
             lsf_on = _sh_get(read_text(fe)[0], "WSIM_LSF_ENABLE") == "TRUE"
     rec = "%d.%03d" % VERILATOR_RECOMMENDED
-    doc = "docs/ops/oeda_local_setup.md"
+    doc = "docs/ops/eda_setup.md"
     out = {}
     v = verilator_info()
     if not v:
@@ -1218,8 +1262,24 @@ def toolchain_findings(root=None):
     vc = _vcs_info()
     if vc:
         ver = _vcs_version(vc["path"])
-        where = "on PATH" if vc["on_path"] else "%s - not on this session's PATH; add its bin (or the synopsys environment) to use it" % vc["path"]
-        out["vcs"] = ("READY", "vcs%s (%s)" % ((" - " + ver) if ver else "", where))
+        if vc["on_path"]:
+            out["vcs"] = ("READY", "vcs%s (on PATH)" % ((" - " + ver) if ver else ""))
+        else:   # wsim runs vcs through make from PATH: found elsewhere is not usable yet
+            out["vcs"] = ("WARN", "vcs%s found at %s but not on this session's PATH - wsim cannot run it; add its bin "
+                          "(or the site init / module load: shell-setup --site-init/--module) to the rc"
+                          % ((" - " + ver) if ver else "", vc["path"]))
+        # license: only whether it is configured (values are never printed); --probe-license tries it
+        lv = [v for v in LICENSE_VARS if os.environ.get(v)]
+        if probe_license:
+            out["vcs_license"] = probe_vcs_license(vc["path"])
+        elif lv:
+            out["vcs_license"] = ("READY", "%s set (value not shown) - `check --probe-license` compiles and runs a "
+                                  "one-line module to confirm both licenses" % "/".join(lv))
+        else:
+            out["vcs_license"] = ("WARN", "neither %s is set in this session - VCS compiles then fail with 'Cannot find "
+                                  "license file' unless the site environment sets them; put them (or the site init) in "
+                                  "the rc, restart Claude Code, confirm with `check --probe-license` (docs/ops/eda_setup.md)"
+                                  % " nor ".join(LICENSE_VARS))
     else:
         out["vcs"] = ("WARN", "vcs not found (PATH, $VCS_HOME, installs next to Verilator or Verdi) - the VCS flow then runs as "
                       "a command list for the user (debug_agent)")
@@ -1240,15 +1300,16 @@ def toolchain_findings(root=None):
     out["git"] = ("READY", g) if g else ("WARN", "git not on PATH - bootstrap, /new-project sync and the deploy diffing need it")
     vd = _verdi_info()
     if vd:
-        if vd["pli_ok"]:
-            out["verdi"] = ("READY", "Verdi (%s%s)%s - -fsdb dumps novas.fsdb through its VCS PLI, -gui opens it" %
-                            (vd["path"], " on PATH" if vd["on_path"] else ", via $VERDI_HOME/its install dir",
-                             " (add its bin to PATH for -gui)" if not vd["on_path"] else ""))
+        if vd["pli_ok"] and vd["on_path"]:
+            out["verdi_home"] = ("READY", "Verdi (%s on PATH) - -fsdb dumps novas.fsdb through its VCS PLI, -gui opens it" % vd["path"])
+        elif vd["pli_ok"]:
+            out["verdi_home"] = ("WARN", "Verdi found via $VERDI_HOME/its install dir (%s) but not on PATH - -fsdb dumps work "
+                            "(VCS PLI), -gui and opening waves do not; add its bin (or the module load) to the rc" % vd["path"])
         else:
-            out["verdi"] = ("WARN", "Verdi found (%s) but its VCS PLI %s/share/PLI/VCS/linux64/ (novas.tab, pli.a) is "
+            out["verdi_home"] = ("WARN", "Verdi found (%s) but its VCS PLI %s/share/PLI/VCS/linux64/ (novas.tab, pli.a) is "
                             "missing - -fsdb runs fail at compile time; check the installation" % (vd["path"], vd["home"]))
     else:
-        out["verdi"] = ("WARN", "Verdi not found (PATH, $VERDI_HOME, installs next to Verilator) - -fsdb waveform dump "
+        out["verdi_home"] = ("WARN", "Verdi not found (PATH, $VERDI_HOME, installs next to Verilator) - -fsdb waveform dump "
                         "and -gui need it; plain VCS runs work without it")
     return out
 
@@ -1588,7 +1649,7 @@ def _lint(root, a, top, defines=()):
     return [("FAIL", "lint", e[:160]) for e in errs[:10]] or [("FAIL", "lint", "verilator exit %d" % rc)]
 
 
-def cmd_check(root, stage, markdown, lint, top, defines=()):
+def cmd_check(root, stage, markdown, lint, top, defines=(), probe_license=False):
     reg = registry()
     a = load_answers(root)
     repo = repo_of(root)
@@ -1598,7 +1659,7 @@ def cmd_check(root, stage, markdown, lint, top, defines=()):
     for v in stage_vars(reg, stage):
         i = v["id"]
         if v["kind"] == "detect_only" and i in TOOLCHAIN_IDS:
-            tc = tc or toolchain_findings(root)
+            tc = tc or toolchain_findings(root, probe_license)
             res.append((tc[i][0], i, tc[i][1]))
             continue
         if v["kind"] == "detect_only":
@@ -1640,7 +1701,7 @@ def cmd_check(root, stage, markdown, lint, top, defines=()):
         res.append(("READY", i, str(ans[i])[:80]))
 
     if stage in (None, "all", "project"):
-        tc = tc or toolchain_findings(root)
+        tc = tc or toolchain_findings(root, probe_license)
         for k in sorted(k for k in tc if k not in TOOLCHAIN_IDS):
             res.append((tc[k][0], k, tc[k][1]))
         dr = ans.get("design_root")
@@ -1907,7 +1968,7 @@ def _doc_map_globs(ops_text):
 
 
 # carried files whose named section is project state: (repo path, heading, placeholder marker)
-CARRIED_PLACEHOLDERS = (("verify/docs/ops/oeda_local_setup.md", "## This machine", "To be filled in"),)
+CARRIED_PLACEHOLDERS = (("verify/docs/ops/eda_setup.md", "## This machine", "To be filled in"),)
 
 
 def audit(repo):
@@ -2728,6 +2789,7 @@ def main():
     c.add_argument("--markdown", action="store_true")
     c.add_argument("--lint", action="store_true", help="verilator --lint-only of the design file lists (verification stage)")
     c.add_argument("--top", help="top module for --lint (default: rtl_tops answer)")
+    c.add_argument("--probe-license", action="store_true", help="project stage: compile + run a one-line module with vcs to confirm the compile and runtime licenses")
     c.add_argument("--define", action="append", default=[], metavar="NAME[=VAL]",
                    help="extra +define+ for --lint (repeatable), e.g. a target switch the scan listed")
     au = sub.add_parser("audit", help="framework self-audit (run in the framework repo before committing framework changes)")
@@ -2743,6 +2805,8 @@ def main():
     sh.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="variable to set (repeatable)")
     sh.add_argument("--source", action="append", default=[], metavar="FILE", help="environment script to source (bash rc only; the OSS CAD Suite environment is POSIX sh)")
     sh.add_argument("--path", action="append", default=[], metavar="DIR", help="directory to prepend to PATH (repeatable)")
+    sh.add_argument("--site-init", metavar="FILE", help="site EDA init script (init.csh for csh, the .sh one for bash), sourced when present")
+    sh.add_argument("--module", action="append", default=[], metavar="NAME", help="environment module to load after --site-init (repeatable, e.g. vcs/<ver>)")
     sh.add_argument("--shell", choices=("csh", "bash"), help="override the shell detected from $SHELL (unknown shells default to csh)")
     sh.add_argument("--replace", action="store_true", help="rewrite in place a variable the rc already sets to a different value (rc copied to <rc>.bak first)")
     sh.add_argument("--doit", action="store_true", help="write (default: print what would be added)")
@@ -2764,7 +2828,7 @@ def main():
     elif args.cmd == "apply":
         cmd_apply(root, args.stage, args.dry_run, args.force)
     elif args.cmd == "check":
-        cmd_check(root, args.stage, args.markdown, args.lint, args.top, args.define)
+        cmd_check(root, args.stage, args.markdown, args.lint, args.top, args.define, args.probe_license)
     elif args.cmd == "audit":
         cmd_audit(args.markdown)
     elif args.cmd == "resync":
@@ -2772,6 +2836,8 @@ def main():
     elif args.cmd == "shell-setup":
         entries = [("env",) + tuple(e.split("=", 1)) for e in args.env]
         entries += [("source", "", e) for e in args.source] + [("path", "", e) for e in args.path]
+        if args.site_init or args.module:
+            entries.append(("site", args.site_init or "", args.module))
         rc, add, skipped, replaced = write_shell_setup(entries, args.shell, args.doit, args.replace)
         print("shell rc: %s%s" % (rc, " - %d line(s) added, %d replaced" % (len(add), len(replaced))
                                   if args.doit and (add or replaced) else " - DRY RUN, rerun with --doit to write"))

@@ -87,7 +87,7 @@ def main():
     run("sub: source list rtl_file_lst.f mode=auto", "deny", "Edit", W(os.path.join(V, "tb_top", "filelist", "rtl_file_lst.f")), True, "auto")
     run("sub: arch_memory mode=auto", "allow", "Edit", W(os.path.join(V, "docs", "memory", "arch_memory.md")), True, "auto")
     run("sub: docs/ops runbook", "ask", "Edit", W(os.path.join(V, "docs", "ops", "multi_agent_ops.md")), True, "default")
-    run("sub: docs/ops mode=auto", "deny", "Edit", W(os.path.join(V, "docs", "ops", "oeda_local_setup.md")), True, "auto")
+    run("sub: docs/ops mode=auto", "deny", "Edit", W(os.path.join(V, "docs", "ops", "eda_setup.md")), True, "auto")
     run("sub: docs/features mode=auto", "allow", "Write", W(os.path.join(V, "docs", "features", "x", "x_features.md")), True, "auto")
     run("sub: deliver_bridge mode=auto", "allow", "Write", W(os.path.join(R, "deliver_bridge", "r.md")), True, "auto")
     run("main: edit script/ mode=auto", "allow", "Edit", W(s), False, "auto")

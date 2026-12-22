@@ -27,7 +27,7 @@ This page is the map. The rules themselves live in `CLAUDE.md` (commands, genera
 | bash | `wsim`, `wsim_oeda`, `file_manage.sh` |
 | Claude Code, **started from `verify/`** | multi-agent flow (hooks, agents, skills live in `verify/.claude/`) |
 
-- Older Verilator releases or a simulator-bundled UVM still run, with known incompatibilities: `/new-project` (P2) and `new_project.py check --stage project` report what this machine has, and `wsim_oeda` warns on every run. Setup and the reasons: `docs/ops/oeda_local_setup.md`.
+- Older Verilator releases or a simulator-bundled UVM still run, with known incompatibilities: `/new-project` (P2) and `new_project.py check --stage project` report what this machine has, and `wsim_oeda` warns on every run. Setup and the reasons: `docs/ops/eda_setup.md`.
 - **csh/tcsh users:** the flow scripts are bash and do not see variables set only in `~/.cshrc` — export `UVM_HOME` and source the OSS CAD Suite `environment` where bash sees them (`~/.bashrc` / `~/.profile`).
 
 ## 2. Layout
@@ -204,7 +204,7 @@ flowchart LR
 | Commands, generation, conventions | `CLAUDE.md` |
 | Current modules, open gaps | `docs/memory/arch_memory.md` (§0, §2) |
 | Framework maintenance rules | `.claude/rules/maintenance.md` (R1–R9) |
-| oEDA machine setup, recommended toolchain | `docs/ops/oeda_local_setup.md` |
+| Machine setup (oEDA toolchain, VCS/Verdi licenses and site environment) | `docs/ops/eda_setup.md` |
 | A module's DUT facts and quirks | `docs/modules/<mod>.md` |
 | Framework change history | `docs/memory/fw_env_memory.md` |
 | Campaign reports | `docs/reports/` |
@@ -214,7 +214,7 @@ flowchart LR
 | Symptom | Fix |
 |---|---|
 | `register table not found` | set it in `/new-verification` (register-table step); RAL cases need it |
-| `WARNING: Verilator x.y is older than the recommended 5.054` | install a recent OSS CAD Suite; until then isolate each incompatible form with `OPEN_EDA` (`docs/ops/oeda_local_setup.md`) |
+| `WARNING: Verilator x.y is older than the recommended 5.054` | install a recent OSS CAD Suite; until then isolate each incompatible form with `OPEN_EDA` (`docs/ops/eda_setup.md`) |
 | `WARNING: <dir> is not UVM-1.2` / UVM parse errors on Verilator | point `UVM_HOME` at an Accellera UVM-1.2 tree, not a simulator-bundled one |
 | Verilator syntax error at `uvm_config_db #(<pkg>::<type>)::get/set`, or a function without a return type | an older module generated before the fix: isolate it like the current templates do (class-scope `typedef` / `function void` under `` `ifdef OPEN_EDA ``) |
 | oEDA keeps running old code after an edit | redeploy (`file_manage.sh`) — the current `wsim_oeda` rebuilds on source changes; to force a rebuild delete `sim/oeda_build/` |

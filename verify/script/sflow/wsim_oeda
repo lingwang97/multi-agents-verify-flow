@@ -159,18 +159,18 @@ command -v python3   >/dev/null || die "python3 not found"
 [ -f "$UVM_HOME/src/uvm_pkg.sv" ] || die "UVM library not found at $UVM_HOME (export UVM_HOME=...)"
 (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3) )) || die "bash >= 4.3 required (wait -n)"
 
-# Recommended toolchain (verify/docs/ops/oeda_local_setup.md): Verilator >= 5.054 and
+# Recommended toolchain (verify/docs/ops/eda_setup.md): Verilator >= 5.054 and
 # Accellera UVM-1.2. Other versions still run; the warning points at known incompatibilities.
 vl_ver=$(verilator --version 2>/dev/null | sed -n 's/^Verilator \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
 if [ -n "$vl_ver" ]; then
     read -r vl_maj vl_min <<< "$vl_ver"
     if (( vl_maj < 5 || (vl_maj == 5 && 10#$vl_min < 54) )); then
-        echo "****$me****: WARNING: Verilator $vl_maj.$vl_min is older than the recommended 5.054 - older releases reject some UVM/SV forms (see verify/docs/ops/oeda_local_setup.md)"
+        echo "****$me****: WARNING: Verilator $vl_maj.$vl_min is older than the recommended 5.054 - older releases reject some UVM/SV forms (see verify/docs/ops/eda_setup.md)"
     fi
 fi
 uvm_ver_file="$UVM_HOME/src/macros/uvm_version_defines.svh"
 if ! { grep -qs '^`define UVM_MAJOR_REV 1' "$uvm_ver_file" && grep -qs '^`define UVM_MINOR_REV 2' "$uvm_ver_file"; }; then
-    echo "****$me****: WARNING: $UVM_HOME is not UVM-1.2 - the framework targets Accellera UVM-1.2 (see verify/docs/ops/oeda_local_setup.md)"
+    echo "****$me****: WARNING: $UVM_HOME is not UVM-1.2 - the framework targets Accellera UVM-1.2 (see verify/docs/ops/eda_setup.md)"
 fi
 command -v flock >/dev/null || echo "****$me****: WARNING: flock not found - concurrent wsim_oeda runs sharing a build are not serialized"
 
@@ -382,7 +382,7 @@ function compile() {
         if grep -qE -- "-llz4|-lz([^a-z0-9]|$)|lz4\.h|zlib\.h|undefined reference to .?(LZ4_|deflate|inflate)" "$BUILD_DIR/compile.log"; then
             echo "****$me****: HINT: FST waveform tracing needs the lz4 and zlib development libraries - install"
             echo "****$me****:       liblz4-dev + zlib1g-dev (Debian/Ubuntu) or lz4-devel + zlib-devel (RHEL/Rocky),"
-            echo "****$me****:       or rerun with -nowave (verify/docs/ops/oeda_local_setup.md)"
+            echo "****$me****:       or rerun with -nowave (verify/docs/ops/eda_setup.md)"
             if [ -e /usr/include/lz4.h ] || [ -e /usr/include/x86_64-linux-gnu/lz4.h ]; then
                 echo "****$me****:       they ARE installed: your C++ compiler likely has its own sysroot (conda/pip compiler)"
                 echo "****$me****:       and skips /usr/include - export WSIM_OEDA_CXXFLAGS=-I/usr/include and"

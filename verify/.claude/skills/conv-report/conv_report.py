@@ -21,7 +21,8 @@ Where the results come from:
         case keys of verify/json/case/*.json. The newest invocation that ran a
         case wins.
 A case's status over its iterations: PASS only when every iteration passed,
-otherwise the first non-PASS status (FAIL, compile_error, sim_setup_error).
+otherwise the first non-PASS status (FAIL, compile_error, license_error,
+compile_timeout, sim_setup_error).
 
 Read-only. Exit 0 always (a report, not a checker).
 """

@@ -9,7 +9,7 @@ UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly g
 
 ## Commands
 
-VCS flow — the golden reference (Linux host with VCS/Verdi; LSF dispatch optional). Run from the repo-root `sim/` (sibling of `verify/`; `wsim` and `project_name` are deployed there by `file_manage.sh`):
+VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a license - machine setup: `docs/ops/eda_setup.md`; LSF dispatch optional). Run from the repo-root `sim/` (sibling of `verify/`; `wsim` and `project_name` are deployed there by `file_manage.sh`):
 
 ```bash
 ./wsim -c <case> -uvm                    # run one test case (-uvm is accepted but a no-op)
@@ -28,7 +28,7 @@ VCS flow — the golden reference (Linux host with VCS/Verdi; LSF dispatch optio
 
 ## Open-source EDA flow (oEDA: `wsim_oeda`, Verilator)
 
-Local fast-iteration flow, run natively on Linux: Verilator (>= 5.054; OSS CAD Suite or a standalone install) + UVM-1.2 + FST waves + `verilator_coverage`. Machine setup: `docs/ops/oeda_local_setup.md`.
+Local fast-iteration flow, run natively on Linux: Verilator (>= 5.054; OSS CAD Suite or a standalone install) + UVM-1.2 + FST waves + `verilator_coverage`. Machine setup: `docs/ops/eda_setup.md`.
 
 ```bash
 # from the repo-root sim/
