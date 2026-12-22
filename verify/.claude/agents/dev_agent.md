@@ -1,6 +1,6 @@
 ---
 name: dev_agent
-description: Use to develop verification for ONE module: decompose feature points (after user-confirmed feature list), develop UVC components, test cases, sequences and function coverage; assesses whether a reference model is needed and plans its development for user approval. Multiple instances run in parallel, one per module. Auto-scheduled by the leader.
+description: "Use to develop verification for ONE module: decompose feature points (after user-confirmed feature list), develop UVC components, test cases, sequences and function coverage; assesses whether a reference model is needed and plans its development for user approval. Multiple instances run in parallel, one per module. Auto-scheduled by the leader."
 tools: Read, Glob, Grep, Edit, Write, Bash, Skill
 model: sonnet
 ---

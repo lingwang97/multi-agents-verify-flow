@@ -2026,6 +2026,31 @@ def audit(repo):
                 if hit:
                     res.append(("FAIL", "python3.6", "%s:%d uses %s - Python 3.7+ only; carried scripts stay "
                                 "3.6-compatible (stdout/stderr=PIPE + universal_newlines)" % (f, n, hit.group(0).strip())))
+    # interpreter names: Linux hosts may have no `python` - a hook started as `python` fails to start,
+    # which Claude Code treats as a non-blocking error (the guard silently allows everything)
+    for f in carried:
+        p = os.path.join(repo, f)
+        if f.endswith(".py"):
+            first = read_text(p)[0].split("\n", 1)[0].strip()
+            if re.match(r"#!\s*/usr/bin/env\s+python\s*$", first):
+                res.append(("FAIL", "python3", "%s:1 shebang names `python` - use `#!/usr/bin/env python3`" % f))
+        elif f.endswith("settings.json"):
+            try:
+                hooks = json.loads(read_text(p)[0]).get("hooks", {})
+            except ValueError:
+                continue
+            cmds = [h.get("command", "") for ev in hooks.values() for g in ev for h in g.get("hooks", [])]
+            for c in cmds:
+                if re.match(r"\s*python\s", c):
+                    res.append(("FAIL", "python3", "%s: hook command starts with `python` - use `python3` (%s)" % (f, c[:70])))
+        elif f.endswith(".md") and ("/.claude/agents/" in "/" + f or f.endswith("/SKILL.md")):
+            m = re.match(r"---\n(.*?)\n---", read_text(p)[0], re.S)
+            for ln in (m.group(1).split("\n") if m else []):
+                k, _, v = ln.partition(":")
+                v = v.strip()
+                if v and v[0] not in "\"'[{|>" and (": " in v or " #" in v):
+                    res.append(("FAIL", "frontmatter", "%s: `%s` value holds ': ' or ' #' unquoted - strict YAML readers "
+                                "fail; wrap the value in double quotes" % (f, k.strip())))
     # names a function reads but nothing defines (a NameError on a path nobody ran yet)
     for f in files:
         if f.startswith("verify/") and f.endswith(".py"):

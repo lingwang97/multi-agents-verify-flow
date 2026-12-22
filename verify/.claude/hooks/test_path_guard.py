@@ -1,7 +1,7 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 """Regression matrix for path_guard.py - run after every edit of the hook:
 
-    python .claude/hooks/test_path_guard.py
+    python3 .claude/hooks/test_path_guard.py
 
 A syntax error in the hook makes Claude Code treat it as a non-blocking
 error, i.e. every guard silently fails open; this script reports CRASH.

@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 """PreToolUse guard for the multi-agent verification flow (2026-11-17).
 
 Enforces the rules from docs/ops/multi_agent_ops.md §1/§6:
