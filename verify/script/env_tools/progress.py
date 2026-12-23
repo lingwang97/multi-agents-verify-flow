@@ -14,7 +14,7 @@ Sources: script/uvm_env_config_template.json, json/case/*.json,
 docs/features/<mod>/ (feature list, PROGRESS.md), docs/memory/dev|debug/<mod>.md,
 docs/memory/leader_taskboard.md, docs/review/, uvc/<mod>/, seq/, test/ and the
 wsim / wsim_oeda invocation dirs under sim/ (result.txt, sim.log, coverage.dat;
-a urg text report `dashboard.txt` inside a VCS invocation dir when one was written),
+the urg text report `cov_<design>/urgReport/dashboard.txt` of a VCS -cm regression),
 sim/progress/activity.jsonl (what each sub-agent does now - written by the
 .claude/hooks/activity_log.py hook when it is registered) and
 sim/progress/history.jsonl (one line per changed snapshot, for the trends).
@@ -575,9 +575,17 @@ def load_activity(now, names, case_mod):
     return out
 
 
-def urg_dashboard(inv_dir):
-    """coverage of a urg text report inside a VCS invocation dir: {'line': 92, 'group': 40, ...} or None"""
-    hits = glob.glob(os.path.join(inv_dir, '**', 'dashboard.txt'), recursive=True)
+def urg_dashboard(inv_dir, name, target):
+    """coverage of a urg text report inside a VCS invocation dir: {'line': 92, 'group': 40, ...} or None
+
+    wsim -cm merges per compiled design into cov_<design>/urgReport/: the module's own one is
+    taken; the system-level one (cov_top) only when the run was started for this module.
+    """
+    hits = glob.glob(os.path.join(inv_dir, 'cov_%s' % name, 'urgReport', 'dashboard.txt'))
+    if not hits:
+        hits = [h for h in glob.glob(os.path.join(inv_dir, '**', 'dashboard.txt'), recursive=True)
+                if not os.path.relpath(h, inv_dir).startswith('cov_')
+                or (target == name and os.path.relpath(h, inv_dir).startswith('cov_top' + os.sep))]
     if not hits:
         return None
     lines = read(max(hits, key=mtime)).splitlines()
@@ -775,7 +783,7 @@ def collect(active_min=15):
             cov['src'] = rel(inv['dir'])
         cov['vcs'], cov['vcs_src'] = None, '-'
         for inv in reversed([i for i in mine if i['flow'] == 'VCS']):
-            u_cov = urg_dashboard(inv['dir'])
+            u_cov = urg_dashboard(inv['dir'], name, inv['target'])
             if u_cov:
                 cov['vcs'], cov['vcs_src'] = u_cov, rel(inv['dir'])
                 break

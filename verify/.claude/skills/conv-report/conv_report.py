@@ -11,11 +11,11 @@ Usage (from anywhere; paths resolved relative to this script):
 
 Where the results come from:
   oEDA  sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/result.txt - one dir
-        per wsim_oeda invocation (-tag / -nopostfix change the suffix), its
+        per wsim_oeda invocation (-tag adds a name, -nopostfix drops the timestamp), its
         lines name every case the invocation ran. The newest invocation that
         ran a case wins.
   VCS   sim/uvm_scratch_<case|mod|group>_<timestamp>_..._<level>/result.txt (one
-        dir per wsim invocation; -tag / -nopostfix change the suffix). Its lines
+        dir per wsim invocation; -tag / -nopostfix as above). Its lines
         name a run "<case>_<prefix>_iter<N>" (prefix: empty for -c, the module
         for -m, the group for -smoke/-stage*/-full) and are mapped back to the
         case keys of verify/json/case/*.json. The newest invocation that ran a

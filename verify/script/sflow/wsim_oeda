@@ -14,8 +14,8 @@
 ##
 ## One scratch dir per invocation, named after the target like ./wsim:
 ##
-##   sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/   (-tag <t> replaces the
-##   timestamp; -nopostfix drops it - a rerun of a fixed dir starts clean)
+##   sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/   (-tag <t> appends _<t>;
+##   -nopostfix drops the timestamp - a rerun of a fixed dir starts clean)
 ##
 ##     comp_<case>/        this case's build artifacts: build -> sim/oeda_build
 ##                         symlink, build_dir text pointer
@@ -85,8 +85,8 @@ function usage() {
     echo "    -j + N                    : Parallel simulations (default 2; builds run one at a time)"
     echo "    -wave | -nowave           : FST dump on/off (default: on for -c, off for -m/groups)"
     echo "    -covrpt                   : verilator_coverage annotated report (per case; merged for -m/groups)"
-    echo "    -tag + name               : Invocation dir uvm_scratch_oeda_<target>_<name> instead of a timestamp (fixed; rerun starts clean)"
-    echo "    -nopostfix                : Drop the timestamp: uvm_scratch_oeda_<target> (fixed; rerun starts clean)"
+    echo "    -tag + name               : Add a name to the invocation dir: uvm_scratch_oeda_<target>_<timestamp>_<name>"
+    echo "    -nopostfix                : Drop the timestamp: uvm_scratch_oeda_<target>[_<name>] (fixed; rerun starts clean)"
     echo "    +NAME[=value]             : runtime plusarg passed to simv (repeatable; wins over the case JSON plusargs)"
     echo "    -h  |--help               : Show help information"
     echo "    -v  |--version            : Show version information"
@@ -130,22 +130,18 @@ else
 fi
 [[ "$OPTS_JOBS" =~ ^[1-9][0-9]*$ ]] || die "-j needs a positive integer, got '$OPTS_JOBS'"
 [ -z "$OPTS_SEED_VALUE" ] || [[ "$OPTS_SEED_VALUE" =~ ^[0-9]+$ ]] || die "-seed needs a number, got '$OPTS_SEED_VALUE'"
-[ "$OPTS_TAG_GIVEN" == "0" ] || [ -n "$OPTS_TAG" ] || die "-tag needs a name"
+[ "$OPTS_TAG_GIVEN" == "0" ] || [[ "$OPTS_TAG" =~ ^[A-Za-z0-9._-]+$ ]] || die "-tag '$OPTS_TAG': expected a name of letters, digits, '.', '_' or '-'"
 if [ -z "$OPTS_DUMPWAVE" ]; then
     if [ "$RUN_MODE" == "case" ]; then OPTS_DUMPWAVE="TRUE"; else OPTS_DUMPWAVE="FALSE"; fi
 fi
 
 # One scratch dir per invocation, named after the target like ./wsim. A fixed
-# name (-tag / -nopostfix) is wiped before the run: its result.txt describes
+# name (-nopostfix, with or without -tag) is wiped before the run: its result.txt describes
 # this run only.
 time=$(date +"%Y_%m_%d_%H_%M_%S")
-if [ -n "$OPTS_TAG" ]; then
-    INV_DIR="$wsim_dir_path/uvm_scratch_oeda_${RUN_NAME}_${OPTS_TAG}"
-elif [ "$OPTS_TIME_POSTFIX" == "TRUE" ]; then
-    INV_DIR="$wsim_dir_path/uvm_scratch_oeda_${RUN_NAME}_${time}"
-else
-    INV_DIR="$wsim_dir_path/uvm_scratch_oeda_${RUN_NAME}"
-fi
+INV_DIR="$wsim_dir_path/uvm_scratch_oeda_${RUN_NAME}"
+[ "$OPTS_TIME_POSTFIX" == "TRUE" ] && INV_DIR+="_${time}"
+[ -n "$OPTS_TAG" ] && INV_DIR+="_${OPTS_TAG}"
 
 command -v verilator >/dev/null || die "verilator not on PATH - source your Verilator environment (e.g. the OSS CAD Suite environment) first"
 command -v python3   >/dev/null || die "python3 not found"

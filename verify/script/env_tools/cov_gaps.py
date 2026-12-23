@@ -15,7 +15,7 @@ Counts of all runs are summed - a point is a hole only when no run hit it.
 
 Usage (from verify/):
   python3 script/env_tools/cov_gaps.py -t <mod|case|group>     # newest -covrpt invocation of that target
-  python3 script/env_tools/cov_gaps.py -d <invocation dir>     # a given invocation dir (e.g. a -tag run)
+  python3 script/env_tools/cov_gaps.py -d <invocation dir>     # a given invocation dir (e.g. a -nopostfix -tag run)
   python3 script/env_tools/cov_gaps.py --dat a.dat b.dat       # explicit coverage.dat files
   ... --all                                          # include TB/UVC/UVM sources (default: DUT only)
   ... --max 40                                       # entries listed per section (0 = all)
@@ -36,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_t
 REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 SIM = os.path.join(REPO, 'sim')
 OEDA_PREFIX = 'uvm_scratch_oeda_'
-TS_RE = re.compile(r'_\d{4}(?:_\d{2}){5}$')                # wsim/wsim_oeda timestamp suffix
+TS_RE = re.compile(r'_\d{4}(?:_\d{2}){5}(?:_|$)')          # wsim_oeda timestamp, then an optional -tag name
 
 # VerilatedCov short keys -> long names (verilated_cov_key.h); long names pass through
 SHORT_KEYS = {'f': 'filename', 'l': 'lineno', 'n': 'column', 'o': 'comment',
@@ -91,8 +91,7 @@ def find_invocation(target):
     cands = []
     for d in glob.glob(os.path.join(SIM, OEDA_PREFIX + target + '*')):
         rest = os.path.basename(d)[len(OEDA_PREFIX):]
-        if rest != target and not (rest.startswith(target + '_') and TS_RE.search(rest)
-                                   and TS_RE.sub('', rest) == target):
+        if rest != target and not TS_RE.match(rest[len(target):]):
             continue
         dats = glob.glob(os.path.join(d, 'sim_*_iter*', 'coverage.dat'))
         if dats:

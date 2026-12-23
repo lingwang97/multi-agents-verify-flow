@@ -132,7 +132,11 @@ function usage()
     echo "    -corner + corner_type       :   Set corner(typ/bst/wst)"
     echo "    -simv|--simv|simv           :   Execute the simv executable file with not compiling progress"
     echo "    -seed| + seed_num           :   Set the random seed number, default is 1"
-    echo "    -cm                         :   Open code coverage sample switch"
+    echo "    -cm                         :   Open code coverage sample switch; with -m / a regression group the"
+    echo "                                    databases of the passing cases are merged with urg into cov_<design>/"
+    echo "    -tag + name                 :   Add a name to the run directory: uvm_scratch_<target>_<timestamp>_<name>_..."
+    echo "    -nopostfix                  :   No timestamp in the run directory name (fixed name, a rerun reuses it);"
+    echo "                                    with -tag: uvm_scratch_<target>_<name>"
     echo "    -fm  |--funccov             :   Open function coverage sample switch"
     echo "    -CC  |+c_compile_option     :   Add C inner compile option"
     echo "    -dpo + mode                 :   VCS DPO, mode learn|apply|apply_reco|refer; writes the database under"
@@ -276,6 +280,112 @@ wait_file_timeout() {
         sleep $interval
         elapsed=$((elapsed + interval))
     done
+}
+
+###
+ # LSF decision of one job (policy: flow_env.sh). Sets bsub_option, empty for a local run.
+ ##
+function lsf_setup()
+{
+    host=$(env | grep "^HOST=" | head -n 1 | cut -d '-' -f 3)
+    echo ----------------------LSF_INFO-------------------------
+    echo -e "\tThe host is : ${host}"
+    # LSF policy is project-level (flow_env.sh): master switch + allowed submit hosts
+    if [[ $WSIM_LSF_ENABLE != "TRUE" ]]; then
+        OPTS_LSF="FALSE"
+        echo -e "OPTS_LSF is $OPTS_LSF due to WSIM_LSF_ENABLE=$WSIM_LSF_ENABLE (flow_env.sh)"
+    elif [[ -n $WSIM_LSF_SUBMIT_HOSTS ]]; then
+        lsf_host_ok=0
+        for frag in $WSIM_LSF_SUBMIT_HOSTS; do
+            if [[ $host == *"$frag"* ]]; then lsf_host_ok=1; fi
+        done
+        if [[ $lsf_host_ok == 0 ]]; then
+            OPTS_LSF="FALSE"
+            echo -e "OPTS_LSF is $OPTS_LSF due to host ${host} not in WSIM_LSF_SUBMIT_HOSTS (${WSIM_LSF_SUBMIT_HOSTS})"
+        fi
+    fi
+
+
+
+    if [[ -n $OPTS_HOST ]]; then
+        bsub_option="bsub -n ${OPTS_LSF_CORES} -m ${OPTS_HOST} -I ${OPTS_LSF_SIG} -q ${OPTS_LSF_QUEUE}"
+    elif [[ $OPTS_LSF == "TRUE" ]]; then
+        ## This part need to be maintained
+        host_file="$WSIM_LSF_HOSTS_FILE"
+        lines=$(grep "$WSIM_LSF_QUEUE" ${host_file})
+        queue_names=($(grep "$WSIM_LSF_QUEUE" ${host_file} | head -3 | cut -d ' ' -f 1))
+        lsf_queue_name=($(grep "$WSIM_LSF_QUEUE" ${host_file} | head -3 | cut -d ' ' -f 1 | sed "$WSIM_LSF_QUEUE_SED"))
+        queue_number=${#queue_names[@]}
+        lsf_host_name=(0 0 0)
+        lsf_host_slot=(0 0 0)
+        #declare -A lsf_host_name
+        for((i=0;i<queue_number;i+=1));do
+            queue=${queue_names[i]}
+            echo -e "\tThe queue is : ${queue}"
+            temp=$(grep $queue ${host_file} | grep -Eo "$WSIM_LSF_EXEC_HOST_REGEX")
+            temp1=($temp)
+            tmp_line=""
+            for tmp in "${temp1[@]}";do
+                tmp_line+=$tmp" "
+            done
+            lsf_host_name[i]=$tmp_line
+            #echo -e "\tThe lsf_host is : \n\t\t\t${lsf_host_name[i]}"
+        done
+
+        t1=$(bhosts -o "HOST_NAME")
+        hosts=($t1)
+        t2=$(bhosts -o "status")
+        host_status=($t2)
+        t3=$(bhosts -o "MAX")
+        host_max=($t3)
+        t4=$(bhosts -o "NJOBS")
+        host_njobs=($t4)
+
+        for((i=0;i<queue_number;i+=1));do
+            tmp=${lsf_host_name[i]}
+            queue=($tmp)
+            #echo queue $queue
+            for host in "${queue[@]}";do
+            #echo host $host
+            index=0
+            for reg in "${hosts[@]}"; do
+                #echo reg $reg
+                if [[ "${host}" == *"${reg}"* ]];then
+                #echo $index
+                break
+                fi
+                index=$(($index+1))
+            done
+            if [[ ${host_status[index]} == "ok" ]]; then
+                lsf_host_slot[i]=$((${lsf_host_slot[i]}+${host_max[index]}-${host_njobs[index]}))
+            fi
+            done
+        done
+
+        for((i=0;i<queue_number;i+=1));do
+            echo -e "\tThe ${lsf_queue_name[i]} has ${lsf_host_slot[i]} remaining"
+            echo -------------------------------------------------------
+        done
+
+        max=0
+        max_index=0
+        for((i=0;i<queue_number;i++));do
+            if [[ $max -lt ${lsf_host_slot[i]} ]];then
+                max=${lsf_host_slot[i]}
+                max_index=$i
+            fi
+        done
+
+        OPTS_LSF_QUEUE=${lsf_queue_name[max_index]}
+
+        if [[ $OPTS_QUEUE == "TRUE" ]] ; then
+            bsub_option="bsub -n $OPTS_LSF_CORES -I -R \"order[ut]\" -q  ${OPTS_SET_QUEUE} ${OPTS_LSFSIG} "
+        else
+            bsub_option="bsub -n $OPTS_LSF_CORES -I -R \"order[ut]\" -q  ${OPTS_LSF_QUEUE} ${OPTS_LSFSIG} "
+        fi
+
+	    bsub_option+="-J \"run_in$(pwd)\" "
+    fi # end of elif [[ $OPTS_LSF == "TRUE" ]]; then
 }
 
 ###
@@ -496,105 +606,7 @@ function buildUvmCase()
 
     fi
     
-    host=$(env | grep "^HOST=" | head -n 1 | cut -d '-' -f 3)
-    echo ----------------------LSF_INFO-------------------------
-    echo -e "\tThe host is : ${host}"
-    # LSF policy is project-level (flow_env.sh): master switch + allowed submit hosts
-    if [[ $WSIM_LSF_ENABLE != "TRUE" ]]; then
-        OPTS_LSF="FALSE"
-        echo -e "OPTS_LSF is $OPTS_LSF due to WSIM_LSF_ENABLE=$WSIM_LSF_ENABLE (flow_env.sh)"
-    elif [[ -n $WSIM_LSF_SUBMIT_HOSTS ]]; then
-        lsf_host_ok=0
-        for frag in $WSIM_LSF_SUBMIT_HOSTS; do
-            if [[ $host == *"$frag"* ]]; then lsf_host_ok=1; fi
-        done
-        if [[ $lsf_host_ok == 0 ]]; then
-            OPTS_LSF="FALSE"
-            echo -e "OPTS_LSF is $OPTS_LSF due to host ${host} not in WSIM_LSF_SUBMIT_HOSTS (${WSIM_LSF_SUBMIT_HOSTS})"
-        fi
-    fi
-
-
-
-    if [[ -n $OPTS_HOST ]]; then
-        bsub_option="bsub -n ${OPTS_LSF_CORES} -m ${OPTS_HOST} -I ${OPTS_LSF_SIG} -q ${OPTS_LSF_QUEUE}"
-    elif [[ $OPTS_LSF == "TRUE" ]]; then
-        ## This part need to be maintained
-        host_file="$WSIM_LSF_HOSTS_FILE"
-        lines=$(grep "$WSIM_LSF_QUEUE" ${host_file})
-        queue_names=($(grep "$WSIM_LSF_QUEUE" ${host_file} | head -3 | cut -d ' ' -f 1))
-        lsf_queue_name=($(grep "$WSIM_LSF_QUEUE" ${host_file} | head -3 | cut -d ' ' -f 1 | sed "$WSIM_LSF_QUEUE_SED"))
-        queue_number=${#queue_names[@]}
-        lsf_host_name=(0 0 0)
-        lsf_host_slot=(0 0 0)
-        #declare -A lsf_host_name
-        for((i=0;i<queue_number;i+=1));do
-            queue=${queue_names[i]}
-            echo -e "\tThe queue is : ${queue}"
-            temp=$(grep $queue ${host_file} | grep -Eo "$WSIM_LSF_EXEC_HOST_REGEX")
-            temp1=($temp)
-            tmp_line=""
-            for tmp in "${temp1[@]}";do
-                tmp_line+=$tmp" "
-            done
-            lsf_host_name[i]=$tmp_line
-            #echo -e "\tThe lsf_host is : \n\t\t\t${lsf_host_name[i]}"
-        done
-
-        t1=$(bhosts -o "HOST_NAME")
-        hosts=($t1)
-        t2=$(bhosts -o "status")
-        host_status=($t2)
-        t3=$(bhosts -o "MAX")
-        host_max=($t3)
-        t4=$(bhosts -o "NJOBS")
-        host_njobs=($t4)
-
-        for((i=0;i<queue_number;i+=1));do
-            tmp=${lsf_host_name[i]}
-            queue=($tmp)
-            #echo queue $queue
-            for host in "${queue[@]}";do
-            #echo host $host
-            index=0
-            for reg in "${hosts[@]}"; do
-                #echo reg $reg
-                if [[ "${host}" == *"${reg}"* ]];then
-                #echo $index
-                break
-                fi
-                index=$(($index+1))
-            done
-            if [[ ${host_status[index]} == "ok" ]]; then
-                lsf_host_slot[i]=$((${lsf_host_slot[i]}+${host_max[index]}-${host_njobs[index]}))
-            fi
-            done
-        done
-
-        for((i=0;i<queue_number;i+=1));do
-            echo -e "\tThe ${lsf_queue_name[i]} has ${lsf_host_slot[i]} remaining"
-            echo -------------------------------------------------------
-        done
-
-        max=0
-        max_index=0
-        for((i=0;i<queue_number;i++));do
-            if [[ $max -lt ${lsf_host_slot[i]} ]];then
-                max=${lsf_host_slot[i]}
-                max_index=$i
-            fi
-        done
-
-        OPTS_LSF_QUEUE=${lsf_queue_name[max_index]}
-
-        if [[ $OPTS_QUEUE == "TRUE" ]] ; then
-            bsub_option="bsub -n $OPTS_LSF_CORES -I -R \"order[ut]\" -q  ${OPTS_SET_QUEUE} ${OPTS_LSFSIG} "
-        else
-            bsub_option="bsub -n $OPTS_LSF_CORES -I -R \"order[ut]\" -q  ${OPTS_LSF_QUEUE} ${OPTS_LSFSIG} "
-        fi
-
-	    bsub_option+="-J \"run_in$(pwd)\" "
-    fi # end of elif [[ $OPTS_LSF == "TRUE" ]]; then
+    lsf_setup
 
 
     if [ $simrun == "FALSE" ]; then
@@ -730,6 +742,83 @@ function buildUvmCase()
 
 
 ###
+ # -cm of a module / regression group run: merge the coverage databases with urg, one merge
+ # per compiled design (block <mod>, subsystem <ss>, or "top" = system level), into
+ # cov_<design>/ of the invocation dir: merged.vdb, urgReport/ (html + text), merge_list.txt
+ # (merged / excluded cases), urg.log. Only cases whose runs all passed are merged. A merge
+ # problem is a warning and never changes the pass rate.
+ ##
+function merge_vcs_cov()
+{
+    [[ $OPTS_CODECOV == "TRUE" ]] || return 0
+    [[ -n $OPTS_MODULE || -n $OPTS_REGRESSION_MODE ]] || return 0
+    if [[ $OPTS_LEVEL == "gate" || $OPTS_LEVEL == "post" ]]; then
+        log 2 "coverage merge skipped: the Makefile collects no code coverage at level $OPTS_LEVEL"
+        return 0
+    fi
+    if ! command -v urg >/dev/null; then
+        log 2 "WARNING: urg not found on PATH - coverage not merged; the databases stay in comp_<case>/simv.vdb"
+        return 0
+    fi
+    local i design vdb reason cov_dir rc
+    local urg_timeout=1800
+    [[ $OPTS_TIMEOUT =~ ^[0-9]+$ ]] && urg_timeout=$OPTS_TIMEOUT
+    local -A cov_vdbs cov_merged cov_excluded cov_designs
+    for i in "${!COV_CASE[@]}"; do
+        design=${COV_DESIGN[$i]}
+        cov_designs[$design]=1
+        vdb="${sim_dir}comp_${COV_CASE[$i]}/simv.vdb"
+        reason=$(awk -v p="${COV_RUN[$i]}_iter" -v want="${COV_ITER[$i]}" '
+            index($1, p) == 1 && substr($1, length(p) + 1) ~ /^[0-9]+$/ { if ($2 == "PASS") ok[$1] = 1; else bad = 1 }
+            END { n = 0; for (r in ok) n++; if (bad || n != want) print n "/" want " runs passed" }' ${sim_dir}/result.txt)
+        [[ -z $reason && ! -d $vdb ]] && reason="no simv.vdb"
+        if [[ -n $reason ]]; then
+            cov_excluded[$design]+="excluded  ${COV_CASE[$i]}  ($reason)"$'\n'
+        else
+            cov_vdbs[$design]+=" $vdb"
+            cov_merged[$design]+="merged    ${COV_CASE[$i]}"$'\n'
+        fi
+    done
+    for design in "${!cov_designs[@]}"; do
+        cov_dir="${sim_dir}cov_$design"
+        rm -rf "$cov_dir"
+        mkdir -p "$cov_dir"
+        printf '%s' "${cov_merged[$design]}${cov_excluded[$design]}" > "$cov_dir/merge_list.txt"
+        if [[ -z ${cov_vdbs[$design]} ]]; then
+            log 2 "WARNING: coverage of design '$design' not merged: no case passed all its runs ($cov_dir/merge_list.txt)"
+            continue
+        fi
+        cd "$cov_dir"
+        bsub_option=""
+        lsf_setup
+        log 2 "merging coverage of design '$design': $(grep -c '^merged ' merge_list.txt) case(s) merged, $(grep -c '^excluded ' merge_list.txt) excluded ($cov_dir/merge_list.txt)"
+        ${bsub_option} timeout $urg_timeout urg -full64 -dir ${cov_vdbs[$design]} -dbname merged -report urgReport -format both > urg.log 2>&1
+        rc=$?
+        if [[ $rc -eq 0 && -f urgReport/dashboard.txt ]]; then
+            log 2 "merged coverage of design '$design': $cov_dir/merged.vdb, report $cov_dir/urgReport/"
+        elif [[ $rc -eq 124 ]]; then
+            log 2 "WARNING: urg stopped after ${urg_timeout}s for design '$design' - see $cov_dir/urg.log"
+        else
+            log 2 "WARNING: urg failed for design '$design' (exit $rc) - see $cov_dir/urg.log"
+        fi
+        cd $sim_dir
+    done
+}
+
+# Compiled design of a case from its VCS_MACRO_OPT, same rule as the Makefile: <MOD>_BLOCK_TEST
+# -> <mod>, <SS>_SUBSYS_TEST -> <ss>, else the system level ("top")
+function cov_design_of()
+{
+    local macros token
+    macros=$(sed -n "s/.*VCS_MACRO_OPT='\{0,1\}\([^' ]*\).*/\1/p" <<< "$1" | tr '+' '\n')
+    token=$(grep -E '_BLOCK_TEST$' <<< "$macros" | head -1)
+    [[ -z $token ]] && token=$(grep -E '_SUBSYS_TEST$' <<< "$macros" | head -1)
+    token=${token%_BLOCK_TEST}
+    token=${token%_SUBSYS_TEST}
+    [[ -n $token ]] && echo "$token" | tr 'A-Z' 'a-z' || echo "top"
+}
+
+###
  # Basic parse function for register list file.
  ##
 function parse_list()
@@ -778,6 +867,7 @@ function parse_list()
     project=`cat $projectfile_name`
 
 	python_command="$WSIM_PYTHON $database_path/verify/tb_top/scripts/testjson2lst.py -f $database_path/verify/json/module.json $python_opt $realCore_opt -o $outputfile ${level_opt} --project ${project} --dpo ${OPTS_DPO}"
+	rm -f $outputfile      # testjson2lst.py appends: a list left in a fixed-name dir would run every case twice
 	log 3 "running command: $python_command"
 	$python_command | tee -a $simlog_dir
 
@@ -794,8 +884,11 @@ function parse_list()
     ##here parse the test.list specific for UVM simulation environment
     index=0
 	casecnt=0
-    touch ./result.txt
-    touch ./fail_wave.txt
+    # a fixed-name dir (-nopostfix) may hold a former run: these files describe this run only
+    : > ./result.txt
+    : > ./fail_wave.txt
+    rm -rf ${sim_dir:?}/cov_*
+    COV_CASE=(); COV_RUN=(); COV_ITER=(); COV_DESIGN=()     # per selected case, for merge_vcs_cov
     RUN_STARTED="TRUE"     # from here an interrupt closes result.txt
 
     exec 3<${outputfile}
@@ -834,6 +927,10 @@ function parse_list()
             do
                 make_define_option+="${line_opt[$i]} "
             done
+            COV_CASE+=("$test"); COV_ITER+=("$iteration")
+            # run names in result.txt: "<case>_iter0" from comp_simv, else "<case>_<mod|group>_iter<N>"
+            (( $iteration == 1 )) && COV_RUN+=("$test") || COV_RUN+=("$testname")
+            COV_DESIGN+=("$(cov_design_of "$make_define_option")")
 
             if (( $iteration == 1 )); then
                 # compile+ continue_simv 
@@ -870,6 +967,7 @@ function parse_list()
 	totalTestCnt=$casecnt
     exec 3<&-
 	##print final general result report
+	merge_vcs_cov      # before the pass-rate line: that line marks the invocation as finished
 	log 2 "Here is the overall result:"
 	passrate=$(($passCnt*100/$totalTestCnt))
 	echo "pass rate is: ${passrate}%. Please check result.txt for detail status." >> ./result.txt
@@ -1083,6 +1181,10 @@ while [ $# -gt 0 ]; do
 	-tag)
 	    shift
 	    OPTS_TAG="$1"
+	    if [[ ! $OPTS_TAG =~ ^[A-Za-z0-9._-]+$ ]]; then
+	        echo "ERROR: -tag '$OPTS_TAG': expected a name of letters, digits, '.', '_' or '-'"
+	        exit 1
+	    fi
 	    ;;
 	-try_all_host)
 	    shift
@@ -1150,43 +1252,18 @@ fi
 
 
 time=$(date +"%Y_%m_%d_%H_%M_%S")
-if [[ ${OPTS_DPO} != "null" ]]; then
-    if [[ ${OPTS_DUMPFSDB} == "TRUE" ]]; then
-        if [[ -n ${OPTS_TAG} ]]; then
-                sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${OPTS_TAG}_${OPTS_DPO}_fsdb/"
-        elif [[ ${OPTS_TIME_POSTFIX} == "TRUE" ]]; then
-            sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${time}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}_${OPTS_DPO}_fsdb/"
-        elif [[ ${OPTS_TIME_POSTFIX} == "FALSE" ]]; then
-            sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}_${OPTS_DPO}_fsdb/"
-        fi
-    else
-        if [[ -n ${OPTS_TAG} ]]; then
-                sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${OPTS_TAG}_${OPTS_DPO}/"
-        elif [[ ${OPTS_TIME_POSTFIX} == "TRUE" ]]; then
-            sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${time}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}_${OPTS_DPO}/"
-        elif [[ ${OPTS_TIME_POSTFIX} == "FALSE" ]]; then
-            sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}_${OPTS_DPO}/"
-        fi
-    fi
+# invocation dir: uvm_scratch_<target>_<timestamp>[_<tag>]_<mtm>_<corner>_<level>[_<dpo>][_fsdb];
+# -nopostfix drops the timestamp, and with -tag gives the fixed name uvm_scratch_<target>_<tag>
+if [[ ${OPTS_TIME_POSTFIX} == "TRUE" ]]; then
+    sim_name="${scratch_middle}_${time}${OPTS_TAG:+_$OPTS_TAG}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}"
+elif [[ -n ${OPTS_TAG} ]]; then
+    sim_name="${scratch_middle}_${OPTS_TAG}"
 else
-    if [[ ${OPTS_DUMPFSDB} == "TRUE" ]]; then
-        if [[ -n ${OPTS_TAG} ]]; then
-                sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${OPTS_TAG}_fsdb/"
-        elif [[ ${OPTS_TIME_POSTFIX} == "TRUE" ]]; then
-            sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${time}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}_fsdb/"
-        elif [[ ${OPTS_TIME_POSTFIX} == "FALSE" ]]; then
-            sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}_fsdb/"
-        fi
-    else
-        if [[ -n ${OPTS_TAG} ]]; then
-                sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${OPTS_TAG}/"
-        elif [[ ${OPTS_TIME_POSTFIX} == "TRUE" ]]; then
-            sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${time}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}/"
-        elif [[ ${OPTS_TIME_POSTFIX} == "FALSE" ]]; then
-            sim_dir="$wsim_dir_path/uvm_scratch_${scratch_middle}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}/"
-        fi
-    fi
+    sim_name="${scratch_middle}_${OPTS_MTM}_${OPTS_CORNER}_${OPTS_LEVEL}"
 fi
+[[ ${OPTS_DPO} != "null" ]] && sim_name+="_${OPTS_DPO}"
+[[ ${OPTS_DUMPFSDB} == "TRUE" ]] && sim_name+="_fsdb"
+sim_dir="$wsim_dir_path/uvm_scratch_${sim_name}/"
 
 
 if [[ ! -d $sim_dir ]]; then
