@@ -53,4 +53,4 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 ### R9. Skill commands
 - **Rule:** a skill's SKILL.md calls its scripts as `python3 ${CLAUDE_SKILL_DIR}/<script>.py`. `${CLAUDE_SKILL_DIR}` is substituted only in SKILL.md: charters, manuals and other files read as plain files use the repo-relative path (`python3 .claude/skills/<skill>/<script>.py`).
 - **Why:** the scripts are mode 644 in git, so a bare path is not executable on Linux; in a file read with Read the variable stays a literal string.
-- **Check:** `grep -rn 'CLAUDE_SKILL_DIR' .claude` hits only SKILL.md files, each preceded by `python3`.
+- **Check:** `grep -rn 'CLAUDE_SKILL_DIR' .claude` hits only SKILL.md files, each preceded by `python3`, and this rule file.

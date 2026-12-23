@@ -27,7 +27,7 @@ The script resolves the repo-root `sim/` from its own location, so it runs from 
 | `VCS` | status of the case in the newest `wsim` invocation dir that ran it (`sim/uvm_scratch_<case\|mod\|group>_<timestamp>_.../result.txt`; run names `<case>_<prefix>_iter<N>` are mapped back to the case) |
 | `VCS-cov` | `yes` if that invocation has `comp_<case>/simv.vdb` (`-cm`) |
 
-A status over several iterations is PASS only when every iteration passed, otherwise the first non-PASS status (`FAIL`, `compile_error`, `sim_setup_error`); `-` = the flow has not run the case.
+A status over several iterations is PASS only when every iteration passed, otherwise the first non-PASS status (`FAIL`, `compile_error`, `license_error`, `compile_timeout`, `sim_setup_error`); `-` = the flow has not run the case. `license_error` is an environment blocker, not a test result (ops §3).
 
 A case is **converged** only when it shows PASS in both `oEDA` and `VCS` columns;
 the summary line counts those. Functional-coverage closure (`-fm`) is a separate

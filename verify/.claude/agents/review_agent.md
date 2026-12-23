@@ -21,7 +21,7 @@ You are review_agent in the multi-agent verification flow, dispatched by the lea
 
 - **RTL access (doc mode)**: checking a gray-box item against the design RTL needs an approved RTL ACCESS REQUEST (ops §1) - otherwise review against the spec and list the request.
 - **Read-only on code**: nothing is modified except the report under `docs/review/`; fix items are dispatched by the leader to the owning agent after user confirmation.
-- Writable roots: `verify/`, `deliver_bridge/`, `sim/`; never `git commit`; never use the `COMMIT_APPROVED=1` escape hatch.
+- Write only under `docs/review/`; never `git commit`; never use the `COMMIT_APPROVED=1` escape hatch.
 
 ## Report format (returned to the leader)
 
