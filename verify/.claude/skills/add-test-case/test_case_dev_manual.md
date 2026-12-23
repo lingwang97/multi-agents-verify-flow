@@ -13,7 +13,7 @@ This is a task-oriented guide for engineers writing a new test case in this `ver
 - **Interface** (`uvc/<mod>/src/<mod>_if.sv`) declares only `rst`, `clk`, `card_sel` and a generic `<mod>_ctrl[31:0]` bus; the `//add common interface signal here` comment is the extension point for real protocol signals.
 - **Driver** only drives `card_sel` (`// begin your drv logic here.` marks where real driving goes) — nothing else on the interface is driven.
 - **Scoreboard** checks nothing: `main_phase` prints a banner and waits, the monitor's write method just logs the received transaction.
-- **Coverage** has two generic single-bin covergroups on the ctrl signal — no protocol-state bins, no crosses.
+- **Coverage** has two generic covergroups on the ctrl signal (values 0-31, one bin each) — no protocol-state bins, no crosses.
 - **`seq/comm_<mod>_methods.sv`** (reusable per-module helper tasks, `` `include ``-d into `base_seq`'s class body — `.claude/rules/uvm-architecture.md` "Test/sequence base") is an empty placeholder.
 - **Tests and sequences**: `test/<mod>_test.sv` holds `<mod>_base_test` plus an inert `<mod>_smoke_test`; `seq/<mod>_seq.sv` holds `<mod>_base_seq` plus an empty `<mod>_smoke_seq`. A module generated with `has_tb_top: true` also gets the block-level pair `test/<mod>_block_base_test.sv` / `seq/<mod>_block_base_seq.sv` (with an inert `<mod>_smoke_block_test`), `tb_top/tb_top/tb_top_<mod>.sv` and `tb_top/filelist/uvm_blk_<mod>.f`.
 - **JSON** (`json/case/<mod>.json`) starts with the inert smoke entries only: `<mod>_smoke_test` (system level, out of every regression group until the system bring-up) and, for a `has_tb_top` module, `<mod>_smoke_block_test` (in `smoke`/`stage1`/`full`); macro fields carry only the level token.
@@ -171,5 +171,5 @@ Before calling a new test case finished, confirm:
 - [ ] The scoreboard has a real check (not the generated stub).
 - [ ] Coverage has meaningful bins/crosses beyond the generic single-range bin.
 - [ ] The sequence calls `.start()` on the correct (virtual) sequencer (§3.3).
-- [ ] The JSON entry uses real macros/plusargs (not the placeholder tokens) and `UVM_TESTNAME` matches an actual class.
+- [ ] The JSON entry carries only the macros/plusargs the case needs (§4.3) and `UVM_TESTNAME` matches an actual class.
 - [ ] The case runs with zero `UVM_ERROR`/`UVM_FATAL` **and** you've confirmed the scoreboard actually exercised the intended behaviour.

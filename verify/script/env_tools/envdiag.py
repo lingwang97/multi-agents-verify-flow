@@ -43,11 +43,16 @@ A planned item is free text (manual check in --compare) or structured, the
 plan.json schema below (mod/level come from the overlay key when omitted).
 
 docs/structure/plan.json (planned items added after the freeze; dev_agent / spec2json):
-  {"planned": [{"id": "P1", "mod": "<mod>", "level": "<lvl>", "desc": "...",
-                "class": "<class>", "parent": "<inst path suffix>", "inst": "<inst>",
-                "connect": ["<src port> -> <dst port>"]}]}
-  found when a created component of that class (under parent / named inst) or the
-  connect exists; additions under a found component belong to its item.
+  {"planned": [
+    {"id": "P1", "mod": "<mod>", "class": "<class>", "inst": "<inst>", "under": "<inst>", "desc": "..."},
+    {"id": "P2", "mod": "<mod>", "connect": ["<src>", "<dst>"], "desc": "..."},
+    {"id": "P3", "level": "<lvl>", "class": "<class>", "inst": "<inst>", "desc": "..."}]}
+  component item: "class" plus "mod" (a UVC component) or "level" (a component the test / top env
+  of that level creates); optional "inst" = its instance name, "under" = an instance anywhere above
+  it (needs "mod"). connection item: "connect" (the two ports as written in .connect()) plus "mod".
+  One item is a component or a connection, never both; an item with "desc" only is a manual check.
+  "feature" (feature-point id) is free. A wrong key or shape is an error (exit 1). Found when the
+  component / connect exists; additions under a found component belong to its item.
 docs/structure/accepted.json (user decisions, written by the leader):
   {"accepted": [{"fact": "<fact line, trailing * = prefix>", "change": "removed|added",
                  "reason": "<user decision, date>"}]}
@@ -792,6 +797,7 @@ def freeze(cfg, bdir, note, overlay_path, title, renderer, rebaseline):
         with open(overlay_path, encoding='utf-8') as f:
             ov = json.load(f)
         src_dir = os.path.dirname(os.path.abspath(overlay_path))
+        overlay_items(ov.get('planned', {}))            # schema errors stop the freeze
         for lvl, pf in sorted(ov.get('ports', {}).items()):
             if not os.path.isfile(pf if os.path.isabs(pf) else os.path.join(src_dir, pf)):
                 raise ValueError('overlay ports[%s]: %s not found (paths are relative to the overlay)' % (lvl, pf))
@@ -860,14 +866,55 @@ def _load_json(path, default):
         return json.load(f)
 
 
-def planned_items(bdir):
-    """Planned items: docs/structure/plan.json ("planned": [item]) + the baseline overlay
-    ("planned": {"<mod>|_test|_test:<lvl>": [item]}). Item: a string (manual check) or
-    {"id", "mod" | "level", "class", ["inst"], ["under"], ["desc"], ["feature"]} (a component)
-    or {"id", "mod", "connect": ["<src>", "<dst>"]} (a connection, as written in .connect())."""
-    root = os.path.dirname(os.path.abspath(bdir))
-    items = list(_load_json(os.path.join(root, 'plan.json'), {}).get('planned', []))
-    for key, lst in _load_json(os.path.join(bdir, 'overlay.json'), {}).get('planned', {}).items():
+PLAN_KEYS = ('id', 'mod', 'level', 'class', 'inst', 'under', 'connect', 'desc', 'feature')
+
+
+def check_planned(items, where):
+    """Raise ValueError naming every item that breaks the plan.json schema (module docstring):
+    a misspelt key would otherwise be ignored and widen the match."""
+    probs = []
+    if not isinstance(items, list):
+        raise ValueError('%s: "planned" must be a list of items' % where)
+    for n, it in enumerate(items, 1):
+        if isinstance(it, str):
+            continue                                    # free text: manual check
+        if not isinstance(it, dict):
+            probs.append('item %d: must be a string or an object' % n)
+            continue
+        name = 'item %d%s' % (n, ' (%s)' % it['id'] if it.get('id') else '')
+        bad = sorted(set(it) - set(PLAN_KEYS))
+        if bad:
+            probs.append('%s: unknown key %s%s - allowed: %s'
+                         % (name, ', '.join(bad), ' (use "under")' if 'parent' in bad else '', ', '.join(PLAN_KEYS)))
+        con = it.get('connect')
+        if con is not None:
+            if not (isinstance(con, list) and len(con) == 2 and all(isinstance(x, str) and x.strip() for x in con)):
+                probs.append('%s: "connect" must be ["<src>", "<dst>"], got %s' % (name, json.dumps(con)))
+            if not it.get('mod'):
+                probs.append('%s: "connect" needs "mod"' % name)
+            if it.get('class'):
+                probs.append('%s: "class" and "connect" are two items - split them' % name)
+        elif it.get('class'):
+            if not (it.get('mod') or it.get('level')):
+                probs.append('%s: "class" needs "mod" or "level"' % name)
+            if it.get('under') and not it.get('mod'):
+                probs.append('%s: "under" needs "mod"' % name)
+        elif it.get('inst') or it.get('under'):
+            probs.append('%s: "inst"/"under" need "class"' % name)
+        elif not it.get('desc'):
+            probs.append('%s: needs "class", "connect" or "desc"' % name)
+    if probs:
+        raise ValueError('%s: %d schema error(s) (envdiag.py docstring, "plan.json"):\n  - %s'
+                         % (where, len(probs), '\n  - '.join(probs)))
+    return items
+
+
+def overlay_items(planned):
+    """Overlay "planned" map -> items, with mod / level taken from the key."""
+    items = []
+    for key, lst in planned.items():
+        if not isinstance(lst, list):
+            raise ValueError('overlay planned[%s]: must be a list of items' % key)
         for it in lst:
             it = dict(it) if isinstance(it, dict) else {'desc': it}     # free text: manual check
             if key.startswith('_test:'):
@@ -877,6 +924,22 @@ def planned_items(bdir):
             else:
                 it.setdefault('mod', key)
             items.append(it)
+    return check_planned(items, 'overlay')
+
+
+def planned_items(bdir):
+    """Planned items: docs/structure/plan.json ("planned": [item]) + the baseline overlay
+    ("planned": {"<mod>|_test|_test:<lvl>": [item]}). Item: a string (manual check) or
+    {"id", "mod" | "level", "class", ["inst"], ["under"], ["desc"], ["feature"]} (a component)
+    or {"id", "mod", "connect": ["<src>", "<dst>"]} (a connection, as written in .connect()).
+    A schema error raises ValueError."""
+    root = os.path.dirname(os.path.abspath(bdir))
+    path = os.path.join(root, 'plan.json')
+    plan = _load_json(path, {'planned': []})
+    if not isinstance(plan, dict) or 'planned' not in plan:
+        raise ValueError('%s: must be an object with a "planned" list' % path)
+    items = list(check_planned(plan['planned'], path))
+    items += overlay_items(_load_json(os.path.join(bdir, 'overlay.json'), {}).get('planned', {}))
     return [({'desc': it} if isinstance(it, str) else it) for it in items]
 
 
@@ -896,7 +959,8 @@ def _match_planned(item, cur):
         if item.get('mod'):
             m = re.match(r'^uvc %s: comp (\S+) : (\w+)' % re.escape(item['mod']), f)
         else:
-            m = re.match(r'^%s: create (\w+) : (\w+)$' % re.escape(item.get('level', '')), f)
+            lvl = r'\w+' if item.get('level') == '*' else re.escape(item.get('level', ''))
+            m = re.match(r'^%s: create (\w+) : (\w+)$' % lvl, f)
         if not m or m.group(2) != item['class']:
             continue
         path = m.group(1)
@@ -1096,6 +1160,22 @@ def selftest():
     fl = facts(model)
     need(fl == facts(model) and 'system: ral_frontdoor zza_adapter_h -> zza_env_h.vseqr_h' in fl,
          'structure facts (baseline comparison unit) deterministic and complete')
+    # planned items: every documented form matches, every wrong form is refused
+    pf = ['uvc m: comp env.x.sb : m_sb', 'uvc m: comp env.y.sb : m_sb', 'uvc m: connect env: a.ap -> b.imp',
+          'system: create rm_h : m_rm']
+    for it, hits in (({'mod': 'm', 'class': 'm_sb', 'under': 'x'}, pf[:1]),
+                     ({'mod': 'm', 'class': 'm_sb', 'inst': 'sb'}, pf[:2]),
+                     ({'mod': 'm', 'connect': ['a.ap', 'b.imp']}, pf[2:3]),
+                     ({'level': 'system', 'class': 'm_rm'}, pf[3:]), ({'level': '*', 'class': 'm_rm'}, pf[3:])):
+        need(_match_planned(check_planned([it], 'selftest')[0], pf)[0] == hits, 'planned item match: %s' % it)
+    for it in ({'mod': 'm', 'class': 'm_sb', 'parent': 'x'}, {'mod': 'm', 'connect': ['a.ap -> b.imp']},
+               {'connect': ['a', 'b']}, {'mod': 'm', 'class': 'c', 'connect': ['a', 'b']}, {'class': 'c'},
+               {'level': 'system', 'class': 'c', 'under': 'x'}, {'mod': 'm', 'inst': 'x'}, {'id': 'P1'}, 5):
+        try:
+            check_planned([it], 'selftest')
+            need(False, 'planned item accepted against the schema: %s' % it)
+        except ValueError:
+            pass
     return probs
 
 

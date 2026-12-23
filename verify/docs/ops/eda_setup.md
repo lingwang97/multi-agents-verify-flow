@@ -6,7 +6,7 @@
 
 - **Verilator >= 5.054** (a recent OSS CAD Suite). Older releases reject some UVM/SystemVerilog forms - 5.040, for example, cannot parse `uvm_config_db #(<pkg>::<type>)::get/set` and rejects a function without a return type. The framework isolates the known cases under `OPEN_EDA` (`.claude/rules/oeda-verilator.md`); new code on an older release may hit more.
 - **Accellera UVM-1.2** source tree. A simulator-bundled UVM can carry vendor code Verilator cannot parse; UVM 1.1d and IEEE 1800.2 differ in RAL, phasing and deprecated APIs.
-- `/new-project` (P2) and `new_project.py check --stage project` report what this machine has against these versions, plus the lz4/zlib link probe, the C++ coroutine probe, the constraint solver, the waveform viewers, and for VCS the `vcs`/`verdi_home`/`vcs_license` findings below; `wsim_oeda` prints a warning on every run when Verilator or UVM differs. All toolchain-version findings are warnings - other versions still run.
+- `/new-project` (P2) and `new_project.py check --stage project` report what this machine has against these versions, plus the lz4/zlib link probe, the C++ coroutine probe, the constraint solver, the waveform viewers, Graphviz `dot`, and for VCS the `vcs`/`verdi_home`/`vcs_license` findings below; `wsim_oeda` prints a warning on every run when Verilator or UVM differs. All toolchain-version findings are warnings - other versions still run.
 
 ## oEDA one-time setup
 
@@ -18,6 +18,7 @@
 - C++ compiler with coroutines: every UVM build uses Verilator `--timing`, which generates C++20 coroutines; Verilator's makefile calls the first `g++` on PATH (`-std=gnu++17 -fcoroutines`), so it must be g++ >= 10 (or clang >= 14). RHEL/Rocky 8 ships g++ 8.5 without `<coroutine>`: put a newer one first on PATH in the flow shell rc (e.g. the `gcc-toolset-12/13` `enable` script) - `export CXX` does not reach Verilator's makefile. `new_project.py check` compiles a small coroutine program with that `g++` (`cxx_coroutines`).
 - Constraint solver: `randomize()` with constraints runs an SMT solver at simulation time - `z3` on PATH (Verilator's default, `z3 --in`; the OSS CAD Suite ships it in `bin/`, else the OS `z3` package), or another one through `VERILATOR_SOLVER` (e.g. `cvc5 --incremental`). Without one the first constrained `randomize()` fails at 0 ns with a UVM_FATAL. `check` reports it as `solver`.
 - Waveforms: an FST viewer - Surfer or GTKWave, both shipped in the OSS CAD Suite `bin/` (on PATH once its `environment` is sourced). Optional: a headless server can leave viewing to another machine.
+- Graphviz (optional, both flows): `dot` renders the env-structure diagrams of `script/env_tools/envdiag.py` (also used by `config_view.py --env-svg`). Install the OS `graphviz` package so that `dot` is on PATH, or point `ENVDIAG_DOT` at the binary; without it the tools write the `.dot` sources and fall back to the built-in SVGs. No simulation or structure check needs it. `check` reports it as `graphviz_dot` and looks on PATH only, so it stays WARN when only `ENVDIAG_DOT` is set.
 
 ## VCS / Verdi host
 

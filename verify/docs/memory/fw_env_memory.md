@@ -526,3 +526,25 @@ The current module table lives in `arch_memory.md` §0; the generation-rules can
 - Change (limits, checks, texts): `WSIM_LOCAL_MAX_JOBS` (`flow_env.sh`, `/new-project` P3 `local_max_jobs`, default 4) and `wsim -j <N>` limit the parallel compile/sim jobs of a run without LSF. `new_project.py`: a list value may be a JSON array of strings; `check` feeds `path_guard.py` a write outside the repo and fails when it is not blocked, and warns while there is no first commit; bootstrap prints the first-commit steps; the framework source is recorded by repository name, not URL. The `arch_memory_check.sh` hook says once that `verify/` has no commit. ops §2 "How to wait" (no `pgrep -f` / `ps | grep` loops), `sim/` location in the spec2json texts, `<mod>_cfg` documented as the type-override example.
 - Reason: problem list of a project campaign, reduced to what any project can hit. Verilator records a plain `../../../hdl/x.v` list entry as `../../../verify/utils/reg/../../../hdl/x.v`, so the coverage report left out the RTL of every project whose lists use that form.
 - Impact: `gen_uvc.py` changes only a comment in `<mod>_cfg.sv` of new modules (the generator hash of a frozen structure baseline changes - a note, not drift). Verified: stub VCS runs (each verdict, job limit, LSF, empty selection), one real Verilator build with RTL below a repo path that itself contains `/verify/` and with the `<mod>_cfg` override active, scratch bootstrap for `set` / `check` / hook / `--freeze`. Not yet run with a real VCS: the license messages of a real queue and of a runtime license failure.
+
+## 2026-12-23 Prompt audit: stale facts in state docs, ops, features README and charters
+- Change: ops §6 lists the files path_guard gates today; features README names the Evidence column and the four PROGRESS sections; dev_agent no longer waits for the leader before looking for reference RTL; the test-case checklist and maintenance R2 drop the removed JSON placeholder tokens.
+- Reason: `/doctor prompt-audit` findings - the repository contradicted these texts.
+- Impact: text only.
+
+## 2026-12-23 Graphviz in the machine-setup texts; file_manage.sh comment
+- Change: `docs/ops/eda_setup.md` describes the optional Graphviz `dot` (install, `ENVDIAG_DOT`, fallback) and the new-project SKILL P2 check-only list names `graphviz_dot`. The `file_manage.sh` comment on `cp -p` gives the real reason: the RAL regeneration check compares mtimes; the `wsim_oeda` build key hashes contents.
+- Reason: the registry already checked `graphviz_dot` but no setup text explained it; the old comment predated the content-hash build key.
+- Impact: text only.
+
+## 2026-12-23 System-level register init reads initreg.cfg
+- Change: `wsim` copies `tb_top/config/initreg.cfg` to the run-dir `Makefile.initreg.cfg` (before: `specify.cfg`, a timing-check file holding two comment lines, so system-level runs had no register init). A system-level case without the file ends as `sim_setup_error` before the compile. The generated `initreg.cfg` has no trailing ";" (published syntax examples have none). arch_memory §1 item 3 rewritten.
+- Reason: the generator wrote `initreg.cfg` and nothing read it, since the first version of the flow.
+- Impact: system level only; block and subsystem cases keep `+vcs+initreg+random`. The hash of the generator templates changes (a note in the structure check, not drift). Verified with a stub make: the copied file in every comp/sim dir, one and several iterations, the missing file. Not yet run with a real VCS: that the config syntax is accepted and applied.
+- Existing projects: remove the trailing ";" from `tb_top/config/initreg.cfg` (generated once, never rewritten), and in `docs/memory/arch_memory.md` §1 item 3 take over the framework wording.
+
+## 2026-12-23 plan.json schema checked; docs/modules and plan.json in the direct-edit tier
+- Change: `envdiag.py` documents the `plan.json` / overlay item schema the code reads (`under`, `connect` as a two-element list) and refuses a wrong key or shape with a message naming the item (`--compare`, `--freeze --overlay`; exit 1). `_test` overlay items (every level) now match. ops §1 lists `docs/modules/<mod>.md` and `docs/structure/plan.json` as direct edits with limits; dev_agent plans no finding of its own completion check; review_agent rates a `plan.json` item without a confirmed feature or user decision P1. The spec2json charter points at the schema instead of repeating it.
+- Reason: the documented `parent` key was ignored (the match became too wide) and the documented `connect` form crashed; a planned item silences an UNPLANNED finding, so an agent could approve its own deviation.
+- Impact: process and structure check. Verified: envdiag selftest (each accepted and refused form), freeze/compare on a scratch environment.
+- Existing projects: rewrite `docs/structure/plan.json` and overlay items that use `parent` (now `under`, one instance name) or `connect` as one string (now `["<src>", "<dst>"]`) - `--compare` names them; an overlay inside `docs/structure/baseline/` needs the user's approval.

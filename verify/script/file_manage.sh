@@ -15,8 +15,10 @@ root_dir="$(cd "$script_dir/.." && pwd)"   # verify/
 # copy <src> <dst>: ensure the destination's parent dir exists, then copy.
 # Dir -> existing dir syncs CONTENTS (cp -R src/. dst/); plain `cp -R src dst`
 # would re-nest the tree (utils/utils/) and never refresh existing files.
-# -p keeps the source mtimes: wsim_oeda's build key fingerprints source mtimes,
-# so a deploy must not make unchanged files look edited (forced oEDA rebuild).
+# -p keeps the source mtimes: the RAL regeneration check of wsim and wsim_oeda
+# compares the mtime of utils/reg/gen_reg_model.py with the generated model, so a
+# deploy must not make an unchanged script look newer (forced RalGen run). The
+# wsim_oeda build key hashes source contents and does not depend on mtimes.
 copy() {
     src="$1"
     dst="$2"

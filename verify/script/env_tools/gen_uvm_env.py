@@ -2978,7 +2978,8 @@ def generate_tb_top(config, output_dir):
     
     write_new(os.path.join(cfg_dir, 'xprop.cfg'), "merge = xmerge;")
     
-    write_new(os.path.join(cfg_dir, 'initreg.cfg'), "modtree tb_top 0 random;")
+    # system-level register init (+vcs+initreg+config, copied by wsim); one entry per line, no ";"
+    write_new(os.path.join(cfg_dir, 'initreg.cfg'), "modtree tb_top 0 random\n")
 
     write_new(os.path.join(cfg_dir, 'coverage.cfg'), "+tree tb_top")
 
