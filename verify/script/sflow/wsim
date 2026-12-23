@@ -135,6 +135,8 @@ function usage()
     echo "    -cm                         :   Open code coverage sample switch"
     echo "    -fm  |--funccov             :   Open function coverage sample switch"
     echo "    -CC  |+c_compile_option     :   Add C inner compile option"
+    echo "    -dpo + mode                 :   VCS DPO, mode learn|apply|apply_reco|refer; writes the database under"
+    echo "                                    WSIM_DPO_DB (flow_env.sh) - needs write permission on that directory"
     echo "    -timeout + seconds          :   Limit each compile/sim make (coreutils timeout); a sim run waits"
     echo "                                    for its compile at most seconds+60 (default wait 7200 s)"
     # echo "    -fpga|                      :   Open fpga switch"
@@ -787,14 +789,6 @@ function parse_list()
 	    exit
 	fi
 
-    if [[ ${OPTS_DPO} =~ "learn" ]]; then
-		if [[ $USER != "lingwang" && $USER != "chiyi_lai" && $USER != "choohongning" && $USER != "kennychin" ]];then
-            echo " In order to protect database to be changed accidentally."
-            echo " Program startup failed, make sure you have enough dpo lean authority!"
-            exit
-        fi
-    fi
-
     #exit
 	log 3 "start to build uvm cases"
     ##here parse the test.list specific for UVM simulation environment
@@ -1125,6 +1119,24 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# DPO writes the shared database under WSIM_DPO_DB (learn: dpo_learn_db; apply: merges it;
+# apply_reco: dpo_apply_db; refer: dpo_refer_db). Who may write is the database directory's permission (set by its
+# owner); check it here, before RalGen, the merge and any compile.
+if [[ ${OPTS_DPO} != "null" ]]; then
+    if [[ ! ${OPTS_DPO} =~ ^(learn|apply|apply_reco|refer)$ ]]; then
+        echo "ERROR: -dpo ${OPTS_DPO}: expected learn, apply, apply_reco or refer"
+        exit 1
+    fi
+    if [[ -z $WSIM_DPO_DB ]]; then
+        echo "ERROR: -dpo ${OPTS_DPO} needs the DPO database root: WSIM_DPO_DB in verify/script/sflow/flow_env.sh is empty (/new-project P3 dpo_db)"
+        exit 1
+    fi
+    if [[ ! -d $WSIM_DPO_DB || ! -w $WSIM_DPO_DB ]]; then
+        echo "ERROR: -dpo ${OPTS_DPO} writes under WSIM_DPO_DB=$WSIM_DPO_DB, which is missing or not writable for $USER - ask the database owner for write access (directory permission)"
+        exit 1
+    fi
+fi
 
 #generate uvm register model in RalGen function (skipped with a warning when the WSIM_REG_TABLE CSV is absent)
 RalGen

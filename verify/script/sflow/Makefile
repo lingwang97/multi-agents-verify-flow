@@ -58,7 +58,7 @@ ifneq ($(findstring SUBSYS_TEST, $(VCS_MACRO_OPT)),)
 	sub_env = 1
 endif
 
-### DPO design tag level prefix (block vs subsystem)
+### Level prefix of the DPO design tag (block vs subsystem; system when neither)
 lvl_tag = $(if $(sub_env),subsys,block)
 
 
@@ -88,50 +88,11 @@ else
 endif
 
 
-jamlink_contains :=$(findstring USE_JAMLINK_DRV, $(VCS_MACRO_OPT))
-uart_contains :=$(findstring USE_UART_DRV, $(VCS_MACRO_OPT))
-realcore_contains :=$(findstring REAL_CORE, $(VCS_MACRO_OPT))
-fakecore_contains :=$(findstring USE_FAKECORE, $(VCS_MACRO_OPT))
-
-ifeq ($(realcore_contains),)
-	ifeq ($(fakecore_contains),)
-		add_realcore = 
-	else
-		add_realcore = _USE_FAKECORE
-	endif
-else
-	add_realcore = _USE_REALCORE
-endif
-
-ifeq ($(gpls_en),1)
-	ifeq ($(block_env),)
-		ifeq ($(jamlink_contains),)	
-			ifeq ($(uart_contains),)
-				designTag = gpls_btc_jls_$(mudue_name)$(dpo_sub_name)$(add_realcore)
-			else
-				designTag = gpls_btc_uart_$(mudue_name)$(dpo_sub_name)$(add_realcore)
-			endif
-		else
-			designTag = gpls_btc_jamlink_$(mudue_name)$(dpo_sub_name)$(add_realcore)
-		endif
-	else
-		designTag = gpls_$(lvl_tag)_$(mudue_name)$(dpo_sub_name)$(add_realcore)
-	endif
-else
-	ifeq ($(block_env),)
-		ifeq ($(jamlink_contains),)
-			ifeq ($(uart_contains),)
-				designTag = btc_jls_$(mudue_name)$(dpo_sub_name)$(add_realcore)
-			else
-				designTag = btc_uart_$(mudue_name)$(dpo_sub_name)$(add_realcore)
-			endif
-		else
-			designTag = btc_jamlink_$(mudue_name)$(dpo_sub_name)$(add_realcore)
-		endif
-	else
-		designTag = $(lvl_tag)_$(mudue_name)$(dpo_sub_name)$(add_realcore)
-	endif
-endif
+### DPO design tag: [gpls_]<system|subsys|block>_<module>[_<DPO_SUB_NAME>]
+### (one learn database per tag; gate/post builds get their own tag)
+dpo_lvl = $(if $(block_env),$(lvl_tag),system)
+dpo_gpls = $(if $(filter 1,$(gpls_en)),gpls_,)
+designTag = $(dpo_gpls)$(dpo_lvl)_$(mudue_name)$(dpo_sub_name)
 
 
 

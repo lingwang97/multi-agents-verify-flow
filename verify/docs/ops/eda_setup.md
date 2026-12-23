@@ -26,6 +26,8 @@
 - Site environment: where the site sets up the tools by an init script plus environment modules (e.g. `source <site>/init.csh` + `module load vcs/<ver> verdi/<ver>`), record them as `eda_site_init` / `eda_modules` (P2) and write them with `new_project.py shell-setup --site-init <init> --module <name> ...` - one if-exists block (`source`, then `module load`), the csh form into `~/.cshrc`, the bash form (give the `.sh` init) into `~/.bashrc`.
 - License queueing is built in: the compile runs with `-licqueue` and simv with `+vcs+lic+wait` (`script/sflow/Makefile`), so a busy license server makes a run wait, bounded by `-timeout`. A license that is not configured or not obtainable at all fails the compile at once: `wsim` records `license_error` in `result.txt` (also `compile_timeout`, `compile_error` - the compile verdict follows make's exit code) and closes the invocation.
 
+- DPO (`-dpo learn|apply|apply_reco|refer`) writes the shared database under `WSIM_DPO_DB` (`flow_env.sh`, P3 `dpo_db`); `wsim` stops before any compile when it is empty, missing or not writable for the user. Who may write is that directory's permission - the database owner grants it (group or ACL); there is no user list in the scripts.
+
 ## Agent environment
 
 - Claude Code and every agent it starts run their shell commands in the environment Claude Code was launched with. A change to the rc (`shell-setup --doit`, a new `module load`, a license variable) reaches new login shells only: restart Claude Code before rechecking (`new_project.py check`, `--probe-license`) or running `wsim`/`wsim_oeda`; until then a command can run through a login shell (`csh -c '...'` / `bash -lc '...'`).
