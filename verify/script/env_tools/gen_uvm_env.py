@@ -25,7 +25,7 @@ from datetime import datetime
 # Every default path derives from this file's location, so the generator gives the same
 # result from any working directory (it used to assume cwd == script/).
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-VERIFY_DIR = os.path.dirname(SCRIPT_DIR)
+VERIFY_DIR = os.path.dirname(os.path.dirname(SCRIPT_DIR))      # verify/script/env_tools -> verify
 
 TOP_IF_SEQ_TASKS = '''    virtual task wait_cycles(input bit[31:0] n_cycles);
         repeat(n_cycles) @(posedge top_vif.clk);

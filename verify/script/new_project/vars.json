@@ -173,7 +173,7 @@
       "phase": 2,
       "kind": "detect_only",
       "detect": "path:dot",
-      "prompt": "Graphviz dot on PATH (optional): renders the env-structure diagrams of script/envdiag.py (default renderer); without it envdiag writes the .dot sources and falls back to the built-in SVGs. ENVDIAG_DOT overrides the binary."
+      "prompt": "Graphviz dot on PATH (optional): renders the env-structure diagrams of script/env_tools/envdiag.py (default renderer); without it envdiag writes the .dot sources and falls back to the built-in SVGs. ENVDIAG_DOT overrides the binary."
     },
     {
       "id": "wsim_python",

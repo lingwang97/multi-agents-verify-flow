@@ -58,7 +58,7 @@ def W(p):
 
 
 def main():
-    s = os.path.join(V, "script", "gen_uvm_env.py")
+    s = os.path.join(V, "script", "env_tools", "gen_uvm_env.py")
     rm = os.path.join(V, "uvc", "mod_a", "src", "mod_a_ref_model.sv")
     for m, e in [("default", "ask"), ("plan", "ask"), (None, "ask"), ("auto", "deny"),
                  ("acceptEdits", "deny"), ("bypassPermissions", "deny"), ("dontAsk", "deny")]:

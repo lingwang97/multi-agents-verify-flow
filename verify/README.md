@@ -164,8 +164,8 @@ Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge
 | `python3 script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |
 | `python3 script/new_project/new_project.py audit` | framework repo only: run before committing a framework change |
 | `python3 .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
-| `python3 script/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
-| `python3 script/envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]` | UVM env structure per level, extracted from the code `--guvc` generates for the config (scratch tree; `--tree <verify>` reads an existing one): overview, UVC internals, register path, DUT boundary; Graphviz dot by default (`ENVDIAG_DOT`), built-in SVG fallback; `config_view.py --env/--env-svg` use it |
+| `python3 script/env_tools/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
+| `python3 script/env_tools/envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]` | UVM env structure per level, extracted from the code `--guvc` generates for the config (scratch tree; `--tree <verify>` reads an existing one): overview, UVC internals, register path, DUT boundary; Graphviz dot by default (`ENVDIAG_DOT`), built-in SVG fallback; `config_view.py --env/--env-svg` use it |
 
 ## 8. Rules of thumb
 
@@ -181,7 +181,7 @@ flowchart LR
 ```
 
 1. **Edit `script/`, then deploy** — `sim/wsim*`, `tb_top/scripts/` and `utils/` are copies.
-2. **Never hand-edit assembly files** — change the template in `script/gen_uvm_env.py` and regenerate.
+2. **Never hand-edit assembly files** — change the template in `script/env_tools/gen_uvm_env.py` and regenerate.
 3. **Commit before regenerating**; after it, check `git diff` + one smoke run (`./wsim_oeda -c <mod>_smoke_block_test`).
 4. **Project-wide settings live only in `script/sflow/flow_env.sh`**; machine-specific ones (`UVM_HOME`, tool paths) stay environment variables.
 5. **Every SV source compiles on both flows** — no `program` blocks outside an `` `ifndef OPEN_EDA `` guard, SVA only in `*_if_pc.sv` under `` `ifndef OPEN_EDA ``, a VCS/Verilator difference isolated with `` `ifdef OPEN_EDA `` / `` `else `` (VCS form untouched), comments never start with `verilator` (rules load automatically when you open `.sv` files).

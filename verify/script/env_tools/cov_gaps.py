@@ -14,9 +14,9 @@ Input: the coverage.dat files of a wsim_oeda invocation run with -covrpt
 Counts of all runs are summed - a point is a hole only when no run hit it.
 
 Usage (from verify/):
-  python3 script/cov_gaps.py -t <mod|case|group>     # newest -covrpt invocation of that target
-  python3 script/cov_gaps.py -d <invocation dir>     # a given invocation dir (e.g. a -tag run)
-  python3 script/cov_gaps.py --dat a.dat b.dat       # explicit coverage.dat files
+  python3 script/env_tools/cov_gaps.py -t <mod|case|group>     # newest -covrpt invocation of that target
+  python3 script/env_tools/cov_gaps.py -d <invocation dir>     # a given invocation dir (e.g. a -tag run)
+  python3 script/env_tools/cov_gaps.py --dat a.dat b.dat       # explicit coverage.dat files
   ... --all                                          # include TB/UVC/UVM sources (default: DUT only)
   ... --max 40                                       # entries listed per section (0 = all)
   ... -o gaps.txt                                    # also write the report to a file
@@ -32,8 +32,8 @@ import re
 import sys
 from collections import defaultdict
 
-HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script
-REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
+HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_tools
+REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 SIM = os.path.join(REPO, 'sim')
 OEDA_PREFIX = 'uvm_scratch_oeda_'
 TS_RE = re.compile(r'_\d{4}(?:_\d{2}){5}$')                # wsim/wsim_oeda timestamp suffix

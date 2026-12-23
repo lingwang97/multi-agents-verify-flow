@@ -8,7 +8,7 @@ This is a task-oriented guide for engineers writing a new test case in this `ver
 
 ## 2. The starting state: what a generated module looks like
 
-`gen_uvm_env.py --guvc` generates every module's UVC from the same template (`script/gen_uvc.py`). Until someone customises it, a module is **template output**:
+`gen_uvm_env.py --guvc` generates every module's UVC from the same template (`script/env_tools/gen_uvc.py`). Until someone customises it, a module is **template output**:
 
 - **Interface** (`uvc/<mod>/src/<mod>_if.sv`) declares only `rst`, `clk`, `card_sel` and a generic `<mod>_ctrl[31:0]` bus; the `//add common interface signal here` comment is the extension point for real protocol signals.
 - **Driver** only drives `card_sel` (`// begin your drv logic here.` marks where real driving goes) — nothing else on the interface is driven.

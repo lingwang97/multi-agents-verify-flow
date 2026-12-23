@@ -2123,12 +2123,14 @@ def audit(repo):
         res.append(_resync_selftest(repo))
     # envdiag draws the env structure from the generated code: its extraction must still
     # match the generator templates (a template change that breaks a pattern fails here)
-    ed = os.path.join(verify, "script", "envdiag.py")
+    ed = os.path.join(verify, "script", "env_tools", "envdiag.py")
     if os.path.isfile(ed):
         r = subprocess.run([sys.executable, ed, "--selftest"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         detail = " ".join((r.stdout + r.stderr).split())[:600]
         res.append(("READY" if r.returncode == 0 else "FAIL", "envdiag",
                     detail if r.returncode else "selftest OK - extraction matches the generator templates"))
+    else:
+        res.append(("FAIL", "envdiag", "%s is missing - its selftest cannot run" % os.path.relpath(ed, verify).replace(os.sep, "/")))
     if not any(r[0] == "FAIL" for r in res):
         res.append(("READY", "audit", "%d files classified, %d carried, no module names, doc map and registry complete" % (len(files), len(carried))))
     return res
@@ -2472,7 +2474,7 @@ def cmd_bootstrap(dst, with_flags, force):
 # project state (renumbered 2026-11-26) - framework policy flows through the carried
 # rule files (.claude/rules/*) via normal take/merge.
 SYNC_RESET = ("verify/script/sflow/flow_env.sh",)
-GEN_PREFIXES = ("verify/script/gen_uvm_env.py", "verify/script/gen_uvc.py", "verify/script/base_uvc/", "verify/script/utils/")
+GEN_PREFIXES = ("verify/script/env_tools/gen_uvm_env.py", "verify/script/env_tools/gen_uvc.py", "verify/script/base_uvc/", "verify/script/utils/")
 DEPLOY_PREFIXES = ("verify/script/sflow/", "verify/script/file_manage")
 
 

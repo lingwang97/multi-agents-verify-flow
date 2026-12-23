@@ -64,7 +64,7 @@ import sys
 import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-VERIFY_DIR = os.path.dirname(SCRIPT_DIR)
+VERIFY_DIR = os.path.dirname(os.path.dirname(SCRIPT_DIR))      # verify/script/env_tools -> verify
 REPO_DIR = os.path.dirname(VERIFY_DIR)
 sys.path.insert(0, SCRIPT_DIR)
 
@@ -244,7 +244,7 @@ def full_config(cfg):
     from gen_uvm_env import generate_default_config
     out = {k: v for k, v in generate_default_config().items() if k not in ('modules', 'subsystems')}
     try:
-        with open(os.path.join(SCRIPT_DIR, 'uvm_env_config_template.json'), encoding='utf-8') as f:
+        with open(os.path.join(VERIFY_DIR, 'script', 'uvm_env_config_template.json'), encoding='utf-8') as f:
             proj = json.load(f)
         out.update({k: v for k, v in proj.items() if k not in ('modules', 'subsystems')})
     except (OSError, ValueError):

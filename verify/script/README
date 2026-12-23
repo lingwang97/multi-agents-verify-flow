@@ -3,12 +3,62 @@
 //====            for System-Level and Block-Level Verification                    ==
 //===================================================================================
 
-Develop Note:
-    1.  script/ stores the automation scripts and base files.  **** DO NOT DELETE ****
-    2.  utils/ stores the common tool files.
-    3.  All other files are auto-generated, depending on the project plan.
+script/ is the source of truth of the framework: generators, flow scripts, base files.
+**** DO NOT DELETE ****
 
-    Open points noted during development:
-    1. Potential issue with propagating drv_is_active through the env: connect runs bottom-up while build runs top-down.
+Notes
+    1. Edit here, never the deployed copies (sim/wsim*, tb_top/scripts/, utils/). After a
+       change under sflow/ or utils/ rerun:  bash script/file_manage.sh
+    2. Commands below run from verify/ and resolve their paths from their own location.
+    3. Full command options: verify/CLAUDE.md, or <tool> --help.
 
-File Introduction
+Layout
+    script/
+    |-- README                          this file
+    |-- uvm_env_config_template.json    project config: modules, knobs, subsystems (project data)
+    |-- file_manage.sh                  deploys sflow/ and utils/ to their runtime locations
+    |-- generate_pattern                GUI that writes gate-level patterns (stand-alone, tkinter)
+    |-- env_tools/                      environment generation and analysis tools
+    |-- sflow/                          simulation flow (VCS and Verilator)
+    |-- utils/                          common SV / DPI / RAL base files
+    `-- new_project/                    bootstrap, parameterize and sync a chip project
+
+env_tools/ - keep the files together: they import and call each other
+    gen_uvm_env.py    generates the UVM environment from the config (--guvc), lists or deletes
+                      files of removed modules (--prune), writes a default config (--gcfg)
+    gen_uvc.py        generates one UVC; called by gen_uvm_env.py, also usable alone
+    config_view.py    level diagram of a config and its rule check (text, SVG, Mermaid)
+    envdiag.py        env structure extracted from the generated code; freezes and compares
+                      the structure baseline (docs/structure/)
+    cov_gaps.py       coverage holes of a wsim_oeda -covrpt run (zero-hit points, stuck bits)
+    ops_watch.py      progress check of dispatched agents and simulations
+
+sflow/
+    wsim              VCS flow                          (deployed to sim/)
+    wsim_oeda         Verilator flow                    (deployed to sim/)
+    project_name      project id macro                  (deployed to sim/)
+    flow_env.sh       project-level flow settings       (sourced in place, not deployed)
+    Makefile*         VCS compile / run / debug rules   (deployed to tb_top/scripts/)
+    testjson2lst.py   case JSON -> run list             (deployed to tb_top/scripts/)
+
+utils/ (deployed to verify/utils/)
+    base_uvc/         base agent, env, monitor, scoreboard
+    reg/              RAL generator (gen_reg_model.py) and register base classes
+    global_pkg.sv, global_enum.svh, dpi_func.c    shared package, enums, DPI functions
+
+new_project/
+    bootstrap.sh      creates a new chip project from this framework
+    new_project.py    status / set / check / audit / resync of the project values
+    vars.json         registry of every project value
+    manifest.txt      which files a new project carries, resets or generates
+
+Common commands (from verify/)
+    python3 script/env_tools/config_view.py
+    python3 script/env_tools/gen_uvm_env.py -c script/uvm_env_config_template.json --guvc
+    python3 script/env_tools/envdiag.py --selftest
+    bash script/file_manage.sh
+    python3 script/new_project/new_project.py audit      # framework repo, before a commit
+
+Open point
+    Potential issue with propagating drv_is_active through the env: connect runs bottom-up
+    while build runs top-down.

@@ -23,8 +23,8 @@ Verdict:
            read what is on disk, re-dispatch from the last PROGRESS record
 
 Usage (from verify/):
-  python3 script/ops_watch.py -e docs/features/<mod>/PROGRESS.md -e 'docs/review/*_<mod>_review.md'
-  python3 script/ops_watch.py --since 120 --stall 20     # window / stall threshold (minutes)
+  python3 script/env_tools/ops_watch.py -e docs/features/<mod>/PROGRESS.md -e 'docs/review/*_<mod>_review.md'
+  python3 script/env_tools/ops_watch.py --since 120 --stall 20     # window / stall threshold (minutes)
 Exit 0 DONE, 1 ALIVE, 2 STALLED. Read-only.
 """
 import argparse
@@ -35,8 +35,8 @@ import subprocess
 import sys
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script
-VERIFY = os.path.normpath(os.path.join(HERE, '..'))
+HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_tools
+VERIFY = os.path.normpath(os.path.join(HERE, '..', '..'))
 REPO = os.path.normpath(os.path.join(VERIFY, '..'))
 SIM = os.path.join(REPO, 'sim')
 ACTIVITY_ROOTS = [os.path.join(VERIFY, 'docs', 'memory'), os.path.join(VERIFY, 'docs', 'features'),

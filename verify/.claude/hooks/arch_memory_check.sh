@@ -7,7 +7,7 @@
 
 # verify/ root = two levels above this script, so it works wherever Claude was launched
 VERIFY="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FILES="script/uvm_env_config_template.json json/module.json script/gen_uvm_env.py"
+FILES="script/uvm_env_config_template.json json/module.json script/env_tools/gen_uvm_env.py"
 GITDIR=$(git -C "$VERIFY" rev-parse --absolute-git-dir 2>/dev/null)
 STATE="${GITDIR:-$VERIFY}/arch_memory_hook.state"
 

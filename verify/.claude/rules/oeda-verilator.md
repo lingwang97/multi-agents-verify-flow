@@ -2,8 +2,8 @@
 paths:
   - "**/*.sv"
   - "**/*.svh"
-  - "script/gen_uvm_env.py"
-  - "script/gen_uvc.py"
+  - "script/env_tools/gen_uvm_env.py"
+  - "script/env_tools/gen_uvc.py"
 ---
 
 # Verilator / OPEN_EDA coding rules (canonical home)

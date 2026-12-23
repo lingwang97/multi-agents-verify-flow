@@ -4,7 +4,7 @@ uvm_env_config_template.json (or a proposal draft) - for choosing a level
 partition, reviewing the config before `gen_uvm_env.py --guvc`, and review
 meetings.
 
-Usage (from script/):
+Usage (from script/env_tools/):
   python3 config_view.py                                   # the project config, text diagram
   python3 config_view.py -c <draft.json> --title "Proposal B: 2 blocks + system" \\
       --subsystem ss_a=m1,m2                               # subsystem sketch (planning only)
@@ -992,7 +992,7 @@ def files_view(cfg, facts, subviews=()):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("-c", "--config", default=os.path.join(HERE, "uvm_env_config_template.json"))
+    ap.add_argument("-c", "--config", default=os.path.join(os.path.dirname(HERE), "uvm_env_config_template.json"))
     ap.add_argument("--title", default="")
     ap.add_argument("--subsystem", action="append", default=[], metavar="NAME=m1,m2",
                     help="subsystem sketch, drawn as planning-only (a config 'subsystems' entry is "
