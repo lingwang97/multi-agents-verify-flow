@@ -81,6 +81,8 @@ def is_tb_source(fname, uvm_home):
         return True
     if uvm_home and os.path.normpath(uvm_home).replace('\\', '/') in os.path.normpath(p).replace('\\', '/'):
         return True
+    if os.path.basename(p).startswith('verilated_'):        # Verilator's own library (verilated_std.sv)
+        return True
     return '/uvm_pkg.sv' in p or '/uvm-1.2/' in p or p.endswith('uvm_pkg.sv')
 
 

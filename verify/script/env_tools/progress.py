@@ -1,0 +1,1162 @@
+#!/usr/bin/env python3
+"""progress - where does every module's verification stand right now?
+
+Reads what is on disk (nothing is asked from a running agent) and writes one
+snapshot plus two views of it under sim/progress/:
+
+  status.json      the snapshot (per module: agent state, the 8 stages, feature
+                   points, UVC files, reference model, cases, runs, bugs,
+                   coverage, open gaps; on top: decisions waiting for the user,
+                   alerts, simulations running now, trends)
+  index.html       the dashboard, self-contained (no external resource), reloads itself
+
+Sources: script/uvm_env_config_template.json, json/case/*.json,
+docs/features/<mod>/ (feature list, PROGRESS.md), docs/memory/dev|debug/<mod>.md,
+docs/memory/leader_taskboard.md, docs/review/, uvc/<mod>/, seq/, test/ and the
+wsim / wsim_oeda invocation dirs under sim/ (result.txt, sim.log, coverage.dat).
+Measured values (files, runs, coverage) and self-reported ones (feature status,
+gaps, bug log) are kept apart on the page; a `partial` point is never counted as
+verified, and no finish time is predicted.
+
+Usage (from verify/):
+  python3 script/env_tools/progress.py                 # one snapshot + text summary
+  python3 script/env_tools/progress.py --watch 60      # refresh every 60 s until Ctrl-C
+  python3 script/env_tools/progress.py --text          # text summary only, nothing written
+  python3 script/env_tools/progress.py --demo -o <dir>  # page from built-in sample data (layout reference)
+  ... --active 15    minutes without a write before a module counts as not being worked on
+  ... --root <repo>  another checkout (default: the repo this script lives in)
+Read-only outside sim/progress/. Python 3.6+, standard library only.
+"""
+import argparse
+import difflib
+import glob
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_tools
+sys.path.insert(0, HERE)
+import cov_gaps      # noqa: E402  (coverage.dat parser, DUT/TB source filter)
+import ops_watch     # noqa: E402  (process list)
+
+REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
+VERIFY = os.path.join(REPO, 'verify')
+SIM = os.path.join(REPO, 'sim')
+
+e = html.escape
+STAGES = [('feat', 'Features'), ('uvc', 'UVC components'), ('ref', 'Reference model'), ('tests', 'Tests / seqs'),
+          ('oeda', 'oEDA sim / debug'), ('vcs', 'VCS confirm'), ('cov', 'Coverage'), ('review', 'Review / deliver')]
+FEAT_ORDER = [('done', 'done'), ('partial', 'partial'), ('in-dev', 'in dev'), ('confirmed', 'confirmed'), ('proposed', 'proposed')]
+FEAT_KEYS = [k for k, _ in FEAT_ORDER]
+TS_RE = re.compile(r'_(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})')
+DATE_RE = re.compile(r'(\d{4}-\d{2}-\d{2})')
+ENV_STATUS = ('compile_error', 'license_error', 'compile_timeout', 'sim_setup_error')
+STUB_MARK = 'TODO: real stimulus'
+
+
+def set_root(root):
+    global REPO, VERIFY, SIM
+    REPO = os.path.abspath(root)
+    VERIFY = os.path.join(REPO, 'verify')
+    SIM = os.path.join(REPO, 'sim')
+    cov_gaps.REPO, cov_gaps.SIM = REPO, SIM
+    ops_watch.REPO, ops_watch.SIM, ops_watch.VERIFY = REPO, SIM, VERIFY
+
+
+# ------------------------------------------------------------------ small helpers
+def read(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return f.read()
+    except (OSError, IOError):
+        return ''
+
+
+def load_json(path, default):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, IOError, ValueError):
+        return default
+
+
+def mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def newest(paths):
+    """(mtime, path) of the newest file among files / directory trees"""
+    best = (0.0, None)
+    for p in paths:
+        if os.path.isdir(p):
+            for d, _, files in os.walk(p):
+                for f in files:
+                    m = mtime(os.path.join(d, f))
+                    if m > best[0]:
+                        best = (m, os.path.join(d, f))
+        elif os.path.isfile(p):
+            m = mtime(p)
+            if m > best[0]:
+                best = (m, p)
+    return best
+
+
+def rel(path):
+    return os.path.relpath(path, REPO).replace('\\', '/')
+
+
+def stamp(t, fmt='%m-%d %H:%M'):
+    return time.strftime(fmt, time.localtime(t)) if t else '-'
+
+
+def age_txt(sec):
+    m = int(sec // 60)
+    return '%d min' % m if m < 60 else ('%d h %02d min' % (m // 60, m % 60) if m < 2880 else '%d d' % (m // 1440))
+
+
+def pct(a, b):
+    return int(round(100.0 * a / b)) if b else None
+
+
+def clean(cell):
+    return re.sub(r'[`*]', '', cell).strip()
+
+
+def md_tables(text):
+    """every markdown table as (header cells lower-case, rows of cells)"""
+    out, cur = [], None
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith('|') and s.count('|') >= 2:
+            cells = [c.strip() for c in s.strip('|').split('|')]
+            if cur is None:
+                cur = ([c.lower() for c in cells], [])
+            elif not all(re.match(r'^:?-{2,}:?$', c) for c in cells if c):
+                cur[1].append(cells)
+        elif cur is not None:
+            out.append(cur)
+            cur = None
+    if cur is not None:
+        out.append(cur)
+    return out
+
+
+def col(head, *names):
+    for n in names:
+        for i, h in enumerate(head):
+            if n in h:
+                return i
+    return None
+
+
+def section_items(text, title_re):
+    """list items under every heading matching title_re (up to the next heading)"""
+    items, on = [], False
+    for line in text.splitlines():
+        if re.match(r'^\s*(#{1,6}\s|\*\*[^*]+\*\*\s*:?\s*$)', line):
+            on = bool(re.search(title_re, line, re.I))
+            continue
+        m = re.match(r'^\s*[-*+]\s+(.*\S)', line)
+        if on and m and not re.match(r'^(none|n/a|-)\.?$', clean(m.group(1)), re.I):
+            items.append(clean(m.group(1)))
+    return items
+
+
+# ------------------------------------------------------------------ static inputs
+def load_config():
+    cfg = load_json(os.path.join(VERIFY, 'script', 'uvm_env_config_template.json'), {})
+    units = []
+    for m in cfg.get('modules') or []:
+        if isinstance(m, dict) and m.get('name'):
+            units.append({'name': m['name'].lower(), 'kind': 'module', 'level': 'block', 'adapter': m.get('adapter_type') or ''})
+    for s in cfg.get('subsystems') or []:
+        if isinstance(s, dict) and s.get('name'):
+            units.append({'name': s['name'].lower(), 'kind': 'subsystem', 'adapter': '',
+                          'level': 'subsystem (%s)' % ' + '.join(s.get('members') or [])})
+    return cfg.get('project_name') or 'chip', units
+
+
+def load_cases(name):
+    """[(case, UVM_TESTNAME, iteration)] of json/case/<name>.json"""
+    d = load_json(os.path.join(VERIFY, 'json', 'case', name + '.json'), {})
+    out = []
+    for case, v in (d.get('tests') or {}).items():
+        if isinstance(v, dict):
+            try:
+                it = int(v.get('iteration') or 1)
+            except ValueError:
+                it = 1
+            out.append((case, v.get('UVM_TESTNAME') or case, it))
+    return out
+
+
+def parse_features(name):
+    path = os.path.join(VERIFY, 'docs', 'features', name, name + '_features.md')
+    text = read(path)
+    feats = []
+    for head, rows in md_tables(text):
+        ci = col(head, 'status')
+        if ci is None:
+            continue
+        cid, cdesc, cmeth = col(head, 'id'), col(head, 'desc', 'feature', 'point'), col(head, 'method')
+        ccase, cev = col(head, 'case', 'test'), col(head, 'evidence')
+        for r in rows:
+            def g(i):
+                return (clean(r[i]) if i is not None and i < len(r) else '') or '-'
+            raw = g(ci)
+            st = raw.lower()
+            key = next((k for k in ('in-dev', 'proposed', 'confirmed', 'partial', 'done') if st.startswith(k)), None)
+            if key is None and st.startswith('in dev'):
+                key = 'in-dev'
+            extra = raw[len(key):].strip(' -:;,') if key else raw
+            ev = g(cev)
+            feats.append({'id': g(cid), 'desc': g(cdesc), 'method': g(cmeth), 'status': key or 'other', 'cases': g(ccase),
+                          'evidence': ' - '.join(x for x in (extra, ev if ev != '-' else '') if x) or '-'})
+    if not feats:        # no table: list items carrying a status word
+        for line in text.splitlines():
+            m = re.match(r'^\s*[-*+]\s+(.*)', line)
+            s = re.search(r'\b(proposed|confirmed|in-dev|partial|done)\b', line, re.I)
+            if m and s:
+                body = clean(m.group(1))
+                fid = re.match(r'^([A-Za-z]+[-_]?\d+)\b[:.\s-]*', body)
+                feats.append({'id': fid.group(1) if fid else '-', 'desc': body[fid.end():] if fid else body, 'method': '-',
+                              'status': s.group(1).lower(), 'cases': '-', 'evidence': '-'})
+    counts = {k: sum(1 for f in feats if f['status'] == k) for k in FEAT_KEYS}
+    return {'path': path if text else None, 'list': feats, 'counts': counts}
+
+
+def parse_memory(path):
+    """## <date> <title> entries with their '- Key: value' lines"""
+    out, cur = [], None
+    for line in read(path).splitlines():
+        m = re.match(r'^##\s+(\d{4}-\d{2}-\d{2})\s+(.*\S)', line)
+        if m:
+            cur = {'date': m.group(1), 'title': clean(m.group(2)), 'f': {}}
+            out.append(cur)
+            continue
+        k = re.match(r'^\s*[-*]\s+\**([A-Za-z ]+?)\**\s*:\s*(.*)', line)
+        if cur is not None and k:
+            cur['f'][k.group(1).strip().lower()] = clean(k.group(2))
+    return out
+
+
+def checkpoints(path):
+    """dated one-line records: [(date, text)]"""
+    out = []
+    for line in read(path).splitlines():
+        m = re.match(r'^\s*(?:[-*+]\s+)?\**(\d{4}-\d{2}-\d{2})\**\s*[:|\-]?\s*(.*\S)', line)
+        if m and not line.lstrip().startswith('#'):
+            out.append((m.group(1), clean(m.group(2))))
+    return out
+
+
+def taskboard():
+    rows = []
+    for head, body in md_tables(read(os.path.join(VERIFY, 'docs', 'memory', 'leader_taskboard.md'))):
+        cm, co, cs, cd, ct = col(head, 'module', 'scope'), col(head, 'owner', 'agent'), col(head, 'status'), col(head, 'date'), col(head, 'task')
+        if cm is None or cs is None:
+            continue
+        for r in body:
+            def g(i):
+                return clean(r[i]) if i is not None and i < len(r) else ''
+            rows.append({'scope': g(cm), 'owner': g(co), 'status': g(cs), 'date': g(cd), 'task': g(ct)})
+    return rows
+
+
+# ------------------------------------------------------------------ UVC files
+def uvc_baseline(unit):
+    """dir holding the untouched generator output of this UVC (cached under sim/progress/.baseline)"""
+    gen = os.path.join(VERIFY, 'script', 'env_tools', 'gen_uvc.py')
+    base = os.path.join(SIM, 'progress', '.baseline', '%s_%s' % (unit['name'], unit['adapter'] or 'none'))
+    tag = os.path.join(base, '.stamp')
+    if not os.path.isfile(gen):
+        return None
+    if mtime(tag) < mtime(gen):
+        cmd = [sys.executable, gen, '-n', unit['name'], '-o', base] + (['-t', unit['adapter']] if unit['adapter'] else [])
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0:
+            return None
+        with open(tag, 'w') as f:
+            f.write('ok\n')
+    return base
+
+
+def norm_lines(path):
+    return [l.rstrip() for l in read(path).splitlines()]
+
+
+def uvc_files(unit, now, active_s):
+    src = os.path.join(VERIFY, 'uvc', unit['name'], 'src')
+    if unit['kind'] != 'module' or not os.path.isdir(src):
+        return []
+    base = uvc_baseline(unit)
+    out = []
+    for f in sorted(os.listdir(src)):
+        p = os.path.join(src, f)
+        if not f.endswith(('.sv', '.svh')) or not os.path.isfile(p):
+            continue
+        cur = norm_lines(p)
+        ref = os.path.join(base, 'src', f) if base else None
+        if ref and os.path.isfile(ref):
+            add = rem = 0
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, norm_lines(ref), cur, autojunk=False).get_opcodes():
+                if tag != 'equal':
+                    rem += i2 - i1
+                    add += j2 - j1
+            changed, state = '+%d / -%d' % (add, rem), ('pending' if add + rem == 0 else 'done')
+        elif base:
+            changed, state = '+%d' % len(cur), 'done'
+            add = len(cur)
+        else:
+            changed, state, add = '?', 'na', 0
+        m = mtime(p)
+        if state == 'done' and now - m <= active_s:
+            state = 'active'
+        text = '\n'.join(cur)
+        facts = []
+        for word, label in ((r'\bcovergroup\b', 'covergroup'), (r'\bassert\s+property\b', 'SVA'), (r'\bconstraint\b', 'constraint')):
+            n = len(re.findall(word, text))
+            if n:
+                facts.append('%d %s' % (n, label))
+        if 'TODO' in text:
+            facts.append('%d TODO' % text.count('TODO'))
+        note = ['added by hand'] if (base and not (ref and os.path.isfile(ref))) else (['generated stub'] if state == 'pending' else [])
+        out.append({'name': f, 'state': state, 'changed': changed, 'last': stamp(m) if state != 'pending' else '-',
+                    'note': note[0] if note else '', 'facts': ', '.join(facts)})
+    return out
+
+
+def ref_model(unit, texts):
+    root = os.path.join(VERIFY, 'uvc', unit['name'])
+    files = [p for p in glob.glob(os.path.join(root, '**', '*'), recursive=True)
+             if os.path.isfile(p) and re.search(r'(ref[_]?model|refmod|_rm\.sv$)', os.path.basename(p), re.I)]
+    said = ''
+    for t in texts:
+        for line in t.splitlines():
+            if re.search(r'ref(erence)?[ _-]?model', line, re.I) and not line.lstrip().startswith('#'):
+                said = clean(line.lstrip(' -*+|'))
+    rm = {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': said[:240] or '-'}
+    if files:
+        f = max(files, key=mtime)
+        stem = os.path.splitext(os.path.basename(f))[0]
+        users = [os.path.basename(p) for p in glob.glob(os.path.join(root, '**', '*.sv'), recursive=True)
+                 if p != f and stem in read(p)]
+        rm.update(state='done' if users else 'active', file=', '.join(rel(x) for x in files),
+                  integrated=['referenced in %s', ', '.join(sorted(users)[:4])] if users else 'not referenced by any UVC file yet',
+                  last=stamp(mtime(f)))
+    return rm
+
+
+def seq_bodies(name):
+    """seq class name -> 'filled' | 'stub'"""
+    out = {}
+    for path in glob.glob(os.path.join(VERIFY, 'seq', '*%s*.sv' % name)):
+        for m in re.finditer(r'^\s*class\s+(\w+)\b(.*?)^\s*endclass', read(path), re.S | re.M):
+            out[m.group(1)] = 'stub' if STUB_MARK in m.group(2) else 'filled'
+    return out
+
+
+# ------------------------------------------------------------------ simulation runs
+def first_error(log):
+    try:
+        with open(log, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if re.match(r'^\s*(UVM_ERROR|UVM_FATAL)\s+(?!:)', line) or line.startswith('%Error') or line.startswith('Error-['):
+                    s = re.sub(r'^\s*(UVM_\w+)\s+\S+\(\d+\)\s+@', r'\1 @', line.strip())
+                    return s[:170]
+    except (OSError, IOError):
+        pass
+    return ''
+
+
+def last_line(log):
+    try:
+        with open(log, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 4000))
+            lines = [l.strip() for l in f.read().decode('utf-8', 'replace').splitlines() if l.strip()]
+            return lines[-1][:170] if lines else ''
+    except (OSError, IOError):
+        return ''
+
+
+def scan_invocations(case_mod, now, stall_s, live_procs):
+    """every wsim / wsim_oeda invocation dir whose cases belong to a known module"""
+    invs = []
+    for d in glob.glob(os.path.join(SIM, 'uvm_scratch_*')):
+        if not os.path.isdir(d):
+            continue
+        base = os.path.basename(d)
+        oeda = base.startswith('uvm_scratch_oeda_')
+        rest = base[len('uvm_scratch_oeda_' if oeda else 'uvm_scratch_'):]
+        ts = TS_RE.search(rest)
+        target = rest[:ts.start()] if ts else rest
+        res = os.path.join(d, 'result.txt')
+        runs, closed = [], False
+        for line in read(res).splitlines():
+            if line.startswith('pass rate is:'):
+                closed = True
+                continue
+            p = line.split()
+            if len(p) >= 2:
+                runs.append((p[0], p[1]))
+        simdirs = [s for s in glob.glob(os.path.join(d, 'sim_*_iter*')) if os.path.isdir(s)]
+        started = set(re.sub(r'^sim_(.*)_iter\d+$', r'\1', os.path.basename(s)) for s in simdirs)
+        cases = set(c for c, _ in runs) | started | set(os.path.basename(c)[5:] for c in glob.glob(os.path.join(d, 'comp_*')))
+        mods = set(case_mod[c] for c in cases if c in case_mod)
+        if not mods:
+            continue
+        if ts:
+            try:
+                start = time.mktime(tuple(int(x) for x in ts.groups()) + (0, 0, -1))
+            except (ValueError, OverflowError):
+                start = 0
+        else:
+            start = min([mtime(c) for c in glob.glob(os.path.join(d, 'comp_*'))] or [mtime(d)])
+        last = max([mtime(res), mtime(d)] + [mtime(s) for s in simdirs] + [mtime(os.path.join(s, 'sim.log')) for s in simdirs])
+        if closed:
+            state = 'finished'
+        elif live_procs or now - last <= stall_s:
+            state = 'running'
+        else:
+            state = 'aborted'
+        if not closed and oeda:       # runs finished so far sit in the run dirs
+            done_dirs = [s for s in simdirs if os.path.isfile(os.path.join(s, 'result.line'))]
+            runs = runs + [tuple(read(os.path.join(s, 'result.line')).split()[:2]) for s in done_dirs
+                           if len(read(os.path.join(s, 'result.line')).split()) >= 2]
+        invs.append({'dir': d, 'flow': 'oEDA' if oeda else 'VCS', 'target': target, 'runs': runs, 'state': state,
+                     'start': start, 'end': mtime(res) if closed else last, 'mods': sorted(mods), 'simdirs': simdirs,
+                     'cov': bool(glob.glob(os.path.join(d, 'sim_*_iter*', 'coverage.dat')))})
+    return sorted(invs, key=lambda i: i['end'])
+
+
+def case_log(inv, case):
+    if inv['flow'] == 'oEDA':
+        logs = sorted(glob.glob(os.path.join(inv['dir'], 'sim_%s_iter*' % case, 'sim.log')))
+        for l in logs:
+            s = first_error(l)
+            if s:
+                return s
+        bd = read(os.path.join(inv['dir'], 'comp_' + case, 'build_dir')).strip()
+        return first_error(os.path.join(bd, 'compile.log')) if bd else ''
+    for l in glob.glob(os.path.join(inv['dir'], '**', '*sim_%s*' % case, 'sim.log'), recursive=True):
+        s = first_error(l)
+        if s:
+            return s
+    return ''
+
+
+def cov_of(inv, cases, cache):
+    """DUT coverage of the given cases in one oEDA invocation: {page: [hit, total]}, holes, stuck bits"""
+    dats = [p for c in sorted(cases) for p in glob.glob(os.path.join(inv['dir'], 'sim_%s_iter*' % c, 'coverage.dat'))]
+    if not dats:
+        return None
+    key = 'v2|%s|%s|%d' % (os.path.basename(inv['dir']), ','.join(sorted(cases)), int(max(mtime(p) for p in dats)))
+    if key in cache:
+        return cache[key]
+    points = {}
+    for p in dats:
+        cov_gaps.parse_dat(p, points)
+    uvm_home = os.environ.get('UVM_HOME', '')
+    stats, holes, tog = {}, [], {}
+    for count, a in points.values():
+        fname = a.get('filename', '?')
+        if cov_gaps.is_tb_source(fname, uvm_home):
+            continue
+        page = a.get('page', 'v_?').split('/')[0]
+        st = stats.setdefault(page, [0, 0])
+        st[1] += 1
+        st[0] += 1 if count > 0 else 0
+        if page.startswith('v_toggle'):
+            m = cov_gaps.TOGGLE_DIR_RE.match(a.get('comment', '?'))
+            sig = (a.get('hier', '') + '.' if a.get('hier') else '') + (m.group('sig') if m else a.get('comment', '?'))
+            tog[sig] = tog.get(sig, 0) + count
+        elif count == 0 and not page.startswith('v_cover'):
+            holes.append(['%s:%s' % (os.path.basename(fname), a.get('lineno', '?')), page[2:], a.get('comment', '')[:80]])
+    stuck = sorted(s for s, n in tog.items() if n == 0)
+    res = {'stats': stats, 'holes': sorted(holes)[:12], 'nholes': len(holes), 'stuck': stuck[:8], 'nstuck': len(stuck)}
+    cache[key] = res
+    return res
+
+
+# ------------------------------------------------------------------ collect
+def collect(active_min=15):
+    now = time.time()
+    active_s = active_min * 60
+    project, units = load_config()
+    cases = {u['name']: load_cases(u['name']) for u in units}
+    case_mod = {c: n for n, cl in cases.items() for c, _, _ in cl}
+    procs = ops_watch.processes()
+    invs = scan_invocations(case_mod, now, max(active_s, 1200), bool(procs))
+    board = taskboard()
+    cache_path = os.path.join(SIM, 'progress', 'cov_cache.json')
+    cache = load_json(cache_path, {})
+    used = {}
+    needs, alerts, live, modules = [], [], [], []
+
+    def durations(target, flow):
+        ds = sorted(i['end'] - i['start'] for i in invs if i['state'] == 'finished' and i['target'] == target
+                    and i['flow'] == flow and i['start'] and i['end'] > i['start'])
+        return ds[len(ds) // 2] if ds else None
+
+    for u in units:
+        name = u['name']
+        mine = [i for i in invs if name in i['mods']]
+        my_cases = cases[name]
+        feats = parse_features(name)
+        fdir = os.path.join(VERIFY, 'docs', 'features', name)
+        prog_path = os.path.join(fdir, 'PROGRESS.md')
+        devm, dbgm = [os.path.join(VERIFY, 'docs', 'memory', k, name + '.md') for k in ('dev', 'debug')]
+        prog_text = read(prog_path)
+        comps = uvc_files(u, now, active_s)
+        rm = ref_model(u, [prog_text, read(devm)])
+        bodies = seq_bodies(name)
+
+        # ---- cases: latest result per flow, rounds, failure streak
+        crow, latest = [], {'oEDA': {}, 'VCS': {}}
+        for case, test, _ in my_cases:
+            row = {'name': case, 'body': bodies.get(re.sub(r'_test$', '_seq', test), '-'), 'oeda': '-', 'vcs': '-', 'rounds': 0, 'sig': '', 'streak': 0}
+            for inv in mine:
+                st = [s for c, s in inv['runs'] if c == case]
+                if not st:
+                    continue
+                row['rounds'] += 1
+                worst = 'pass' if all(s == 'PASS' for s in st) else next(s for s in st if s != 'PASS').lower()
+                latest[inv['flow']][case] = worst
+                row['oeda' if inv['flow'] == 'oEDA' else 'vcs'] = worst
+                row['streak'] = 0 if worst == 'pass' else row['streak'] + 1
+                row['sig_inv'] = inv if worst != 'pass' else None
+            sig_inv = row.pop('sig_inv', None)
+            if sig_inv:
+                row['sig'] = case_log(sig_inv, case)
+            if row['streak'] >= 3:
+                alerts.append({'level': 'serious', 'mod': name, 'text': ['%s failed %d runs in a row - the debug loop is not converging', case, row['streak']]})
+            for flow, key in (('oEDA', 'oeda'), ('VCS', 'vcs')):
+                if row[key] == 'compile_error':
+                    alerts.append({'level': 'serious', 'mod': name, 'text': ['%s does not build on %s (compile_error)', case, flow]})
+                elif row[key] in ENV_STATUS:
+                    alerts.append({'level': 'warning', 'mod': name, 'text': ['%s: %s on %s - an environment problem, not a test result', case, row[key], flow]})
+            crow.append(row)
+        passes = {k: [sum(1 for v in latest[f].values() if v == 'pass'), len(latest[f])] for f, k in (('oEDA', 'oeda'), ('VCS', 'vcs'))}
+
+        # ---- runs of this module
+        runs = []
+        for inv in reversed(mine[-12:]):
+            st = [s for c, s in inv['runs'] if case_mod.get(c) == name]
+            dur = inv['end'] - inv['start'] if inv['start'] and inv['end'] > inv['start'] else 0
+            expect = sum(it for _, _, it in my_cases) if inv['target'] == name else len(st)
+            expect = max(expect, len([s for s in inv['simdirs'] if case_mod.get(re.sub(r'^sim_(.*)_iter\d+$', r'\1', os.path.basename(s))) == name]))
+            runs.append({'when': stamp(inv['start'] or inv['end']), 'flow': inv['flow'], 'target': inv['target'], 'state': inv['state'],
+                         'pass': st.count('PASS'), 'fail': len(st) - st.count('PASS'), 'total': max(expect, len(st)),
+                         'min': int(round(dur / 60.0)), 'dir': rel(inv['dir'])})
+            if inv['state'] == 'aborted':
+                alerts.append({'level': 'serious', 'mod': name, 'text': ['run %s has no result and no write for %s - it looks aborted, rerun it',
+                                                                         os.path.basename(inv['dir']), age_txt(now - inv['end'])]})
+            if inv['state'] == 'running' and not any(l['dir'] == rel(inv['dir']) for l in live):
+                typ = durations(inv['target'], inv['flow'])
+                el = now - inv['start'] if inv['start'] else 0
+                logs = [os.path.join(s, 'sim.log') for s in inv['simdirs']]
+                tail = last_line(max(logs, key=mtime)) if logs else ''
+                tot = max(expect, len(inv['runs']), len(inv['simdirs']))
+                live.append({'mod': ', '.join(inv['mods']), 'flow': inv['flow'], 'target': inv['target'], 'elapsed': int(el // 60),
+                             'typical': int(typ // 60) if typ else None, 'done': len(inv['runs']), 'total': tot,
+                             'pass': [s for _, s in inv['runs']].count('PASS'),
+                             'fail': len(inv['runs']) - [s for _, s in inv['runs']].count('PASS'), 'dir': rel(inv['dir']), 'tail': tail})
+                if typ and el > 2 * typ and el - typ > 300:
+                    alerts.append({'level': 'warning', 'mod': name, 'text': ['run %s is at %s; the same target usually takes %s',
+                                                                             inv['target'], age_txt(el), age_txt(typ)]})
+
+        # ---- coverage (oEDA -covrpt runs, DUT sources only)
+        cnames = set(c for c, _, _ in my_cases)
+        trend, tl, cur = [], [], None
+        for inv in [i for i in mine if i['flow'] == 'oEDA' and i['cov']][-10:]:
+            c = cov_of(inv, cnames, cache)
+            if not c:
+                continue
+            used['v2|%s|%s|' % (os.path.basename(inv['dir']), ','.join(sorted(cnames)))] = 1
+            cur = (c, inv)
+            ln = c['stats'].get('v_line')
+            if ln and ln[1]:
+                trend.append(pct(ln[0], ln[1]))
+                tl.append(stamp(inv['end']))
+        cov = {'line': None, 'toggle': None, 'branch': None, 'func': None, 'trend': trend, 'trend_t': tl, 'holes': [], 'nholes': 0, 'src': '-'}
+        if cur:
+            c, inv = cur
+            for k, page in (('line', 'v_line'), ('toggle', 'v_toggle'), ('branch', 'v_branch')):
+                st = c['stats'].get(page)
+                cov[k] = pct(st[0], st[1]) if st else None
+            cg = [v for p, v in c['stats'].items() if p.startswith('v_cover')]
+            if cg:
+                cov['func'] = pct(sum(v[0] for v in cg), sum(v[1] for v in cg))
+            cov['holes'] = c['holes'] + [[s, 'toggle', 'bit never toggled'] for s in c['stuck']]
+            cov['nholes'] = c['nholes'] + c['nstuck']
+            cov['src'] = rel(inv['dir'])
+
+        # ---- self-reported: gaps, blockers, bugs, events
+        gaps = section_items(prog_text, r'open gaps?')
+        for b in section_items(prog_text, r'blocker|waiting for|pending (user|approval)|awaiting'):
+            needs.append({'mod': name, 'kind': 'Blocker', 'text': b[:200], 'wait': age_txt(now - mtime(prog_path)), 'where': rel(prog_path)})
+        bugs = []
+        for n, b in enumerate(parse_memory(dbgm), 1):
+            fix = b['f'].get('fix', '')
+            is_open = not fix or re.match(r'^(open|pending|tbd|todo|none|-|\?)', fix, re.I)
+            bugs.append({'id': 'B%d' % n, 'state': 'open' if is_open else 'fixed', 'title': b['title'], 'cause': b['f'].get('root cause', '-') or '-', 'date': b['date']})
+        bugs.reverse()
+        ev = [(d, 'dev', t) for d, t in checkpoints(prog_path)] + [(d, 'debug', t) for d, t in checkpoints(dbgm)]
+        ev += [(x['date'], 'dev', x['title']) for x in parse_memory(devm)] + [(x['date'], 'debug', 'bug: ' + x['title']) for x in parse_memory(dbgm)]
+        ev += [(stamp(i['end'], '%Y-%m-%d %H:%M'), 'sim', '%s %s %s: %d of %d passed' % (
+            i['flow'], i['target'], i['state'], [s for _, s in i['runs']].count('PASS'), len(i['runs']))) for i in mine if i['state'] != 'running']
+        ev += [(stamp(i['start'] or i['end'], '%Y-%m-%d %H:%M'), 'sim', '%s %s started' % (i['flow'], i['target'])) for i in mine if i['state'] == 'running']
+        events = [[d, w, t[:200]] for d, w, t in sorted(set(ev), reverse=True)[:14]]
+
+        # ---- review / structure
+        reviews = [p for p in glob.glob(os.path.join(VERIFY, 'docs', 'review', '*.md')) if re.search(r'(^|[_\W])%s([_\W]|$)' % re.escape(name), os.path.basename(p))]
+        sdir = os.path.join(VERIFY, 'docs', 'structure')
+        if os.path.isdir(os.path.join(sdir, 'baseline')):
+            logl = [l.strip() for l in read(os.path.join(sdir, 'baseline', 'CHANGELOG.md')).splitlines() if l.strip()]
+            logl = logl or [l.strip() for l in read(os.path.join(sdir, 'CHANGELOG.md')).splitlines() if l.strip()]
+            last = clean(logl[-1].lstrip('-|# '))[:200] if logl else ''
+            structure = {'state': 'warning' if re.search(r'drift', last, re.I) else 'done',
+                         'note': last or 'baseline frozen; no --compare logged yet (envdiag.py --compare ... --log)'}
+        else:
+            structure = {'state': 'na', 'note': 'no structure baseline in this project'}
+
+        # ---- agent state (inferred from files; the taskboard names the agent)
+        srcs = [os.path.join(VERIFY, 'uvc', name), fdir, devm, dbgm, os.path.join(VERIFY, 'json', 'case', name + '.json')]
+        srcs += glob.glob(os.path.join(VERIFY, 'seq', '*%s*' % name)) + glob.glob(os.path.join(VERIFY, 'test', '*%s*' % name))
+        lw = newest(srcs)
+        running_inv = [i for i in mine if i['state'] == 'running']
+        rows = [r for r in board if re.search(r'(^|[^\w])%s([^\w]|$)' % re.escape(name), r['scope']) and not re.match(r'^(done|closed|cancel)', r['status'], re.I)]
+        owner = rows[-1]['owner'] if rows else ''
+        ran_real = any('smoke' not in c and case_mod.get(c) == name for i in mine for c, _ in i['runs'])
+        debug_side = (mtime(dbgm) or ran_real) and max([mtime(dbgm)] + [i['end'] for i in mine]) > max(mtime(devm), mtime(prog_path), newest(srcs[:1])[0])
+        typ = next((t for t in ('debug_agent', 'dev_agent', 'review_agent') if t.split('_')[0] in owner.lower()), None)
+        typ = typ or ('-' if not lw[1] and not mine else ('debug_agent' if debug_side else 'dev_agent'))
+        last_any = max([lw[0]] + [i['end'] for i in mine])
+        if running_inv:
+            state, act = 'running', ['simulation running: %s %s', running_inv[-1]['flow'], running_inv[-1]['target']]
+        elif lw[1] and now - lw[0] <= active_s:
+            state, act = 'running', ['last write: %s', rel(lw[1])]
+        elif feats['counts']['proposed']:
+            state, act = 'waiting', ['feature list proposed - waiting for your confirmation']
+        elif any(i['state'] == 'aborted' for i in mine[-1:]):
+            state, act = 'stalled', ['last run has no result and nothing is writing']
+        elif not last_any:
+            state, act = 'idle', ['not started']
+        else:
+            state, act = 'idle', ['no write for %s', age_txt(now - last_any)]
+        agent = {'type': typ, 'state': state, 'age_min': int((now - last_any) // 60) if last_any else None,
+                 'since': rows[-1]['date'] if rows else '-', 'activity': act,
+                 'source': 'file times + sim dirs' + (' + taskboard' if rows else '')}
+        for r in rows:
+            if re.search(r'await|waiting for (the )?user|user confirmation|user approval', r['status'], re.I):
+                needs.append({'mod': name, 'kind': 'Taskboard', 'text': ('%s - %s' % (r['task'], r['status']))[:200], 'wait': r['date'], 'where': 'docs/memory/leader_taskboard.md'})
+
+        # ---- decisions the flow itself asks for
+        fc = feats['counts']
+        if fc['proposed']:
+            needs.append({'mod': name, 'kind': 'Feature list', 'text': ['%d proposed feature points wait for your confirmation', fc['proposed']],
+                          'wait': age_txt(now - mtime(feats['path'])), 'where': rel(feats['path'])})
+        op = pct(*passes['oeda'])
+        if op is not None and op >= 80 and not passes['vcs'][1] and len(latest['oEDA']) > 1:
+            needs.append({'mod': name, 'kind': 'VCS tier', 'text': ['oEDA pass rate %d%% >= 80%%: the VCS module regression can be approved', op],
+                          'wait': '-', 'where': 'docs/ops/multi_agent_ops.md, section 3'})
+
+        # ---- stages
+        changed = [c for c in comps if c['state'] in ('done', 'active')]
+        real = [c for c in crow if 'smoke' not in c['name']]
+        real_pass = [c for c in real if c['oeda'] == 'pass' and c['body'] != 'stub']
+        stubs = [c for c in crow if c['body'] == 'stub']
+
+        def run_stage(key, flow):
+            p, t = passes[key]
+            if any(i['state'] == 'running' and i['flow'] == flow for i in mine):
+                return 'active', ['running, %d / %d pass', p, t]
+            if not t:
+                return 'pending', ''
+            return ('done' if p == t and not stubs else 'active'), ['%d / %d pass', p, t]
+        st = []
+        st.append(('pending', ['no feature list']) if not feats['list'] else
+                  (('blocked', ['%d proposed, waiting for you', fc['proposed']]) if fc['proposed'] else ('done', ['%d points', len(feats['list'])])))
+        st.append(('pending', '') if not changed else (('done' if real_pass and not any(c['state'] == 'active' for c in comps) else 'active'),
+                                                       ['%d of %d files changed', len(changed), len(comps)]))
+        st.append((rm['state'], ['no reference model file'] if rm['state'] == 'na' else rm['integrated']))
+        st.append(('pending', '') if not real else (('active' if stubs else 'done'), ['%d cases, %d still stubs', len(crow), len(stubs)]))
+        st.append(run_stage('oeda', 'oEDA'))
+        st.append(run_stage('vcs', 'VCS'))
+        st.append(('pending', '') if cov['line'] is None else ('active', ['line %d%%, %d holes', cov['line'], cov['nholes']]))
+        st.append(('done', os.path.basename(max(reviews, key=mtime))) if reviews else ('pending', ''))
+        stages = [{'key': k, 'label': l, 'state': s, 'note': n} for (k, l), (s, n) in zip(STAGES, st)]
+
+        modules.append({'name': name, 'level': u['level'], 'agent': agent, 'stages': stages, 'features': fc,
+                        'feature_list': feats['list'], 'pass': passes, 'coverage': cov, 'components': comps, 'ref_model': rm,
+                        'cases': [{k: v for k, v in c.items() if k != 'streak'} for c in crow], 'runs': runs, 'bugs': bugs,
+                        'gaps': gaps, 'structure': structure, 'events': events})
+
+    # ---- pass-rate trend: replay the finished oEDA invocations
+    seen, tt, tv = {}, [], []
+    for inv in [i for i in invs if i['flow'] == 'oEDA' and i['state'] == 'finished']:
+        for c, s in inv['runs']:
+            if c in case_mod:
+                seen[c] = s == 'PASS' and seen.get((c, inv['dir']), True)
+                seen[(c, inv['dir'])] = seen[c]
+        vals = [v for k, v in seen.items() if not isinstance(k, tuple)]
+        tt.append(stamp(inv['end']))
+        tv.append(pct(sum(1 for v in vals if v), len(vals)))
+    if cache != load_json(cache_path, {}) or used:
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        with open(cache_path, 'w', encoding='utf-8') as f:
+            json.dump({k: v for k, v in cache.items() if any(k.startswith(p) for p in used)}, f)
+    return {'project': project, 'generated': stamp(now, '%Y-%m-%d %H:%M:%S'), 'demo': False, 'refresh_s': 60,
+            'needs_user': needs, 'alerts': alerts, 'runs_live': live, 'trend': {'t': tt[-12:], 'oeda': tv[-12:]},
+            'processes': None if procs is None else len(procs), 'modules': modules}
+
+
+# ------------------------------------------------------------------ sample data (layout reference)
+def demo():
+    def stages(states, notes=None):
+        notes = notes or {}
+        return [{'key': k, 'label': l, 'state': s, 'note': notes.get(k, '')} for (k, l), s in zip(STAGES, states)]
+
+    def comp(n, s, ch, last, note, facts=''):
+        return {'name': n, 'state': s, 'changed': ch, 'last': last, 'note': note, 'facts': facts}
+
+    def case(n, body, oeda, rounds, sig=''):
+        return {'name': n, 'body': body, 'oeda': oeda, 'vcs': '-', 'rounds': rounds, 'sig': sig}
+    mod_a = {
+        'name': 'mod_a', 'level': 'block',
+        'agent': {'type': 'debug_agent', 'state': 'running', 'age_min': 2, 'since': '2026-12-23',
+                  'activity': ['simulation running: %s %s', 'oEDA', 'mod_a'], 'source': 'file times + sim dirs + taskboard'},
+        'stages': stages(['done', 'done', 'done', 'done', 'active', 'pending', 'active', 'pending'],
+                         {'feat': ['%d points', 14], 'uvc': ['%d of %d files changed', 7, 8], 'tests': ['%d cases, %d still stubs', 6, 1],
+                          'oeda': ['running, %d / %d pass', 4, 6], 'cov': ['line %d%%, %d holes', 78, 6]}),
+        'features': {'done': 7, 'partial': 3, 'in-dev': 2, 'confirmed': 2, 'proposed': 0},
+        'pass': {'oeda': [4, 6], 'vcs': [0, 0]},
+        'coverage': {'line': 78, 'toggle': 64, 'branch': 71, 'func': None, 'trend': [31, 44, 52, 61, 70, 74, 78],
+                     'trend_t': ['12-21 17:10', '12-22 09:40', '12-22 11:30', '12-22 15:02', '12-22 17:59', '12-23 11:25', '12-23 14:31'],
+                     'nholes': 6, 'src': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_14_10_05',
+                     'holes': [['mod_a_core.v:212', 'line', 'error-response branch'], ['mod_a_core.v:340', 'branch', 'size < 4 path'],
+                               ['mod_a_fifo.v:88', 'line', 'full && write'], ['tb_top.dut.cfg_reg[7]', 'toggle', 'bit never toggled']]},
+        'components': [comp('mod_a_base_cfg.sv', 'done', '+29 / -1', '12-21 16:30', '', '3 constraint'),
+                       comp('mod_a_coverage.sv', 'done', '+77 / -4', '12-22 14:08', '', '5 covergroup'),
+                       comp('mod_a_driver.sv', 'done', '+212 / -9', '12-22 10:40', ''),
+                       comp('mod_a_if.sv', 'done', '+48 / -3', '12-21 16:02', ''),
+                       comp('mod_a_if_pc.sv', 'done', '+58 / -0', '12-22 15:20', '', '4 SVA'),
+                       comp('mod_a_monitor.sv', 'done', '+164 / -6', '12-22 11:15', ''),
+                       comp('mod_a_ref_model.sv', 'done', '+240', '12-23 11:47', 'added by hand'),
+                       comp('mod_a_scoreboard.sv', 'active', '+131 / -12', '12-23 15:31', '', '1 TODO'),
+                       comp('mod_a_sequencer.sv', 'pending', '+0 / -0', '-', 'generated stub')],
+        'ref_model': {'state': 'done', 'file': 'verify/uvc/mod_a/src/mod_a_ref_model.sv', 'integrated': ['referenced in %s', 'mod_a_pkg.sv, mod_a_scoreboard.sv'],
+                      'last': '12-23 11:47', 'said': '2026-12-21 ref model needed (data transformation + FIFO ordering) - plan approved by user'},
+        'feature_list': [
+            {'id': 'FP01', 'desc': 'reset values and idle behaviour', 'method': 'directed + SVA', 'status': 'done', 'cases': 'reset_block', 'evidence': 'cov_report: reset branches hit'},
+            {'id': 'FP04', 'desc': 'prescaler programming', 'method': 'random', 'status': 'partial', 'cases': 'cfg_rand_block', 'evidence': 'cfg_reg[7:4] stuck at 0'},
+            {'id': 'FP09', 'desc': 'error response handling', 'method': 'directed', 'status': 'in-dev', 'cases': 'err_resp_block', 'evidence': '-'},
+            {'id': 'FP13', 'desc': 'low-power entry / exit', 'method': 'directed', 'status': 'confirmed', 'cases': '-', 'evidence': '-'}],
+        'cases': [case('mod_a_smoke_block_test', 'filled', 'pass', 4), case('mod_a_reset_block_test', 'filled', 'pass', 3),
+                  case('mod_a_write_read_block_test', 'filled', 'pass', 3), case('mod_a_size_rand_block_test', 'filled', 'pass', 3),
+                  case('mod_a_fifo_stress_block_test', 'filled', 'fail', 3, 'UVM_ERROR @ 18450ns: mod_a_scoreboard [CMP] exp 0x3c got 0x00'),
+                  case('mod_a_err_resp_block_test', 'stub', 'compile_error', 1, '%Error: mod_a_seq.sv:120: syntax error')],
+        'runs': [{'when': '12-23 15:33', 'flow': 'oEDA', 'target': 'mod_a', 'state': 'running', 'pass': 1, 'fail': 0, 'total': 6, 'min': 4, 'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_15_33_02'},
+                 {'when': '12-23 14:10', 'flow': 'oEDA', 'target': 'mod_a', 'state': 'finished', 'pass': 4, 'fail': 2, 'total': 6, 'min': 21, 'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_14_10_05'},
+                 {'when': '12-23 11:02', 'flow': 'oEDA', 'target': 'mod_a', 'state': 'finished', 'pass': 3, 'fail': 3, 'total': 6, 'min': 23, 'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_11_02_40'}],
+        'bugs': [{'id': 'B3', 'state': 'open', 'title': 'FIFO overflow: expected data differs after full', 'cause': '-', 'date': '2026-12-23'},
+                 {'id': 'B2', 'state': 'fixed', 'title': 'monitor samples one cycle late', 'cause': 'sampled on ready, not valid && ready', 'date': '2026-12-22'}],
+        'gaps': ['narrow transfers (size < 4) never sent - FP06', 'prescaler values other than 0 - FP04'],
+        'structure': {'state': 'done', 'note': '2026-12-22 checkpoint "mod_a UVC": OK, 2 planned items found'},
+        'events': [['2026-12-23 14:31', 'sim', 'oEDA mod_a finished: 4 of 6 passed'], ['2026-12-23', 'debug', 'bug: FIFO overflow: expected data differs after full'],
+                   ['2026-12-22', 'dev', 'case batch 2 written (size_rand, fifo_stress)']]}
+    mod_b = {
+        'name': 'mod_b', 'level': 'block',
+        'agent': {'type': 'dev_agent', 'state': 'running', 'age_min': 1, 'since': '2026-12-23', 'activity': ['last write: %s', 'verify/uvc/mod_b/src/mod_b_driver.sv'],
+                  'source': 'file times + sim dirs + taskboard'},
+        'stages': stages(['done', 'active', 'na', 'pending', 'active', 'pending', 'pending', 'pending'],
+                         {'feat': ['%d points', 15], 'uvc': ['%d of %d files changed', 3, 8], 'ref': ['no reference model file'], 'oeda': ['%d / %d pass', 1, 1]}),
+        'features': {'done': 0, 'partial': 0, 'in-dev': 4, 'confirmed': 11, 'proposed': 0}, 'pass': {'oeda': [1, 1], 'vcs': [0, 0]},
+        'coverage': {'line': None, 'toggle': None, 'branch': None, 'func': None, 'trend': [], 'trend_t': [], 'holes': [], 'nholes': 0, 'src': '-'},
+        'components': [comp('mod_b_driver.sv', 'active', '+88 / -4', '12-23 15:34', ''), comp('mod_b_if.sv', 'done', '+36 / -2', '12-23 14:41', ''),
+                       comp('mod_b_monitor.sv', 'done', '+12 / -0', '12-23 14:50', '', '2 TODO'), comp('mod_b_scoreboard.sv', 'pending', '+0 / -0', '-', 'generated stub')],
+        'ref_model': {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': '2026-12-23 ref model needed (stateful protocol translation) - plan awaiting user approval'},
+        'feature_list': [{'id': 'FP01', 'desc': 'reset and link bring-up', 'method': 'directed', 'status': 'in-dev', 'cases': '-', 'evidence': '-'}],
+        'cases': [case('mod_b_smoke_block_test', 'filled', 'pass', 1)],
+        'runs': [{'when': '12-23 14:22', 'flow': 'oEDA', 'target': 'mod_b_smoke_block_test', 'state': 'finished', 'pass': 1, 'fail': 0, 'total': 1, 'min': 6, 'dir': 'sim/uvm_scratch_oeda_mod_b_smoke_block_test_2026_12_23_14_22_10'}],
+        'bugs': [], 'gaps': [], 'structure': {'state': 'done', 'note': 'baseline frozen; no --compare logged yet (envdiag.py --compare ... --log)'},
+        'events': [['2026-12-23', 'dev', 'ref-model assessment: needed - plan submitted']]}
+    mod_c = {
+        'name': 'mod_c', 'level': 'block',
+        'agent': {'type': 'dev_agent', 'state': 'waiting', 'age_min': 47, 'since': '2026-12-23', 'activity': ['feature list proposed - waiting for your confirmation'], 'source': 'file times + sim dirs'},
+        'stages': stages(['blocked'] + ['pending'] * 7, {'feat': ['%d proposed, waiting for you', 9]}),
+        'features': {'done': 0, 'partial': 0, 'in-dev': 0, 'confirmed': 0, 'proposed': 9}, 'pass': {'oeda': [0, 0], 'vcs': [0, 0]},
+        'coverage': {'line': None, 'toggle': None, 'branch': None, 'func': None, 'trend': [], 'trend_t': [], 'holes': [], 'nholes': 0, 'src': '-'},
+        'components': [], 'ref_model': {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': '-'},
+        'feature_list': [{'id': 'FP01', 'desc': 'register access', 'method': 'RAL frontdoor', 'status': 'proposed', 'cases': '-', 'evidence': '-'}],
+        'cases': [], 'runs': [], 'bugs': [], 'gaps': [], 'structure': {'state': 'na', 'note': 'no structure baseline in this project'}, 'events': []}
+    return {
+        'project': 'chip', 'generated': '2026-12-23 15:37:00', 'demo': True, 'refresh_s': 60, 'processes': 2,
+        'needs_user': [{'mod': 'mod_c', 'kind': 'Feature list', 'text': ['%d proposed feature points wait for your confirmation', 9], 'wait': '47 min', 'where': 'verify/docs/features/mod_c/mod_c_features.md'},
+                       {'mod': 'mod_b', 'kind': 'Blocker', 'text': 'reference model plan submitted - waiting for user approval', 'wait': '1 h 09 min', 'where': 'verify/docs/features/mod_b/PROGRESS.md'}],
+        'alerts': [{'level': 'serious', 'mod': 'mod_a', 'text': ['%s failed %d runs in a row - the debug loop is not converging', 'mod_a_fifo_stress_block_test', 3]},
+                   {'level': 'warning', 'mod': 'mod_a', 'text': ['%s does not build on %s (compile_error)', 'mod_a_err_resp_block_test', 'oEDA']}],
+        'runs_live': [{'mod': 'mod_a', 'flow': 'oEDA', 'target': 'mod_a', 'elapsed': 4, 'typical': 22, 'done': 1, 'total': 6, 'pass': 1, 'fail': 0,
+                       'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_15_33_02', 'tail': 'UVM_INFO @ 9120ns: mod_a_fifo_stress_seq: burst 14/64'}],
+        'trend': {'t': ['12-22 17:59', '12-23 11:25', '12-23 14:22', '12-23 14:31'], 'oeda': [50, 50, 57, 71]},
+        'modules': [mod_a, mod_b, mod_c]}
+
+
+# ------------------------------------------------------------------ text + HTML views
+ICON = {'done': '\u2713', 'active': '\u25b6', 'blocked': '!', 'pending': '\u25cb', 'na': '\u2013', 'running': '\u25b6',
+        'waiting': '\u2759\u2759', 'idle': '\u25cb', 'stalled': '!', 'pass': '\u2713', 'fail': '\u2715', 'warning': '\u25b2',
+        'serious': '\u25b2', 'critical': '\u2715', 'finished': '\u2713', 'aborted': '!', 'open': '\u2715', 'fixed': '\u2713'}
+
+def M(x):
+    """a message: plain text (from a project file - shown as written) or [template, args...]"""
+    if isinstance(x, list):
+        try:
+            return x[0] % tuple(x[1:])
+        except (TypeError, ValueError):
+            return ' '.join(str(a) for a in x)
+    return x or ''
+
+
+def scls(state):
+    return state if state in ICON else ('fail' if state in ENV_STATUS else 'pending')
+
+
+def text_view(d):
+    out = ['%s %s - %s' % ('Verification progress', d['project'], d['generated'])]
+    for n in d['needs_user']:
+        out.append('  [%s] %s - %s: %s' % ('DECIDE', n['mod'], n['kind'], M(n['text'])))
+    for a in d['alerts']:
+        out.append('  [%s] %s: %s' % (a['level'].upper(), a['mod'], M(a['text'])))
+    if not d['modules']:
+        out.append('  ' + 'no modules in the config yet')
+    for m in d['modules']:
+        f, c = m['features'], m['coverage']
+        marks = ''.join({'done': '#', 'active': '>', 'blocked': '!', 'pending': '.', 'na': '-'}[s['state']] for s in m['stages'])
+        o, v = m['pass']['oeda'], m['pass']['vcs']
+        out.append('  %-14s [%s] %-22s %s %d/%d  oEDA %s  VCS %s  %s %s' % (
+            m['name'], marks, ('%s %s' % (m['agent']['type'], m['agent']['state'])).strip('- '), 'features',
+            f['done'], sum(f.values()), '%d/%d' % tuple(o) if o[1] else '-', '%d/%d' % tuple(v) if v[1] else '-',
+            'line cov', '%d%%' % c['line'] if c['line'] is not None else '-'))
+        out.append('  %-14s  %s' % ('', M(m['agent']['activity'])))
+    for r in d['runs_live']:
+        out.append('  [%s] %s %s %s: %d min, %d / %d' % ('RUNNING', r['mod'], r['flow'], r['target'], r['elapsed'], r['done'], r['total']))
+    out.append('  ' + 'stages: ' + ' '.join('%d %s' % (i + 1, l) for i, (_, l) in enumerate(STAGES)) + '   # ' + 'done' + '  > ' + 'active' + '  ! ' + 'blocked' + '  . ' + 'pending')
+    return '\n'.join(out)
+
+
+def chip(state, text=None):
+    text = state if text is None else text
+    return '<span class="chip s-%s"><i>%s</i>%s</span>' % (scls(state), ICON.get(scls(state), ''), e(text))
+
+
+def meter(val, label=''):
+    if val is None:
+        return '<span class="mute">%s</span>' % e((label or '-'))
+    return ('<span class="meter" title="%s%%"><span class="track"><span class="fill" style="width:%d%%"></span></span>'
+            '<b>%d%%</b></span>' % (val, max(2, val), val))
+
+
+def ratio(p):
+    return '<span class="mute">%s</span>' % 'not run' if not p[1] else meter(pct(p[0], p[1])) + '<span class="sub">%d / %d</span>' % (p[0], p[1])
+
+
+def stepper(stages, big=False):
+    out = ['<ol class="steps%s">' % (' big' if big else '')]
+    for s in stages:
+        note = M(s['note'])
+        tip = s['label'] + ': ' + s['state'] + (' - ' + note if note else '')
+        body = '<i>%s</i>' % ICON[s['state']]
+        if big:
+            body += '<b>%s</b><em>%s</em>' % (e(s['label']), e(note or s['state']))
+        out.append('<li class="s-%s" title="%s">%s</li>' % (s['state'], e(tip), body))
+    return ''.join(out) + '</ol>'
+
+
+def featbar(f, legend=False):
+    tot = sum(f.values())
+    if not tot:
+        return '<span class="mute">%s</span>' % 'no feature list'
+    seg = ''.join('<span class="f-%s" style="flex:%d" title="%s: %d"></span>' % (k.replace('-', ''), f[k], lab, f[k])
+                  for k, lab in FEAT_ORDER if f.get(k))
+    txt = '<span class="sub">%s</span>' % ('%d / %d done' % (f['done'], tot) + ((', ' + '%d partial' % f['partial']) if f['partial'] else ''))
+    leg = ''
+    if legend:
+        leg = '<div class="legend">' + ''.join('<span><i class="f-%s"></i>%s %d</span>' % (k.replace('-', ''), lab, f.get(k, 0))
+                                               for k, lab in FEAT_ORDER) + '</div>'
+    return '<span class="fbar">%s</span>%s%s' % (seg, txt, leg)
+
+
+def linechart(labels, name, vals, title):
+    if len(vals) < 2:
+        return '<p class="mute">%s</p>' % 'needs at least two finished runs'
+    W, H, Lm, R, T, B = 560, 190, 34, 130, 14, 26
+    n = len(labels)
+    xs = [Lm + (W - Lm - R) * i / float(n - 1) for i in range(n)]
+
+    def y(v):
+        return T + (H - T - B) * (1 - v / 100.0)
+    o = ['<svg viewBox="0 0 %d %d" role="img" aria-label="%s">' % (W, H, e(title))]
+    for g in (0, 50, 100):
+        o.append('<line class="grid" x1="%d" x2="%d" y1="%.1f" y2="%.1f"/><text class="tick" x="%d" y="%.1f" text-anchor="end">%d%%</text>'
+                 % (Lm, W - R, y(g), y(g), Lm - 6, y(g) + 4, g))
+    for i in (0, n - 1):
+        o.append('<text class="tick" x="%.1f" y="%d" text-anchor="%s">%s</text>' % (xs[i], H - 8, 'start' if i == 0 else 'end', e(labels[i])))
+    o.append('<polyline class="ln" points="%s"/>' % ' '.join('%.1f,%.1f' % (xs[i], y(v)) for i, v in enumerate(vals)))
+    for i, v in enumerate(vals):
+        o.append('<circle class="pt" cx="%.1f" cy="%.1f" r="4"/><circle class="hit" cx="%.1f" cy="%.1f" r="11"><title>%s - %s: %d%%</title></circle>'
+                 % (xs[i], y(v), xs[i], y(v), e(name), e(labels[i]), v))
+    o.append('<text class="endlab" x="%.1f" y="%.1f">%s %d%%</text></svg>' % (xs[-1] + 10, y(vals[-1]) + 4, e(name), vals[-1]))
+    rows = ''.join('<tr><td>%s</td><td class="num">%d%%</td></tr>' % (e(labels[i]), vals[i]) for i in range(n))
+    o.append('<details class="tv"><summary>%s</summary><table><tr><th>%s</th><th class="num">%s</th></tr>%s</table></details>'
+             % ('Table view', 'when', e(name), rows))
+    return ''.join(o)
+
+
+def table(head, rows, cls=''):
+    if not rows:
+        return '<p class="mute">%s</p>' % 'nothing yet'
+    return '<div class="scroll"><table class="%s"><tr>%s</tr>%s</table></div>' % (
+        cls, ''.join('<th>%s</th>' % e(h) for h in head), ''.join('<tr>%s</tr>' % ''.join('<td>%s</td>' % c for c in r) for r in rows))
+
+
+def card(title, body, sub=''):
+    return '<section class="card"><h3>%s%s</h3>%s</section>' % (e(title), ('<span>%s</span>' % e(sub)) if sub else '', body)
+
+
+def agent_chip(a):
+    return chip(a['state'], (a['type'] + ' ' + a['state']) if a['type'] != '-' else a['state'])
+
+
+def overview(d):
+    ms = d['modules']
+    f = {k: sum(m['features'].get(k, 0) for m in ms) for k in FEAT_KEYS}
+    op = [sum(m['pass']['oeda'][i] for m in ms) for i in (0, 1)]
+    vp = [sum(m['pass']['vcs'][i] for m in ms) for i in (0, 1)]
+    tiles = [('Agents active', str(sum(1 for m in ms if m['agent']['state'] == 'running')),
+              '%d waiting for you' % sum(1 for m in ms if m['agent']['state'] == 'waiting')),
+             ('Feature points verified', '%d / %d' % (f['done'], sum(f.values())), '%d partial are not counted' % f['partial']),
+             ('oEDA pass rate', ('%d%%' % pct(*op)) if op[1] else '-', '%d / %d cases, latest run each' % tuple(op)),
+             ('VCS pass rate', ('%d%%' % pct(*vp)) if vp[1] else 'not run', 'sign-off flow'),
+             ('Simulations running', str(len(d['runs_live'])),
+              'simulator processes: %s' % ('n/a' if d.get('processes') is None else d['processes']))]
+    out = ['<div class="tiles">%s</div>' % ''.join('<div class="tile"><span>%s</span><b>%s</b><em>%s</em></div>' % (e(a), e(b), e(c)) for a, b, c in tiles)]
+    need = ''.join('<li><i class="ic s-waiting">%s</i><div><b>%s - %s</b><p>%s</p><span class="sub">%s</span></div></li>'
+                   % (ICON['waiting'], e(n['mod']), e(n['kind']), e(M(n['text'])), e('waiting %s - %s' % (n['wait'], n['where']))) for n in d['needs_user'])
+    al = ''.join('<li><i class="ic s-%s">%s</i><div><b>%s - %s</b><p>%s</p></div></li>'
+                 % (a['level'], ICON[a['level']], e(a['mod']), e(a['level']), e(M(a['text']))) for a in d['alerts'])
+    none = '<p class="mute">%s</p>' % 'nothing'
+    out.append('<div class="two">%s%s</div>' % (card('Waiting for your decision', '<ul class="msgs">%s</ul>' % need if need else none),
+                                                card('Alerts', '<ul class="msgs">%s</ul>' % al if al else none)))
+    rows = []
+    for m in ms:
+        a = m['agent']
+        age = '' if a['age_min'] is None else '<span class="sub">%s</span>' % e('last write %s ago' % age_txt(a['age_min'] * 60))
+        rows.append(['<a href="#%s" onclick="return show(\'%s\')"><b>%s</b></a><span class="sub">%s</span>' % (m['name'], m['name'], e(m['name']), e(m['level'])),
+                     agent_chip(a) + '<span class="sub act">%s</span>%s' % (e(M(a['activity'])), age),
+                     stepper(m['stages']), featbar(m['features']), ratio(m['pass']['oeda']), ratio(m['pass']['vcs']),
+                     meter(m['coverage']['line'], 'no data'), '%d' % sum(1 for b in m['bugs'] if b['state'] == 'open'), '%d' % len(m['gaps'])])
+    legend = '<div class="legend">%s ' % 'Stages:' + ''.join('<span>%d %s</span>' % (i + 1, l) for i, (_, l) in enumerate(STAGES)) + \
+        ' &nbsp;|&nbsp; ' + ''.join('<span><i class="st s-%s">%s</i>%s</span>' % (s, ICON[s], s) for s in ('done', 'active', 'blocked', 'pending', 'na')) + '</div>'
+    body = table(['Module', 'Agent / current activity', 'Stages 1-8', 'Feature points', 'oEDA pass', 'VCS pass', 'DUT line cov', 'Open bugs', 'Open gaps'], rows, 'mods')
+    out.append(card('Modules', (body + legend) if rows else '<p class="mute">%s</p>' % 'no modules in the config yet', 'click a module for details'))
+    live = [['<b>%s</b>' % e(r['mod']), e(r['flow']), '<code>%s</code>' % e(r['target']),
+             '%d min<span class="sub">%s</span>' % (r['elapsed'], e('usually %d min' % r['typical']) if r['typical'] is not None else 'first run of this target'),
+             meter(pct(r['done'], r['total']) or 0) + '<span class="sub">%s</span>' % e('%d of %d finished: %d pass, %d fail' % (r['done'], r['total'], r['pass'], r['fail'])),
+             '<code>%s</code><span class="sub">%s</span>' % (e(r['tail']), e(r['dir']))] for r in d['runs_live']]
+    out.append(card('Running now', table(['Module', 'Flow', 'Target', 'Elapsed', 'Progress', 'Last log line / directory'], live)))
+    t = d['trend']
+    covs = ''.join('<div><h4>%s</h4>%s</div>' % (e(m['name']), linechart(m['coverage']['trend_t'], 'line cov', m['coverage']['trend'], m['name']))
+                   for m in ms if len(m['coverage']['trend']) > 1)
+    out.append('<div class="two">%s%s</div>' % (
+        card('oEDA pass rate over time', linechart(t['t'], 'oEDA pass', t['oeda'], 'oEDA pass rate'), 'all modules, latest result of every case'),
+        card('DUT line coverage per module', covs or '<p class="mute">%s</p>' % 'needs at least two finished runs', 'one chart per module, oEDA -covrpt runs')))
+    return ''.join(out)
+
+
+def detail(m):
+    a, c = m['agent'], m['coverage']
+    out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s<p>%s <span class="sub inl">%s</span></p></div>'
+           % (e(m['name']), e(m['level']), agent_chip(a), e(M(a['activity'])), e(('dispatched %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])))]
+    out.append(card('Stage pipeline', stepper(m['stages'], big=True)))
+    fmap = {'done': 'done', 'partial': 'warning', 'in-dev': 'active'}
+    out.append(card('Feature points', featbar(m['features'], legend=True) + table(
+        ['ID', 'Feature point', 'Method', 'Status', 'Cases', 'Evidence / what is missing'],
+        [[e(f['id']), e(f['desc']), e(f['method']), chip(fmap.get(f['status'], 'pending'), f['status']), e(f['cases']), e(f['evidence'])]
+         for f in m['feature_list']]), 'self-reported; partial is never counted as verified'))
+    rm = m['ref_model']
+    cstate = {'pending': 'untouched', 'active': 'being edited', 'done': 'changed', 'na': 'unknown'}
+    out.append('<div class="two">%s%s</div>' % (
+        card('UVC components', table(['File', 'State', 'Lines vs generated', 'Last edit', 'Found in the file'],
+                                     [['<code>%s</code>' % e(x['name']), chip(x['state'], cstate[x['state']]), e(x['changed']),
+                                       '<span class="nw">%s</span>' % e(x['last']), e(', '.join(y for y in (x['note'], x['facts']) if y))]
+                                      for x in m['components']]), 'measured from the files'),
+        card('Reference model', '<dl class="kv"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd><code>%s</code></dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>'
+             % ('State', chip(rm['state'], {'na': 'no file', 'active': 'file exists, not used', 'done': 'in use'}.get(rm['state'], rm['state'])),
+                'File', e(rm['file']), 'Integration', e(M(rm['integrated'])), 'Last edit', e(rm['last']),
+                'Last note in PROGRESS / dev log', e(rm['said'])), 'file facts measured; the note is self-reported')))
+    out.append(card('Test cases / sequences', table(
+        ['Case', 'Sequence body', 'oEDA', 'VCS', 'Runs', 'First error of the last failure'],
+        [['<code>%s</code>' % e(x['name']),
+          chip('done', 'filled') if x['body'] == 'filled' else (chip('pending', 'TODO stub') if x['body'] == 'stub' else '<span class="mute">-</span>'),
+          chip(x['oeda']) if x['oeda'] != '-' else '<span class="mute">%s</span>' % 'not run',
+          chip(x['vcs']) if x['vcs'] != '-' else '<span class="mute">%s</span>' % 'not run',
+          '%d' % x['rounds'], '<code>%s</code>' % e(x['sig']) if x['sig'] else ''] for x in m['cases']]), 'runs = invocations that ran the case'))
+    out.append('<div class="two">%s%s</div>' % (
+        card('Simulation runs (newest first)', table(
+            ['Started', 'Flow', 'Target', 'State', 'Result', 'Minutes'],
+            [['<span class="nw">%s</span>' % e(r['when']), e(r['flow']), '<code title="%s">%s</code>' % (e(r['dir']), e(r['target'])), chip(r['state']),
+              '<span class="pf" title="%s">%s</span><span class="sub">%s</span>'
+              % (e(r['dir']), ''.join('<span class="%s" style="flex:%d"></span>' % (k, n) for k, n in
+                                      (('p', r['pass']), ('x', r['fail']), ('r', r['total'] - r['pass'] - r['fail'])) if n > 0),
+                 e('%d pass / %d fail / %d' % (r['pass'], r['fail'], r['total']))), '%d' % r['min']] for r in m['runs']])),
+        card('Bugs (debug log)', table(['ID', 'Date', 'State', 'Symptom', 'Root cause'],
+                                       [[e(b['id']), '<span class="nw">%s</span>' % e(b['date']), chip(b['state']), e(b['title']), e(b['cause'])] for b in m['bugs']]), 'self-reported')))
+    cov = '<dl class="kv"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd><code>%s</code></dd></dl>' % (
+        'DUT line', meter(c['line'], 'no data'), 'DUT toggle', meter(c['toggle'], 'no data'), 'DUT branch', meter(c.get('branch'), 'no data'),
+        'Functional', meter(c['func'], 'not collected on oEDA - converges on VCS'), 'Run', e(c['src']))
+    if len(c['trend']) > 1:
+        cov += linechart(c['trend_t'], 'line cov', c['trend'], 'line coverage per run')
+    out.append('<div class="two">%s%s</div>' % (
+        card('Coverage', cov, 'newest oEDA -covrpt run, DUT sources only'),
+        card('Coverage holes', table(['Where', 'Kind', 'Not hit'], [['<code>%s</code>' % e(h[0]), e(M(h[1])), e(M(h[2]))] for h in c['holes']]) +
+             ('<p class="sub">%s</p>' % e('%d holes in total - full list: cov_gaps.py -t %s' % (c['nholes'], m['name'])) if c['nholes'] else ''), 'first entries')))
+    st = m['structure']
+    out.append('<div class="two">%s%s</div>' % (
+        card('Open gaps', ('<ul class="plain">%s</ul>' % ''.join('<li>%s</li>' % e(g) for g in m['gaps'])) if m['gaps'] else '<p class="mute">%s</p>' % 'none recorded',
+             'self-reported, from PROGRESS.md') +
+        card('Structure vs baseline', '<p>%s %s</p>' % (chip(st['state'], {'done': 'checked', 'warning': 'drift', 'na': 'no baseline'}[st['state']]), e(M(st['note'])))),
+        card('Activity log', table(['Time', 'Who', 'Event'], [['<span class="nw">%s</span>' % e(x[0]), e(x[1]), e(x[2])] for x in m['events']]), 'checkpoints, log entries, runs')))
+    return ''.join(out)
+
+
+CSS = """
+:root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--ring:rgba(11,11,11,.10);
+--series-1:#257de0;--track:#cce3fd;--good:#0aac23;--warning:#fbb315;--serious:#f18a59;--critical:#dc3c3d;--neutral:#c2c2c2;--wash:#f1f1f1}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;
+--ring:rgba(255,255,255,.10);--series-1:#338ced;--track:#0e3d7e;--neutral:#474747;--wash:#242424}}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;padding:16px 20px 8px}
+header h1{font-size:20px;margin:0}header span{color:var(--ink2)}
+.demo{margin:0 20px 8px;padding:8px 12px;border:1px dashed var(--axis);border-radius:8px;color:var(--ink2)}
+nav{position:sticky;top:0;z-index:2;display:flex;gap:6px;flex-wrap:wrap;padding:8px 20px;background:var(--page);border-bottom:1px solid var(--ring)}
+nav button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--ring);border-radius:8px;padding:6px 12px;cursor:pointer}
+nav button.on{border-color:var(--series-1);box-shadow:inset 0 -2px 0 var(--series-1);font-weight:600}
+main{padding:14px 20px 40px;max-width:1500px;margin:0 auto}.view{display:none}.view.on{display:block}
+.card{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:14px 16px;margin:0 0 14px;min-width:0}
+.card h3{margin:0 0 10px;font-size:14px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.card h3 span{font-weight:400;color:var(--ink2);font-size:12px}
+.card h4{margin:6px 0 2px;font-size:12px;color:var(--ink2);font-weight:500}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}.two>.card,.two>div{margin-bottom:14px}.two>div>.card:last-child{margin-bottom:0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:14px}
+.tile{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:12px 16px}
+.tile span{color:var(--ink2);font-size:12px}.tile b{display:block;font-size:28px;line-height:1.2;margin:2px 0}.tile em{font-style:normal;color:var(--ink2);font-size:12px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--grid);vertical-align:top}
+th{color:var(--ink2);font-weight:500;font-size:12px;white-space:nowrap}tr:last-child td{border-bottom:0}.num{text-align:right;font-variant-numeric:tabular-nums}
+table.mods td{min-width:92px}table.mods td:nth-child(2){min-width:230px}
+.sub{display:block;color:var(--ink2);font-size:12px}.sub.inl{display:inline}.mute{color:var(--ink2)}.act{color:var(--ink)}
+code{font:12px ui-monospace,Consolas,monospace}td:first-child,td:first-child code,.nw{white-space:nowrap}a{color:inherit}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--ring);border-radius:999px;padding:1px 9px 1px 3px;font-size:12px;white-space:nowrap;background:var(--surface)}
+.chip i,.ic,.st,.steps li i{font-style:normal;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-size:10px;font-weight:700;color:#fff;background:var(--neutral);flex:none}
+.s-done i,.s-pass i,.s-finished i,.s-fixed i,i.s-done{background:var(--good)}.s-active i,.s-running i,i.s-active{background:var(--series-1)}
+.s-blocked i,.s-fail i,.s-critical i,.s-stalled i,.s-aborted i,.s-open i,i.s-blocked,i.s-critical{background:var(--critical)}
+.s-warning i,.s-waiting i,i.s-warning,i.s-waiting{background:var(--warning);color:#0b0b0b}.s-serious i,i.s-serious{background:var(--serious)}
+.s-pending i,.s-idle i,.s-na i,i.s-pending,i.s-na{background:var(--neutral);color:var(--ink)}
+.steps{list-style:none;display:flex;gap:2px;margin:0;padding:0}.steps li{display:flex;align-items:center}
+.steps li i{border-radius:4px;width:20px;height:20px}.steps li.s-done i{background:var(--good)}.steps li.s-active i{background:var(--series-1)}
+.steps li.s-blocked i{background:var(--critical)}.steps li.s-pending i,.steps li.s-na i,.legend i.st.s-pending,.legend i.st.s-na{background:var(--wash);color:var(--ink2);box-shadow:inset 0 0 0 1px var(--axis)}
+.steps.big{gap:8px;flex-wrap:wrap}.steps.big li{flex:1 1 130px;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid var(--ring);border-radius:8px;padding:8px 10px}
+.steps.big b{font-size:13px}.steps.big em{font-style:normal;font-size:12px;color:var(--ink2)}.steps.big li.s-active{border-color:var(--series-1)}.steps.big li.s-blocked{border-color:var(--critical)}
+.meter{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}.track{display:inline-block;width:78px;height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.fill{display:block;height:100%;background:var(--series-1);border-radius:4px}.meter b{font-weight:600;font-variant-numeric:tabular-nums}
+.fbar,.pf{display:flex;gap:2px;width:150px;height:10px}.fbar span,.pf span{border-radius:3px;min-width:3px}
+.f-done{background:var(--good)}.f-partial{background:var(--warning)}.f-indev{background:var(--series-1)}.f-confirmed{background:var(--axis)}
+.f-proposed{background:var(--surface);box-shadow:inset 0 0 0 1.5px var(--axis)}.pf .p{background:var(--good)}.pf .x{background:var(--critical)}.pf .r{background:var(--neutral)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--ink2);font-size:12px;margin:8px 0 2px;align-items:center}
+.legend span{display:inline-flex;align-items:center;gap:5px}.legend i{width:10px;height:10px;border-radius:3px;display:inline-block}.legend i.st{width:18px;height:18px;border-radius:4px}
+.msgs{list-style:none;margin:0;padding:0;display:grid;gap:10px}.msgs li{display:flex;gap:10px}.msgs p{margin:1px 0}.plain{margin:0;padding-left:18px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:6px 12px;margin:0}.kv dt{color:var(--ink2)}.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.mhead{margin:2px 0 12px}.mhead h2{margin:0 0 6px;font-size:20px}.mhead h2 span{font-weight:400;font-size:14px;color:var(--ink2)}.mhead p{margin:6px 0 0}
+svg{width:100%;max-width:560px;height:auto;display:block}.grid{stroke:var(--grid);stroke-width:1}.tick{fill:var(--ink2);font-size:11px}
+.ln{fill:none;stroke:var(--series-1);stroke-width:2;stroke-linejoin:round}.pt{fill:var(--series-1);stroke:var(--surface);stroke-width:2}.hit{fill:transparent}.endlab{fill:var(--ink);font-size:12px}
+.tv{margin-top:6px;color:var(--ink2);font-size:12px}.tv table{width:auto}.tv td,.tv th{padding:3px 10px}
+@media (max-width:640px){header,nav,main{padding-left:16px;padding-right:16px}.demo{margin:0 16px 8px}}
+"""
+
+JS = """
+function show(id){var v=document.querySelectorAll('.view'),b=document.querySelectorAll('nav button');
+for(var i=0;i<v.length;i++)v[i].className='view'+(v[i].id=='v-'+id?' on':'');
+for(i=0;i<b.length;i++)b[i].className=(b[i].getAttribute('data-v')==id?'on':'');
+try{history.replaceState(null,'','#'+id)}catch(x){}window.scrollTo(0,0);return false}
+var h=location.hash.replace('#','');show(document.getElementById('v-'+h)?h:'overview');
+"""
+
+
+def page(d):
+    tabs = [('overview', 'Overview')] + [(m['name'], m['name']) for m in d['modules']]
+    nav = ''.join('<button data-v="%s" onclick="show(\'%s\')">%s</button>' % (k, k, e(l)) for k, l in tabs)
+    views = '<div class="view" id="v-overview">%s</div>' % overview(d) + \
+        ''.join('<div class="view" id="v-%s">%s</div>' % (m['name'], detail(m)) for m in d['modules'])
+    note = '<p class="demo">%s</p>' % 'Sample data - this page shows the layout only; no value comes from a real run.' if d.get('demo') else ''
+    return ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta http-equiv="refresh" content="%d"><title>%s</title><style>%s</style></head><body>'
+            '<header><h1>%s - %s</h1><span>%s</span></header>%s<nav>%s</nav><main>%s</main>'
+            '<script>%s</script></body></html>'
+            % ('en', d['refresh_s'], 'Verification progress', CSS, 'Verification progress', e(d['project']),
+               e('snapshot %s - the page reloads every %d s; the data is as new as the last progress.py run' % (d['generated'], d['refresh_s'])),
+               note, nav, views, JS))
+
+
+def write_all(d, outdir):
+    os.makedirs(outdir, exist_ok=True)
+    for fname, body in (('status.json', json.dumps(d, indent=1)),
+                        ('index.html', page(d))):
+        tmp = os.path.join(outdir, fname + '.tmp')
+        with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(body)
+        os.replace(tmp, os.path.join(outdir, fname))      # a reloading browser never sees a half-written page
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--watch', type=int, metavar='SEC', help='collect again every SEC seconds until interrupted')
+    ap.add_argument('--text', action='store_true', help='print the text summary only; write nothing')
+    ap.add_argument('--active', type=float, default=15, help='minutes without a write before a module is not "running" (default 15)')
+    ap.add_argument('--demo', action='store_true', help='built-in sample data instead of the project (layout reference)')
+    ap.add_argument('--root', help='repo root of another checkout')
+    ap.add_argument('-o', '--out', help='output directory (default: sim/progress)')
+    a = ap.parse_args()
+    if a.root:
+        set_root(a.root)
+    out = a.out or os.path.join(SIM, 'progress')
+    while True:
+        d = demo() if a.demo else collect(a.active)
+        if not a.text:
+            write_all(d, out)
+        txt = text_view(d)
+        try:
+            print(txt)
+        except UnicodeEncodeError:
+            sys.stdout.buffer.write((txt + '\n').encode('utf-8', 'replace'))
+        if not a.text:
+            print('written: ' + os.path.join(out, 'index.html') + ' (+ status.json)')
+        if not a.watch or a.text:
+            return 0
+        sys.stdout.flush()
+        try:
+            time.sleep(max(5, a.watch))
+        except KeyboardInterrupt:
+            return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

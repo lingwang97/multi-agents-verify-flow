@@ -41,6 +41,7 @@ bash ../verify/script/file_manage.sh     # deploys sim/wsim_oeda next to sim/wsi
 ./wsim_oeda ... -nowave | -covrpt        # no waves / + verilator_coverage report
 ./wsim_oeda ... -tag <t> | -nopostfix    # fixed invocation-dir name (wsim semantics; rerun starts clean)
 python3 ../verify/script/env_tools/cov_gaps.py -t <mod>   # holes of the newest -covrpt run: zero-hit DUT points, stuck bits
+python3 ../verify/script/env_tools/progress.py [--watch 60]   # progress of every module: text summary + sim/progress/index.html
 ```
 
 - Limits: covergroups are parsed but not collected (`*_coverage.sv` converges on VCS only); only simple constraints; no SVA (dual-track rule: `.claude/rules/oeda-verilator.md`); no gate/post level. VCS stays the sign-off flow (`.claude/rules/two-flow.md`).
