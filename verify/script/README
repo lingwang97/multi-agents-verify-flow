@@ -33,7 +33,8 @@ env_tools/ - keep the files together: they import and call each other
     cov_gaps.py       coverage holes of a wsim_oeda -covrpt run (zero-hit points, stuck bits)
     ops_watch.py      completion check of one dispatched task (DONE / ALIVE / STALLED)
     progress.py       progress of every module from the files on disk: text summary and the
-                      dashboard sim/progress/index.html
+                      dashboard sim/progress/index.html; --check lints the feature / PROGRESS /
+                      debug files the agents write
 
 sflow/
     wsim              VCS flow                          (deployed to sim/)

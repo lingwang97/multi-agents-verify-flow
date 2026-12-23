@@ -13,7 +13,11 @@ snapshot plus two views of it under sim/progress/:
 Sources: script/uvm_env_config_template.json, json/case/*.json,
 docs/features/<mod>/ (feature list, PROGRESS.md), docs/memory/dev|debug/<mod>.md,
 docs/memory/leader_taskboard.md, docs/review/, uvc/<mod>/, seq/, test/ and the
-wsim / wsim_oeda invocation dirs under sim/ (result.txt, sim.log, coverage.dat).
+wsim / wsim_oeda invocation dirs under sim/ (result.txt, sim.log, coverage.dat;
+a urg text report `dashboard.txt` inside a VCS invocation dir when one was written),
+sim/progress/activity.jsonl (what each sub-agent does now - written by the
+.claude/hooks/activity_log.py hook when it is registered) and
+sim/progress/history.jsonl (one line per changed snapshot, for the trends).
 Measured values (files, runs, coverage) and self-reported ones (feature status,
 gaps, bug log) are kept apart on the page; a `partial` point is never counted as
 verified, and no finish time is predicted.
@@ -22,6 +26,8 @@ Usage (from verify/):
   python3 script/env_tools/progress.py                 # one snapshot + text summary
   python3 script/env_tools/progress.py --watch 60      # refresh every 60 s until Ctrl-C
   python3 script/env_tools/progress.py --text          # text summary only, nothing written
+  python3 script/env_tools/progress.py --check [<mod> ...]   # format + rule check of the feature / PROGRESS /
+                                                       # debug files (exit 1 on a finding); writes nothing
   python3 script/env_tools/progress.py --demo -o <dir>  # page from built-in sample data (layout reference)
   ... --active 15    minutes without a write before a module counts as not being worked on
   ... --root <repo>  another checkout (default: the repo this script lives in)
@@ -164,7 +170,7 @@ def section_items(text, title_re):
             on = bool(re.search(title_re, line, re.I))
             continue
         m = re.match(r'^\s*[-*+]\s+(.*\S)', line)
-        if on and m and not re.match(r'^(none|n/a|-)\.?$', clean(m.group(1)), re.I):
+        if on and m and not re.match(r'^(none|n/a|-)\.?$', clean(m.group(1)), re.I) and not clean(m.group(1)).startswith('<'):
             items.append(clean(m.group(1)))
     return items
 
@@ -218,7 +224,8 @@ def parse_features(name):
             extra = raw[len(key):].strip(' -:;,') if key else raw
             ev = g(cev)
             feats.append({'id': g(cid), 'desc': g(cdesc), 'method': g(cmeth), 'status': key or 'other', 'cases': g(ccase),
-                          'evidence': ' - '.join(x for x in (extra, ev if ev != '-' else '') if x) or '-'})
+                          'evidence': ' - '.join(x for x in (extra, ev if ev != '-' else '') if x) or '-',
+                          'raw': raw, 'missing': extra if key else '', 'ev': ev})
     if not feats:        # no table: list items carrying a status word
         for line in text.splitlines():
             m = re.match(r'^\s*[-*+]\s+(.*)', line)
@@ -229,7 +236,8 @@ def parse_features(name):
                 feats.append({'id': fid.group(1) if fid else '-', 'desc': body[fid.end():] if fid else body, 'method': '-',
                               'status': s.group(1).lower(), 'cases': '-', 'evidence': '-'})
     counts = {k: sum(1 for f in feats if f['status'] == k) for k in FEAT_KEYS}
-    return {'path': path if text else None, 'list': feats, 'counts': counts}
+    cols = [h for h, rows in md_tables(text) if col(h, 'status') is not None]
+    return {'path': path if text else None, 'list': feats, 'counts': counts, 'cols': cols[0] if cols else None}
 
 
 def parse_memory(path):
@@ -247,14 +255,37 @@ def parse_memory(path):
     return out
 
 
+CKPT_RE = re.compile(r'^\s*(?:[-*+]\s+)?\**(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?)\**\s*(?:\[(\w+)\])?\s*[:|\-]?\s*(.*\S)')
+
+
 def checkpoints(path):
-    """dated one-line records: [(date, text)]"""
+    """dated one-line records: [(date [time], '[stage] text')]"""
     out = []
-    for line in read(path).splitlines():
-        m = re.match(r'^\s*(?:[-*+]\s+)?\**(\d{4}-\d{2}-\d{2})\**\s*[:|\-]?\s*(.*\S)', line)
+    text = read(path)
+    lines = section_items(text, r'checkpoints') if re.search(r'^#{1,6}\s+Checkpoints\s*$', text, re.I | re.M) else text.splitlines()
+    for line in lines:
+        m = CKPT_RE.match(line)
         if m and not line.lstrip().startswith('#'):
-            out.append((m.group(1), clean(m.group(2))))
+            out.append((m.group(1).replace('T', ' '), ('[%s] ' % m.group(2) if m.group(2) else '') + clean(m.group(3))))
     return out
+
+
+def section_kv(text, title_re):
+    """'- Key: value' lines under the heading matching title_re -> {key: value}"""
+    out = {}
+    for item in section_items(text, title_re):
+        k, sep, v = item.partition(':')
+        if sep and not v.strip().startswith('<'):
+            out[k.strip().lower()] = v.strip()
+    return out
+
+
+def parse_date(text):
+    m = DATE_RE.search(text or '')
+    try:
+        return time.mktime(time.strptime(m.group(1), '%Y-%m-%d')) if m else 0
+    except (ValueError, OverflowError):
+        return 0
 
 
 def taskboard():
@@ -336,7 +367,7 @@ def uvc_files(unit, now, active_s):
     return out
 
 
-def ref_model(unit, texts):
+def ref_model(unit, texts, kv=None):
     root = os.path.join(VERIFY, 'uvc', unit['name'])
     files = [p for p in glob.glob(os.path.join(root, '**', '*'), recursive=True)
              if os.path.isfile(p) and re.search(r'(ref[_]?model|refmod|_rm\.sv$)', os.path.basename(p), re.I)]
@@ -345,7 +376,15 @@ def ref_model(unit, texts):
         for line in t.splitlines():
             if re.search(r'ref(erence)?[ _-]?model', line, re.I) and not line.lstrip().startswith('#'):
                 said = clean(line.lstrip(' -*+|'))
-    rm = {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': said[:240] or '-'}
+    kv = kv or {}
+    rm = {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': said[:240] or '-',
+          'assessment': kv.get('assessment', '-'), 'plan': kv.get('plan', '-'), 'rstatus': kv.get('status', '-'), 'note': ['no reference model file']}
+    if rm['assessment'].lower().startswith('not needed'):
+        rm['note'] = ['not needed (self-reported)']
+    elif rm['plan'].lower().startswith('submitted'):
+        rm.update(state='blocked', note=['plan waits for your approval'])
+    elif rm['assessment'].lower().startswith('needed'):
+        rm.update(state='pending', note=['needed, file not written yet'])
     if files:
         f = max(files, key=mtime)
         stem = os.path.splitext(os.path.basename(f))[0]
@@ -354,6 +393,7 @@ def ref_model(unit, texts):
         rm.update(state='done' if users else 'active', file=', '.join(rel(x) for x in files),
                   integrated=['referenced in %s', ', '.join(sorted(users)[:4])] if users else 'not referenced by any UVC file yet',
                   last=stamp(mtime(f)))
+        rm['note'] = rm['integrated']
     return rm
 
 
@@ -489,6 +529,138 @@ def cov_of(inv, cases, cache):
     return res
 
 
+def load_activity(now, names, case_mod):
+    """sim/progress/activity.jsonl of the last 48 h -> {module: [records]} (oldest first)"""
+    path = os.path.join(SIM, 'progress', 'activity.jsonl')
+    recs = []
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 600000))
+            raw = f.read().decode('utf-8', 'replace').splitlines()[1:]
+    except (OSError, IOError):
+        return {}
+    for line in raw:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and isinstance(r.get('t'), (int, float)) and now - r['t'] <= 48 * 3600:
+            recs.append(r)
+    order = sorted(names, key=len, reverse=True)
+
+    def mod_of(what):
+        w = what or ''
+        m = re.search(r'(?:^|\s)-c\s+(\S+)', w)
+        if m and m.group(1) in case_mod:
+            return case_mod[m.group(1)]
+        for n in order:
+            q = re.escape(n)
+            if re.search(r'(/uvc/%s/|features/%s/|/(dev|debug|deliver)/%s\.md|(^|/)%s[_.][^/]*$|\s(-m|-t|--module)\s+%s(\s|$)|(^|[^\w])%s([^\w]|$))'
+                         % (q, q, q, q, q, q), w):
+                return n
+        return None
+    votes = {}
+    for r in recs:
+        r['mod'] = mod_of(r.get('what'))
+        if r.get('aid') and r['mod']:
+            votes.setdefault(r['aid'], {}).setdefault(r['mod'], 0)
+            votes[r['aid']][r['mod']] += 1
+    owner = {aid: max(v, key=v.get) for aid, v in votes.items()}
+    out = {}
+    for r in recs:
+        mod = owner.get(r.get('aid')) if r.get('aid') else r['mod']
+        if mod:
+            out.setdefault(mod, []).append(r)
+    return out
+
+
+def urg_dashboard(inv_dir):
+    """coverage of a urg text report inside a VCS invocation dir: {'line': 92, 'group': 40, ...} or None"""
+    hits = glob.glob(os.path.join(inv_dir, '**', 'dashboard.txt'), recursive=True)
+    if not hits:
+        return None
+    lines = read(max(hits, key=mtime)).splitlines()
+    for i, line in enumerate(lines):
+        if 'Total Coverage Summary' in line:
+            rows = [l.split() for l in lines[i + 1:i + 4] if l.strip()]
+            if len(rows) >= 2 and len(rows[0]) == len(rows[1]):
+                out = {}
+                for k, v in zip(rows[0], rows[1]):
+                    try:
+                        out[k.lower()] = int(round(float(v)))
+                    except ValueError:
+                        pass
+                return out or None
+    return None
+
+
+def lint(name):
+    """format and rule findings of one module's feature / PROGRESS / debug files"""
+    out = []
+    feats = parse_features(name)
+    fdir = os.path.join(VERIFY, 'docs', 'features', name)
+    prog = read(os.path.join(fdir, 'PROGRESS.md'))
+    if not feats['path']:
+        return ['%s: no feature list (docs/features/%s/%s_features.md)' % (name, name, name)] if os.path.isdir(fdir) else []
+    fn = '%s_features.md' % name
+    if feats['cols'] is None:
+        out.append('%s: no table with a Status column - copy the table of docs/features/_features_template.md' % fn)
+    else:
+        for want in ('id', 'feature', 'method', 'status', 'cases', 'evidence'):
+            if col(feats['cols'], want) is None:
+                out.append('%s: column "%s" is missing' % (fn, want))
+    gaps = section_items(prog, r'open gaps?')
+    for f in feats['list']:
+        if f['status'] == 'other':
+            out.append('%s: %s has the status "%s" - it must start with proposed, confirmed, in-dev, partial or done' % (fn, f['id'], f.get('raw', '?')))
+        elif f['status'] == 'done' and f.get('ev', '-') in ('-', ''):
+            out.append('%s: %s is done without an evidence path' % (fn, f['id']))
+        elif f['status'] == 'partial':
+            if not f.get('missing'):
+                out.append('%s: %s is partial but does not say what is missing ("partial - <what>")' % (fn, f['id']))
+            if f['id'] != '-' and not any(re.search(r'(^|[^\w])%s([^\w]|$)' % re.escape(f['id']), g) for g in gaps):
+                out.append('PROGRESS.md: %s is partial but no Open gaps item names it' % f['id'])
+    if not prog:
+        out.append('PROGRESS.md: missing (copy docs/features/_PROGRESS_template.md)')
+    else:
+        for head in ('Checkpoints', 'Reference model', 'Waiting for user', 'Open gaps'):
+            if not re.search(r'^#{1,6}\s+%s\s*$' % head, prog, re.I | re.M):
+                out.append('PROGRESS.md: section "## %s" is missing' % head)
+        for item in section_items(prog, r'checkpoints'):
+            if not CKPT_RE.match(item) or not re.match(r'^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}\s+\[(feat|uvc|ref|tests|oeda|vcs|cov|review)\]', item):
+                out.append('PROGRESS.md: checkpoint is not "<YYYY-MM-DD HH:MM> [<stage>] <text>": %s' % item[:70])
+        kv = section_kv(prog, r'reference model')
+        for key in ('assessment', 'plan', 'status'):
+            if re.search(r'^#{1,6}\s+Reference model\s*$', prog, re.I | re.M) and key not in kv:
+                out.append('PROGRESS.md: Reference model has no "- %s:" line' % key.capitalize())
+    for b in parse_memory(os.path.join(VERIFY, 'docs', 'memory', 'debug', name + '.md')):
+        if not re.match(r'^(open|fixed)\b', b['f'].get('status', ''), re.I):
+            out.append('docs/memory/debug/%s.md: "%s %s" has no "- Status: open|fixed" line' % (name, b['date'], b['title'][:50]))
+    return out
+
+
+def history(modules, now):
+    """append the snapshot summary to history.jsonl when it changed; return the last 60 records"""
+    path = os.path.join(SIM, 'progress', 'history.jsonl')
+    cur = {m['name']: [m['features']['done'], sum(m['features'].values()), m['pass']['oeda'][0], m['pass']['oeda'][1],
+                       m['pass']['vcs'][0], m['pass']['vcs'][1], m['coverage']['line'],
+                       ''.join(s['state'][0] for s in m['stages'])] for m in modules}
+    recs = []
+    for line in read(path).splitlines()[-400:]:
+        try:
+            recs.append(json.loads(line))
+        except ValueError:
+            pass
+    if cur and (not recs or recs[-1].get('m') != cur):
+        rec = {'t': int(now), 'm': cur}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'a', encoding='utf-8', newline='\n') as f:
+            f.write(json.dumps(rec, sort_keys=True) + '\n')
+        recs.append(rec)
+    return recs[-60:]
+
+
 # ------------------------------------------------------------------ collect
 def collect(active_min=15):
     now = time.time()
@@ -499,6 +671,7 @@ def collect(active_min=15):
     procs = ops_watch.processes()
     invs = scan_invocations(case_mod, now, max(active_s, 1200), bool(procs))
     board = taskboard()
+    activity = load_activity(now, [u['name'] for u in units], case_mod)
     cache_path = os.path.join(SIM, 'progress', 'cov_cache.json')
     cache = load_json(cache_path, {})
     used = {}
@@ -519,7 +692,7 @@ def collect(active_min=15):
         devm, dbgm = [os.path.join(VERIFY, 'docs', 'memory', k, name + '.md') for k in ('dev', 'debug')]
         prog_text = read(prog_path)
         comps = uvc_files(u, now, active_s)
-        rm = ref_model(u, [prog_text, read(devm)])
+        rm = ref_model(u, [prog_text, read(devm)], section_kv(prog_text, r'reference model'))
         bodies = seq_bodies(name)
 
         # ---- cases: latest result per flow, rounds, failure streak
@@ -535,10 +708,9 @@ def collect(active_min=15):
                 latest[inv['flow']][case] = worst
                 row['oeda' if inv['flow'] == 'oEDA' else 'vcs'] = worst
                 row['streak'] = 0 if worst == 'pass' else row['streak'] + 1
-                row['sig_inv'] = inv if worst != 'pass' else None
-            sig_inv = row.pop('sig_inv', None)
-            if sig_inv:
-                row['sig'] = case_log(sig_inv, case)
+                row.setdefault('sig_inv', {})[inv['flow']] = inv if worst != 'pass' else None
+            for sig_inv in sorted([i for i in row.pop('sig_inv', {}).values() if i], key=lambda i: -i['end']):
+                row['sig'] = row['sig'] or case_log(sig_inv, case)
             if row['streak'] >= 3:
                 alerts.append({'level': 'serious', 'mod': name, 'text': ['%s failed %d runs in a row - the debug loop is not converging', case, row['streak']]})
             for flow, key in (('oEDA', 'oeda'), ('VCS', 'vcs')):
@@ -589,7 +761,7 @@ def collect(active_min=15):
             if ln and ln[1]:
                 trend.append(pct(ln[0], ln[1]))
                 tl.append(stamp(inv['end']))
-        cov = {'line': None, 'toggle': None, 'branch': None, 'func': None, 'trend': trend, 'trend_t': tl, 'holes': [], 'nholes': 0, 'src': '-'}
+        cov = {'line': None, 'toggle': None, 'branch': None, 'func': None, 'vcs': None, 'vcs_src': '-', 'trend': trend, 'trend_t': tl, 'holes': [], 'nholes': 0, 'src': '-'}
         if cur:
             c, inv = cur
             for k, page in (('line', 'v_line'), ('toggle', 'v_toggle'), ('branch', 'v_branch')):
@@ -601,15 +773,30 @@ def collect(active_min=15):
             cov['holes'] = c['holes'] + [[s, 'toggle', 'bit never toggled'] for s in c['stuck']]
             cov['nholes'] = c['nholes'] + c['nstuck']
             cov['src'] = rel(inv['dir'])
+        cov['vcs'], cov['vcs_src'] = None, '-'
+        for inv in reversed([i for i in mine if i['flow'] == 'VCS']):
+            u_cov = urg_dashboard(inv['dir'])
+            if u_cov:
+                cov['vcs'], cov['vcs_src'] = u_cov, rel(inv['dir'])
+                break
 
         # ---- self-reported: gaps, blockers, bugs, events
         gaps = section_items(prog_text, r'open gaps?')
         for b in section_items(prog_text, r'blocker|waiting for|pending (user|approval)|awaiting'):
-            needs.append({'mod': name, 'kind': 'Blocker', 'text': b[:200], 'wait': age_txt(now - mtime(prog_path)), 'where': rel(prog_path)})
+            since = parse_date(b) or mtime(prog_path)
+            needs.append({'mod': name, 'kind': 'Waiting for user', 'text': b[:200], 'wait': age_txt(now - since), 'where': rel(prog_path)})
+            if now - since > 24 * 3600:
+                alerts.append({'level': 'warning', 'mod': name, 'text': ['a decision has been open for %s: %s', age_txt(now - since), b[:120]]})
+        if rm['state'] == 'blocked':
+            needs.append({'mod': name, 'kind': 'Reference model', 'text': ['development plan %s - approve it before the model is written', rm['plan']],
+                          'wait': age_txt(now - (parse_date(rm['plan']) or mtime(prog_path))), 'where': rel(prog_path)})
+        findings = lint(name)
+        if findings:
+            alerts.append({'level': 'warning', 'mod': name, 'text': ['%d format or rule findings in the progress files - progress.py --check %s', len(findings), name]})
         bugs = []
         for n, b in enumerate(parse_memory(dbgm), 1):
-            fix = b['f'].get('fix', '')
-            is_open = not fix or re.match(r'^(open|pending|tbd|todo|none|-|\?)', fix, re.I)
+            fix, bst = b['f'].get('fix', ''), b['f'].get('status', '').lower()
+            is_open = bst.startswith('open') or (not bst.startswith('fixed') and (not fix or re.match(r'^(open|pending|tbd|todo|none|-|\?|<)', fix, re.I)))
             bugs.append({'id': 'B%d' % n, 'state': 'open' if is_open else 'fixed', 'title': b['title'], 'cause': b['f'].get('root cause', '-') or '-', 'date': b['date']})
         bugs.reverse()
         ev = [(d, 'dev', t) for d, t in checkpoints(prog_path)] + [(d, 'debug', t) for d, t in checkpoints(dbgm)]
@@ -658,6 +845,31 @@ def collect(active_min=15):
         agent = {'type': typ, 'state': state, 'age_min': int((now - last_any) // 60) if last_any else None,
                  'since': rows[-1]['date'] if rows else '-', 'activity': act,
                  'source': 'file times + sim dirs' + (' + taskboard' if rows else '')}
+        acts = activity.get(name) or []
+        mine_act = [r for r in acts if r.get('ev') != 'dispatch']
+        if mine_act and mine_act[-1]['t'] >= last_any - 120:
+            lastr = mine_act[-1]
+            same = [r for r in mine_act if r.get('aid') == lastr.get('aid')]
+            agent.update(type=lastr.get('atype') or agent['type'], since=stamp(same[0]['t']), source='activity hook',
+                         age_min=int((now - lastr['t']) // 60))
+            if lastr.get('ev') == 'stop':
+                if state == 'running' and not running_inv:
+                    agent['state'] = 'waiting' if feats['counts']['proposed'] else 'idle'
+                if not running_inv:
+                    agent['activity'] = ['agent ended at %s', stamp(lastr['t'], '%H:%M')]
+            elif now - lastr['t'] <= active_s:
+                agent['state'] = 'running'
+                if not running_inv:
+                    agent['activity'] = ['%s %s', lastr.get('tool') or 'started', lastr.get('what') or '']
+        seen_act = []
+        for r in mine_act + [r for r in acts if r.get('ev') == 'dispatch']:
+            text = {'stop': 'agent ended', 'start': 'agent started', 'dispatch': 'dispatched: ' + (r.get('what') or '')}.get(
+                r.get('ev'), '%s %s' % (r.get('tool') or '', r.get('what') or ''))
+            if not seen_act or seen_act[-1][2] != text:
+                seen_act.append((stamp(r['t'], '%Y-%m-%d %H:%M'), (r.get('atype') or 'agent').replace('_agent', ''), text))
+        events = [list(x) for x in sorted(set(tuple(x) for x in events) | set(seen_act[-10:]), reverse=True)[:18]]
+        if rows and agent['state'] == 'idle' and last_any and now - last_any > 3600 and not feats['counts']['proposed']:
+            alerts.append({'level': 'warning', 'mod': name, 'text': ['open on the taskboard (%s), but nothing was written for %s', rows[-1]['status'][:60], age_txt(now - last_any)]})
         for r in rows:
             if re.search(r'await|waiting for (the )?user|user confirmation|user approval', r['status'], re.I):
                 needs.append({'mod': name, 'kind': 'Taskboard', 'text': ('%s - %s' % (r['task'], r['status']))[:200], 'wait': r['date'], 'where': 'docs/memory/leader_taskboard.md'})
@@ -690,11 +902,14 @@ def collect(active_min=15):
                   (('blocked', ['%d proposed, waiting for you', fc['proposed']]) if fc['proposed'] else ('done', ['%d points', len(feats['list'])])))
         st.append(('pending', '') if not changed else (('done' if real_pass and not any(c['state'] == 'active' for c in comps) else 'active'),
                                                        ['%d of %d files changed', len(changed), len(comps)]))
-        st.append((rm['state'], ['no reference model file'] if rm['state'] == 'na' else rm['integrated']))
+        st.append((rm['state'], rm['note']))
         st.append(('pending', '') if not real else (('active' if stubs else 'done'), ['%d cases, %d still stubs', len(crow), len(stubs)]))
         st.append(run_stage('oeda', 'oEDA'))
         st.append(run_stage('vcs', 'VCS'))
-        st.append(('pending', '') if cov['line'] is None else ('active', ['line %d%%, %d holes', cov['line'], cov['nholes']]))
+        if cov['vcs']:
+            st.append(('active', ['VCS: ' + ', '.join('%s %d%%' % (k, v) for k, v in sorted(cov['vcs'].items()) if k in ('line', 'group', 'score'))]))
+        else:
+            st.append(('pending', '') if cov['line'] is None else ('active', ['line %d%%, %d holes', cov['line'], cov['nholes']]))
         st.append(('done', os.path.basename(max(reviews, key=mtime))) if reviews else ('pending', ''))
         stages = [{'key': k, 'label': l, 'state': s, 'note': n} for (k, l), (s, n) in zip(STAGES, st)]
 
@@ -717,8 +932,16 @@ def collect(active_min=15):
         os.makedirs(os.path.dirname(cache_path), exist_ok=True)
         with open(cache_path, 'w', encoding='utf-8') as f:
             json.dump({k: v for k, v in cache.items() if any(k.startswith(p) for p in used)}, f)
+    ft, fv = [], []
+    for h in history(modules, now):
+        tot = sum(v[1] for v in h['m'].values())
+        if tot and (not fv or fv[-1] != pct(sum(v[0] for v in h['m'].values()), tot)):
+            ft.append(stamp(h['t']))
+            fv.append(pct(sum(v[0] for v in h['m'].values()), tot))
     return {'project': project, 'generated': stamp(now, '%Y-%m-%d %H:%M:%S'), 'demo': False, 'refresh_s': 60,
-            'needs_user': needs, 'alerts': alerts, 'runs_live': live, 'trend': {'t': tt[-12:], 'oeda': tv[-12:]},
+            'needs_user': needs, 'alerts': alerts, 'runs_live': live,
+            'trend': {'t': tt[-12:], 'oeda': tv[-12:], 'ft': ft[-12:], 'feat': fv[-12:]},
+            'hook': bool(activity) or os.path.isfile(os.path.join(SIM, 'progress', 'activity.jsonl')),
             'processes': None if procs is None else len(procs), 'modules': modules}
 
 
@@ -742,7 +965,7 @@ def demo():
                           'oeda': ['running, %d / %d pass', 4, 6], 'cov': ['line %d%%, %d holes', 78, 6]}),
         'features': {'done': 7, 'partial': 3, 'in-dev': 2, 'confirmed': 2, 'proposed': 0},
         'pass': {'oeda': [4, 6], 'vcs': [0, 0]},
-        'coverage': {'line': 78, 'toggle': 64, 'branch': 71, 'func': None, 'trend': [31, 44, 52, 61, 70, 74, 78],
+        'coverage': {'line': 78, 'toggle': 64, 'branch': 71, 'func': None, 'vcs': None, 'vcs_src': '-', 'trend': [31, 44, 52, 61, 70, 74, 78],
                      'trend_t': ['12-21 17:10', '12-22 09:40', '12-22 11:30', '12-22 15:02', '12-22 17:59', '12-23 11:25', '12-23 14:31'],
                      'nholes': 6, 'src': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_14_10_05',
                      'holes': [['mod_a_core.v:212', 'line', 'error-response branch'], ['mod_a_core.v:340', 'branch', 'size < 4 path'],
@@ -757,7 +980,8 @@ def demo():
                        comp('mod_a_scoreboard.sv', 'active', '+131 / -12', '12-23 15:31', '', '1 TODO'),
                        comp('mod_a_sequencer.sv', 'pending', '+0 / -0', '-', 'generated stub')],
         'ref_model': {'state': 'done', 'file': 'verify/uvc/mod_a/src/mod_a_ref_model.sv', 'integrated': ['referenced in %s', 'mod_a_pkg.sv, mod_a_scoreboard.sv'],
-                      'last': '12-23 11:47', 'said': '2026-12-21 ref model needed (data transformation + FIFO ordering) - plan approved by user'},
+                      'last': '12-23 11:47', 'said': '-', 'assessment': 'needed - data transformation + FIFO ordering',
+                      'plan': 'approved 2026-12-21', 'rstatus': 'integrated', 'note': ['referenced in %s', 'mod_a_pkg.sv, mod_a_scoreboard.sv']},
         'feature_list': [
             {'id': 'FP01', 'desc': 'reset values and idle behaviour', 'method': 'directed + SVA', 'status': 'done', 'cases': 'reset_block', 'evidence': 'cov_report: reset branches hit'},
             {'id': 'FP04', 'desc': 'prescaler programming', 'method': 'random', 'status': 'partial', 'cases': 'cfg_rand_block', 'evidence': 'cfg_reg[7:4] stuck at 0'},
@@ -778,15 +1002,16 @@ def demo():
                    ['2026-12-22', 'dev', 'case batch 2 written (size_rand, fifo_stress)']]}
     mod_b = {
         'name': 'mod_b', 'level': 'block',
-        'agent': {'type': 'dev_agent', 'state': 'running', 'age_min': 1, 'since': '2026-12-23', 'activity': ['last write: %s', 'verify/uvc/mod_b/src/mod_b_driver.sv'],
-                  'source': 'file times + sim dirs + taskboard'},
-        'stages': stages(['done', 'active', 'na', 'pending', 'active', 'pending', 'pending', 'pending'],
-                         {'feat': ['%d points', 15], 'uvc': ['%d of %d files changed', 3, 8], 'ref': ['no reference model file'], 'oeda': ['%d / %d pass', 1, 1]}),
+        'agent': {'type': 'dev_agent', 'state': 'running', 'age_min': 1, 'since': '2026-12-23', 'activity': ['%s %s', 'Edit', 'verify/uvc/mod_b/src/mod_b_driver.sv'],
+                  'source': 'activity hook'},
+        'stages': stages(['done', 'active', 'blocked', 'pending', 'active', 'pending', 'pending', 'pending'],
+                         {'feat': ['%d points', 15], 'uvc': ['%d of %d files changed', 3, 8], 'ref': ['plan waits for your approval'], 'oeda': ['%d / %d pass', 1, 1]}),
         'features': {'done': 0, 'partial': 0, 'in-dev': 4, 'confirmed': 11, 'proposed': 0}, 'pass': {'oeda': [1, 1], 'vcs': [0, 0]},
-        'coverage': {'line': None, 'toggle': None, 'branch': None, 'func': None, 'trend': [], 'trend_t': [], 'holes': [], 'nholes': 0, 'src': '-'},
+        'coverage': {'line': None, 'toggle': None, 'branch': None, 'func': None, 'vcs': None, 'vcs_src': '-', 'trend': [], 'trend_t': [], 'holes': [], 'nholes': 0, 'src': '-'},
         'components': [comp('mod_b_driver.sv', 'active', '+88 / -4', '12-23 15:34', ''), comp('mod_b_if.sv', 'done', '+36 / -2', '12-23 14:41', ''),
                        comp('mod_b_monitor.sv', 'done', '+12 / -0', '12-23 14:50', '', '2 TODO'), comp('mod_b_scoreboard.sv', 'pending', '+0 / -0', '-', 'generated stub')],
-        'ref_model': {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': '2026-12-23 ref model needed (stateful protocol translation) - plan awaiting user approval'},
+        'ref_model': {'state': 'blocked', 'file': '-', 'integrated': '-', 'last': '-', 'said': '-', 'assessment': 'needed - stateful protocol translation',
+                      'plan': 'submitted 2026-12-23', 'rstatus': 'not started', 'note': ['plan waits for your approval']},
         'feature_list': [{'id': 'FP01', 'desc': 'reset and link bring-up', 'method': 'directed', 'status': 'in-dev', 'cases': '-', 'evidence': '-'}],
         'cases': [case('mod_b_smoke_block_test', 'filled', 'pass', 1)],
         'runs': [{'when': '12-23 14:22', 'flow': 'oEDA', 'target': 'mod_b_smoke_block_test', 'state': 'finished', 'pass': 1, 'fail': 0, 'total': 1, 'min': 6, 'dir': 'sim/uvm_scratch_oeda_mod_b_smoke_block_test_2026_12_23_14_22_10'}],
@@ -797,19 +1022,20 @@ def demo():
         'agent': {'type': 'dev_agent', 'state': 'waiting', 'age_min': 47, 'since': '2026-12-23', 'activity': ['feature list proposed - waiting for your confirmation'], 'source': 'file times + sim dirs'},
         'stages': stages(['blocked'] + ['pending'] * 7, {'feat': ['%d proposed, waiting for you', 9]}),
         'features': {'done': 0, 'partial': 0, 'in-dev': 0, 'confirmed': 0, 'proposed': 9}, 'pass': {'oeda': [0, 0], 'vcs': [0, 0]},
-        'coverage': {'line': None, 'toggle': None, 'branch': None, 'func': None, 'trend': [], 'trend_t': [], 'holes': [], 'nholes': 0, 'src': '-'},
-        'components': [], 'ref_model': {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': '-'},
+        'coverage': {'line': None, 'toggle': None, 'branch': None, 'func': None, 'vcs': None, 'vcs_src': '-', 'trend': [], 'trend_t': [], 'holes': [], 'nholes': 0, 'src': '-'},
+        'components': [], 'ref_model': {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': '-', 'assessment': '-', 'plan': '-', 'rstatus': '-', 'note': ['no reference model file']},
         'feature_list': [{'id': 'FP01', 'desc': 'register access', 'method': 'RAL frontdoor', 'status': 'proposed', 'cases': '-', 'evidence': '-'}],
         'cases': [], 'runs': [], 'bugs': [], 'gaps': [], 'structure': {'state': 'na', 'note': 'no structure baseline in this project'}, 'events': []}
     return {
         'project': 'chip', 'generated': '2026-12-23 15:37:00', 'demo': True, 'refresh_s': 60, 'processes': 2,
         'needs_user': [{'mod': 'mod_c', 'kind': 'Feature list', 'text': ['%d proposed feature points wait for your confirmation', 9], 'wait': '47 min', 'where': 'verify/docs/features/mod_c/mod_c_features.md'},
-                       {'mod': 'mod_b', 'kind': 'Blocker', 'text': 'reference model plan submitted - waiting for user approval', 'wait': '1 h 09 min', 'where': 'verify/docs/features/mod_b/PROGRESS.md'}],
+                       {'mod': 'mod_b', 'kind': 'Reference model', 'text': ['development plan %s - approve it before the model is written', 'submitted 2026-12-23'], 'wait': '1 h 09 min', 'where': 'verify/docs/features/mod_b/PROGRESS.md'}],
         'alerts': [{'level': 'serious', 'mod': 'mod_a', 'text': ['%s failed %d runs in a row - the debug loop is not converging', 'mod_a_fifo_stress_block_test', 3]},
                    {'level': 'warning', 'mod': 'mod_a', 'text': ['%s does not build on %s (compile_error)', 'mod_a_err_resp_block_test', 'oEDA']}],
         'runs_live': [{'mod': 'mod_a', 'flow': 'oEDA', 'target': 'mod_a', 'elapsed': 4, 'typical': 22, 'done': 1, 'total': 6, 'pass': 1, 'fail': 0,
                        'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_15_33_02', 'tail': 'UVM_INFO @ 9120ns: mod_a_fifo_stress_seq: burst 14/64'}],
-        'trend': {'t': ['12-22 17:59', '12-23 11:25', '12-23 14:22', '12-23 14:31'], 'oeda': [50, 50, 57, 71]},
+        'trend': {'t': ['12-22 17:59', '12-23 11:25', '12-23 14:22', '12-23 14:31'], 'oeda': [50, 50, 57, 71],
+                  'ft': ['12-22 11:30', '12-22 17:59', '12-23 14:31'], 'feat': [5, 13, 18]}, 'hook': True,
         'modules': [mod_a, mod_b, mod_c]}
 
 
@@ -899,7 +1125,7 @@ def featbar(f, legend=False):
 
 def linechart(labels, name, vals, title):
     if len(vals) < 2:
-        return '<p class="mute">%s</p>' % 'needs at least two finished runs'
+        return '<p class="mute">needs at least two points</p>'
     W, H, Lm, R, T, B = 560, 190, 34, 130, 14, 26
     n = len(labels)
     xs = [Lm + (W - Lm - R) * i / float(n - 1) for i in range(n)]
@@ -978,7 +1204,9 @@ def overview(d):
     t = d['trend']
     covs = ''.join('<div><h4>%s</h4>%s</div>' % (e(m['name']), linechart(m['coverage']['trend_t'], 'line cov', m['coverage']['trend'], m['name']))
                    for m in ms if len(m['coverage']['trend']) > 1)
-    out.append('<div class="two">%s%s</div>' % (
+    out.append('<div class="two">%s%s%s</div>' % (
+        card('Feature points verified over time', linechart(t.get('ft', []), 'verified', t.get('feat', []), 'feature points verified'),
+             'share of all feature points with status done; one point per change'),
         card('oEDA pass rate over time', linechart(t['t'], 'oEDA pass', t['oeda'], 'oEDA pass rate'), 'all modules, latest result of every case'),
         card('DUT line coverage per module', covs or '<p class="mute">%s</p>' % 'needs at least two finished runs', 'one chart per module, oEDA -covrpt runs')))
     return ''.join(out)
@@ -987,7 +1215,7 @@ def overview(d):
 def detail(m):
     a, c = m['agent'], m['coverage']
     out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s<p>%s <span class="sub inl">%s</span></p></div>'
-           % (e(m['name']), e(m['level']), agent_chip(a), e(M(a['activity'])), e(('dispatched %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])))]
+           % (e(m['name']), e(m['level']), agent_chip(a), e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])))]
     out.append(card('Stage pipeline', stepper(m['stages'], big=True)))
     fmap = {'done': 'done', 'partial': 'warning', 'in-dev': 'active'}
     out.append(card('Feature points', featbar(m['features'], legend=True) + table(
@@ -1001,10 +1229,12 @@ def detail(m):
                                      [['<code>%s</code>' % e(x['name']), chip(x['state'], cstate[x['state']]), e(x['changed']),
                                        '<span class="nw">%s</span>' % e(x['last']), e(', '.join(y for y in (x['note'], x['facts']) if y))]
                                       for x in m['components']]), 'measured from the files'),
-        card('Reference model', '<dl class="kv"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd><code>%s</code></dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>'
-             % ('State', chip(rm['state'], {'na': 'no file', 'active': 'file exists, not used', 'done': 'in use'}.get(rm['state'], rm['state'])),
-                'File', e(rm['file']), 'Integration', e(M(rm['integrated'])), 'Last edit', e(rm['last']),
-                'Last note in PROGRESS / dev log', e(rm['said'])), 'file facts measured; the note is self-reported')))
+        card('Reference model', '<dl class="kv">%s</dl>' % ''.join('<dt>%s</dt><dd>%s</dd>' % kv for kv in (
+            ('State', chip(rm['state'], {'na': 'no file', 'active': 'file exists, not used', 'done': 'in use', 'blocked': 'plan waits for approval',
+                                         'pending': 'needed, not written'}.get(rm['state'], rm['state']))),
+            ('File', '<code>%s</code>' % e(rm['file'])), ('Integration', e(M(rm['integrated']))), ('Last edit', e(rm['last'])),
+            ('Assessment', e(rm.get('assessment', '-'))), ('Plan', e(rm.get('plan', '-'))), ('Status', e(rm.get('rstatus', '-'))),
+            ('Last mention in the logs', e(rm['said'])))), 'file facts measured; assessment, plan and status are self-reported')))
     out.append(card('Test cases / sequences', table(
         ['Case', 'Sequence body', 'oEDA', 'VCS', 'Runs', 'First error of the last failure'],
         [['<code>%s</code>' % e(x['name']),
@@ -1024,7 +1254,12 @@ def detail(m):
                                        [[e(b['id']), '<span class="nw">%s</span>' % e(b['date']), chip(b['state']), e(b['title']), e(b['cause'])] for b in m['bugs']]), 'self-reported')))
     cov = '<dl class="kv"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd><code>%s</code></dd></dl>' % (
         'DUT line', meter(c['line'], 'no data'), 'DUT toggle', meter(c['toggle'], 'no data'), 'DUT branch', meter(c.get('branch'), 'no data'),
-        'Functional', meter(c['func'], 'not collected on oEDA - converges on VCS'), 'Run', e(c['src']))
+        'Functional', meter(c['func'], 'not collected on oEDA - see the VCS group coverage'), 'Run', e(c['src']))
+    if c.get('vcs'):
+        v = c['vcs']
+        cov += '<h4>VCS (urg report)</h4><dl class="kv">%s<dt>Run</dt><dd><code>%s</code></dd></dl>' % (
+            ''.join('<dt>%s</dt><dd>%s</dd>' % (e(k), meter(v[k])) for k in ('score', 'line', 'cond', 'toggle', 'fsm', 'branch', 'group', 'assert') if k in v),
+            e(c.get('vcs_src', '-')))
     if len(c['trend']) > 1:
         cov += linechart(c['trend_t'], 'line cov', c['trend'], 'line coverage per run')
     out.append('<div class="two">%s%s</div>' % (
@@ -1112,7 +1347,8 @@ def page(d):
             '<header><h1>%s - %s</h1><span>%s</span></header>%s<nav>%s</nav><main>%s</main>'
             '<script>%s</script></body></html>'
             % ('en', d['refresh_s'], 'Verification progress', CSS, 'Verification progress', e(d['project']),
-               e('snapshot %s - the page reloads every %d s; the data is as new as the last progress.py run' % (d['generated'], d['refresh_s'])),
+               e('snapshot %s - the page reloads every %d s; the data is as new as the last progress.py run - agent activity: %s'
+                 % (d['generated'], d['refresh_s'], 'from the activity hook' if d.get('hook') else 'inferred from file times (activity hook not registered)')),
                note, nav, views, JS))
 
 
@@ -1131,12 +1367,18 @@ def main():
     ap.add_argument('--watch', type=int, metavar='SEC', help='collect again every SEC seconds until interrupted')
     ap.add_argument('--text', action='store_true', help='print the text summary only; write nothing')
     ap.add_argument('--active', type=float, default=15, help='minutes without a write before a module is not "running" (default 15)')
+    ap.add_argument('--check', nargs='*', metavar='MOD', help='format + rule check of the feature / PROGRESS / debug files (all modules when none is named)')
     ap.add_argument('--demo', action='store_true', help='built-in sample data instead of the project (layout reference)')
     ap.add_argument('--root', help='repo root of another checkout')
     ap.add_argument('-o', '--out', help='output directory (default: sim/progress)')
     a = ap.parse_args()
     if a.root:
         set_root(a.root)
+    if a.check is not None:
+        names = a.check or [u['name'] for u in load_config()[1]]
+        found = [f for n in names for f in ['%s: %s' % (n, x) for x in lint(n)]]
+        print('\n'.join(found) if found else 'progress check: no finding in %d module(s)' % len(names))
+        return 1 if found else 0
     out = a.out or os.path.join(SIM, 'progress')
     while True:
         d = demo() if a.demo else collect(a.active)

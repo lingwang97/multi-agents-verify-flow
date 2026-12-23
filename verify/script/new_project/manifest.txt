@@ -27,6 +27,8 @@ carry verify/docs/ops/eda_setup.md
 carry verify/docs/reports/README.md
 carry verify/docs/reports/report_template.md
 carry verify/docs/features/README.md
+carry verify/docs/features/_features_template.md
+carry verify/docs/features/_PROGRESS_template.md
 carry verify/docs/memory/dev/_template.md
 carry verify/docs/memory/debug/_template.md
 carry verify/docs/memory/deliver/_template.md
