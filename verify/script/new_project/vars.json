@@ -266,6 +266,18 @@
       "deferrable": true
     },
     {
+      "id": "local_max_jobs",
+      "stage": "project",
+      "phase": 3,
+      "kind": "sh_var",
+      "file": "script/sflow/flow_env.sh",
+      "var": "WSIM_LOCAL_MAX_JOBS",
+      "prompt": "Max concurrent compile/sim jobs of one wsim run on the local machine (no LSF; wsim -j overrides it): CPU, memory and license budget.",
+      "validate": "^[1-9][0-9]*$",
+      "default": "4",
+      "deferrable": true
+    },
+    {
       "id": "agent_vcs_max_jobs",
       "stage": "project",
       "phase": 3,

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """conv_report - two-flow convergence report (oEDA vs VCS).
 
-Scans the repo-root sim/ scratch trees and prints, per case:
+Prints, for every case of verify/json/case/*.json (run or not), what the repo-root sim/
+scratch trees hold:
   case | oEDA result | oEDA coverage report | VCS result | VCS coverage
+Runs of a name the case JSON no longer holds (renamed or removed cases) are listed
+separately and not counted.
 
 Usage (from anywhere; paths resolved relative to this script):
-  python3 conv_report.py                 # all cases found in either tree
+  python3 conv_report.py                 # all cases of the case JSON
   python3 conv_report.py --case apb      # substring filter on case name
   python3 conv_report.py -o conv.txt     # also write sim/conv_report.txt
 
@@ -22,7 +25,7 @@ Where the results come from:
         case wins.
 A case's status over its iterations: PASS only when every iteration passed,
 otherwise the first non-PASS status (FAIL, compile_error, license_error,
-compile_timeout, sim_setup_error).
+compile_timeout, sim_timeout, sim_setup_error).
 
 Read-only. Exit 0 always (a report, not a checker).
 """
@@ -159,14 +162,17 @@ def main():
     oeda = scan_oeda()
     vcs = scan_vcs(known_cases, modules)
 
-    cases = sorted(set(oeda) | set(vcs))
-    if args.case:
-        cases = [c for c in cases if args.case in c]
+    found = set(oeda) | set(vcs)
+    cases = sorted(c for c in (known_cases or found) if args.case in c)
+    stale = sorted(c for c in found - known_cases if args.case in c) if known_cases else []
 
-    width = max([42] + [len(c) for c in cases])
+    width = max([42] + [len(c) for c in cases + stale])
     head = '%-*s %-15s %-8s %-15s %-8s' % (width, 'case', 'oEDA', 'oEDA-cov', 'VCS', 'VCS-cov')
     lines = [head, '-' * len(head)]
-    for c in cases:
+    for c in cases + stale:
+        if stale and c == stale[0]:
+            lines.append('')
+            lines.append('not in json/case (renamed or removed) - not counted:')
         o_st, o_dir = oeda.get(c, ('-', None))
         v_st, v_dir = vcs.get(c, ('-', None))
         lines.append('%-*s %-15s %-8s %-15s %-8s' % (
@@ -177,9 +183,11 @@ def main():
     both = [c for c in cases if oeda.get(c, ('',))[0] == 'PASS' and vcs.get(c, ('',))[0] == 'PASS']
     o_pass = sum(1 for c in cases if oeda.get(c, ('',))[0] == 'PASS')
     v_pass = sum(1 for c in cases if vcs.get(c, ('',))[0] == 'PASS')
-    summary = ('summary: %d case(s); oEDA PASS %d/%d run, VCS PASS %d/%d run; '
+    not_run = sum(1 for c in cases if c not in found)
+    summary = ('' if known_cases else 'WARNING: no case read from json/case/*.json - the list holds only cases that ran\n')
+    summary += ('summary: %d case(s), %d never run; oEDA PASS %d/%d run, VCS PASS %d/%d run; '
                '%d converged (PASS on both flows)' % (
-                   len(cases), o_pass, sum(1 for c in cases if c in oeda),
+                   len(cases), not_run, o_pass, sum(1 for c in cases if c in oeda),
                    v_pass, sum(1 for c in cases if c in vcs), len(both)))
     print(summary)
     if args.output:

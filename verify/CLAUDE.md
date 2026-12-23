@@ -20,11 +20,12 @@ VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a licen
 ./wsim -l gate|post -corner typ|bst|wst  # gate/post-layout sim with SDF
 ./wsim -m <mod> -cm                      # code coverage; -m / groups merge it with urg into cov_<design>/
 ./wsim -gui                              # launch Verdi GUI
+./wsim -m <mod> -j 4                     # local run (no LSF): at most 4 compile/sim jobs at a time (default WSIM_LOCAL_MAX_JOBS)
 ./wsim -h                                # full option list
 ```
 
 - One directory per invocation: `sim/uvm_scratch_<case|mod|group>_<timestamp>_<mtm>_<corner>_<level>/` (`-tag <t>` adds `_<t>` after the timestamp; `-nopostfix` drops the timestamp, and `-nopostfix -tag <t>` gives the fixed name `uvm_scratch_<case|mod|group>_<t>`) with `comp_<case>/` (compile; `simv.vdb` with `-cm`), one `sim.log` per run, `result.txt` (every run + pass rate) and `fail_wave.txt` (rerun commands for failures). With `-cm`, a `-m`/group run also merges the coverage databases per compiled design (`<mod>` block level, `<ss>` subsystem, `top` system level) into `cov_<design>/`: `merged.vdb`, `urgReport/`, `merge_list.txt` - only cases whose runs all passed are merged, the excluded ones are listed; a urg problem is a warning and never changes the pass rate.
-- Pass = no `UVM_ERROR`/`UVM_FATAL` in `sim.log`. Runtime plusargs: `./wsim -c <case> +NAME=value ...` (also `wsim_oeda`; placed before the case JSON plusargs, so they win).
+- Pass = no `UVM_ERROR`/`UVM_FATAL` in `sim.log`; other `result.txt` statuses: `FAIL`, `compile_error`, `sim_timeout`/`compile_timeout` (stopped by `-timeout`), `license_error`, `sim_setup_error`. An invocation with nothing to run also closes `result.txt` (`pass rate is: 0%. no run: ...`) and exits 1. Runtime plusargs: `./wsim -c <case> +NAME=value ...` (also `wsim_oeda`; placed before the case JSON plusargs, so they win).
 
 ## Open-source EDA flow (oEDA: `wsim_oeda`, Verilator)
 

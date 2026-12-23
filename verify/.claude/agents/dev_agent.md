@@ -28,7 +28,7 @@ You are dev_agent in the multi-agent verification flow, responsible for **one mo
 - **Verilator compatibility** (oEDA must compile): no `program` block outside an `` `ifndef OPEN_EDA `` guard; vif assign + `uvm_config_db::set` in ONE `initial`; keep constraints simple; dequeue with `pop_front()`/`pop_back()`, never `q = q[1:$]`; comments must not begin with "verilator"; isolate a VCS/Verilator compatibility difference with `` `ifdef OPEN_EDA `` / `` `else ``, the VCS form unchanged (canon `.claude/rules/oeda-verilator.md`).
 - **RTL access (doc mode)**: read the design RTL only within the grant named in the task prompt; expected behaviour still comes from the spec - never copy RTL behaviour into a reference model or scoreboard; log reason/scope/findings in `docs/memory/dev/<mod>.md`; tag gray-box feature points `gray-box (RTL access approved <date>)`.
 - On mismatch between feature points and the spec docs: **stop development**, write the mismatch into the report for the leader to relay to the user — never decide the fix yourself.
-- **Run ownership** (ops §2): wait for every simulation you start and read its invocation dir before reporting; never end the turn on a "waiting for the background task" note.
+- **Run ownership** (ops §2): wait for every simulation you start and read its invocation dir before reporting; never end the turn on a "waiting for the background task" note, and never wait with a `pgrep -f` / `ps | grep` loop (ops §2 "How to wait").
 - Writable roots: `verify/`, `deliver_bridge/`, `sim/`; never `git commit`; never use the `COMMIT_APPROVED=1` escape hatch.
 - Leaf tests/seqs use the add-test-case skill, never hand-written scaffolds (R3); base-class choice and phase usage follow the manual (reset/configure/main/shutdown).
 

@@ -21,13 +21,14 @@ Usage (from verify/):
   ... --max 40                                       # entries listed per section (0 = all)
   ... -o gaps.txt                                    # also write the report to a file
 
-DUT only (default): points whose source file is outside verify/ and outside the
+DUT only (default): points whose source file is outside this repo's verify/ and the
 UVM library - i.e. the design sources the filelists pulled in.
 Exit 0 with a report (holes or not); 2 when no coverage data was found.
 """
 import argparse
 import glob
 import os
+import posixpath
 import re
 import sys
 from collections import defaultdict
@@ -45,9 +46,32 @@ SHORT_KEYS = {'f': 'filename', 'l': 'lineno', 'n': 'column', 'o': 'comment',
 TOGGLE_DIR_RE = re.compile(r'^(?P<sig>.*?):(?P<dir>0->1|1->0)$')
 
 
+def canon(fname):
+    """One spelling per source file: relative to the repo root when inside it, else absolute.
+    coverage.dat names a source as the filelist did, relative to the build dir
+    sim/oeda_build/<tag>/ - the same file can appear as '../../../hdl/x.v' and as
+    '../../../verify/<dir>/../../hdl/x.v'."""
+    p = fname.replace('\\', '/')
+    if not posixpath.isabs(p) and not re.match(r'[A-Za-z]:/', p):
+        p = posixpath.normpath(posixpath.join('sim/oeda_build/x', p))
+        if not p.startswith('../'):
+            return p
+        p = posixpath.join(REPO.replace('\\', '/'), p)
+    p = posixpath.normpath(p)
+    for root in {REPO, os.path.realpath(REPO)}:
+        root = root.replace('\\', '/').rstrip('/') + '/'
+        if p.startswith(root):
+            return p[len(root):]
+    # the run was made where the repo has another absolute path (WSL, a mount): match its name
+    head, sep, tail = p.partition('/%s/verify/' % os.path.basename(os.path.normpath(REPO)))
+    return 'verify/' + tail if sep else p
+
+
 def parse_dat(path, points):
-    """Sum the points of one coverage.dat into points[key] = [count, attrs]"""
+    """Sum the points of one coverage.dat into points[key] = [count, attrs]; attrs['filename']
+    is the canon() spelling, so one source file counts once however the filelists name it"""
     n = 0
+    names = {}
     with open(path, encoding='utf-8', errors='replace') as f:
         for line in f:
             if not line.startswith('C '):
@@ -66,18 +90,24 @@ def parse_dat(path, points):
                 if '\x02' in field:
                     k, v = field.split('\x02', 1)
                     attrs[SHORT_KEYS.get(k, k)] = v
-            ent = points.get(raw)
+            fname = attrs.get('filename')
+            if fname is not None:
+                if fname not in names:
+                    names[fname] = canon(fname)
+                attrs['filename'] = names[fname]
+            key = tuple(sorted(attrs.items()))
+            ent = points.get(key)
             if ent is None:
-                points[raw] = [count, attrs]
+                points[key] = [count, attrs]
             else:
                 ent[0] += count
             n += 1
     return n
 
 
-def is_tb_source(fname, uvm_home):
-    p = fname.replace('\\', '/')
-    if '/verify/' in p or p.startswith('verify/'):
+def is_tb_source(p, uvm_home):
+    """p: a source name as parse_dat() stores it (canon())"""
+    if p.startswith('verify/'):
         return True
     if uvm_home and os.path.normpath(uvm_home).replace('\\', '/') in os.path.normpath(p).replace('\\', '/'):
         return True
@@ -97,13 +127,6 @@ def find_invocation(target):
         if dats:
             cands.append((max(os.path.getmtime(x) for x in dats), d))
     return max(cands)[1] if cands else None
-
-
-def short_path(fname):
-    p = fname.replace('\\', '/')
-    while p.startswith('../'):
-        p = p[3:]
-    return p
 
 
 def main():
@@ -204,7 +227,7 @@ def main():
     shown = 0
     for fname in sorted(holes, key=lambda f: -len(holes[f])):
         entries = sorted(set(holes[fname]))
-        out.append('  %s (%d)' % (short_path(fname), len(entries)))
+        out.append('  %s (%d)' % (fname, len(entries)))
         for ln, page, comment in entries:
             if lim and shown >= lim:
                 break

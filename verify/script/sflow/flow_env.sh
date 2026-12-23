@@ -39,6 +39,8 @@ WSIM_LSF_SUBMIT_HOSTS=""
 WSIM_LSF_EXEC_HOST_REGEX=""
 # sed expression mapping a host-group name in WSIM_LSF_HOSTS_FILE to its queue name.
 WSIM_LSF_QUEUE_SED=""
+# Concurrent compile/sim jobs of one local wsim run (no LSF); wsim -j <N> overrides it.
+WSIM_LOCAL_MAX_JOBS="4"
 # DPO learn/apply/reference database root.
 WSIM_DPO_DB=""
 

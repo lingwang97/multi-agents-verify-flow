@@ -184,7 +184,10 @@ constraint {name}_base_cfg::constr_base_{name}_ctrl2
   }}
 ''',
         
-        'cfg': '''class {name}_cfg extends {name}_base_cfg;
+        'cfg': '''// Example of a config override: the env creates {name}_base_cfg; a test that calls
+// set_{name}_cfg_type("{name}_cfg") before super.build_phase() gets this class instead.
+// Adapt the constraint, or derive further cfg classes the same way.
+class {name}_cfg extends {name}_base_cfg;
 
   // Registration
   /////////////////////////////////////////////////////////

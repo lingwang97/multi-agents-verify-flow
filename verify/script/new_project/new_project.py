@@ -112,19 +112,19 @@ def _posix(p):
 
 
 def src_label():
-    """How committed project files name the framework repo: its remote URL ('origin', else the
-    first remote; credentials stripped), else the directory name - never the machine-absolute
-    path (CLAUDE.md Conventions). Only recorded; resync locates the framework through the
-    script it runs from."""
+    """How committed project files name the framework repo: the repository name of its remote
+    ('origin', else the first remote), else the directory name - never the URL (it can expose an
+    internal host or account) nor the machine-absolute path. Only recorded, next to the commit;
+    resync locates the framework through the script it runs from."""
     rc, out = _run(["git", "-C", SRC_REPO, "remote"])
     remotes = out.split() if rc == 0 else []
     url = ""
     if remotes:
         rc, url = _run(["git", "-C", SRC_REPO, "remote", "get-url", "origin" if "origin" in remotes else remotes[0]])
         url = url.strip() if rc == 0 else ""
-    if url and not os.path.isabs(url) and not re.match(r"[A-Za-z]:[\\/]", url) and not url.startswith("file:"):
-        return re.sub(r"//[^/@]+@", "//", url)
-    return os.path.basename(os.path.normpath(SRC_REPO))
+    name = re.split(r"[/\\:]", url.rstrip("/\\"))[-1]
+    name = name[:-4] if name.endswith(".git") else name
+    return name or os.path.basename(os.path.normpath(SRC_REPO))
 
 
 def repo_of(root):
@@ -1428,6 +1428,14 @@ def validate(var, raw):
     if var.get("list"):
         if raw.strip().lower() in NO_LIST:
             return []
+        if raw.strip().startswith("["):     # a JSON array, e.g. '["a.v", "b.v"]'
+            try:
+                items = json.loads(raw)
+            except ValueError as e:
+                die("%s: starts with '[' but is not a JSON array (%s) - give a JSON array of strings or a,b,c" % (var["id"], e))
+            if not all(isinstance(x, str) for x in items):
+                die("%s: a JSON list value holds only strings" % var["id"])
+            return [x.strip() for x in items if x.strip()]
         return [x.strip() for x in re.split(r"[,\n]", raw) if x.strip()]
     v = raw.strip()
     if var.get("type") == "bool" or var.get("validate") == "^(true|false)$":
@@ -1649,6 +1657,37 @@ def _lint(root, a, top, defines=()):
     return [("FAIL", "lint", e[:160]) for e in errs[:10]] or [("FAIL", "lint", "verilator exit %d" % rc)]
 
 
+def guard_findings(root, repo):
+    """[(level, item, detail)]: does the write guard really block here, and is there a commit to go back to"""
+    res = []
+    guard = os.path.join(root, ".claude", "hooks", "path_guard.py")
+    probe = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(os.path.dirname(repo), "path_guard_probe.txt")},
+             "agent_id": "check", "agent_type": "dev_agent"}
+    if not _which("python3"):
+        res.append(("FAIL", "hooks", "python3 is not on PATH - no hook starts, and Claude Code then lets every call "
+                    "through: the write guard is off"))
+    elif not os.path.isfile(guard):
+        res.append(("FAIL", "hooks", "%s is missing" % repo_rel(root, guard)))
+    else:
+        try:
+            r = subprocess.run(["python3", guard], input=json.dumps(probe), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               universal_newlines=True, timeout=20, cwd=root, env=dict(os.environ, CLAUDE_PROJECT_DIR=root))
+            rc, err = r.returncode, " ".join(r.stderr.split())
+        except (OSError, subprocess.SubprocessError) as e:
+            rc, err = -1, str(e)
+        if rc == 2 and "[path_guard]" in err:
+            res.append(("READY", "hooks", "path_guard blocks a sub-agent write outside the repo"))
+        else:
+            res.append(("FAIL", "hooks", "path_guard did not block a sub-agent write outside the repo (exit %s) %s" % (rc, err[-160:])))
+    if _which("git"):
+        if _run(["git", "-C", repo, "rev-parse", "--verify", "-q", "HEAD"])[0] != 0:
+            res.append(("WARN", "first-commit", "no commit yet - nothing to go back to before a regeneration, and the "
+                        "module-state reminder cannot compare: review the files, then commit them"))
+        elif not _run(["git", "-C", repo, "ls-files", "--", "verify/CLAUDE.md"])[1].strip():
+            res.append(("WARN", "first-commit", "verify/ is not tracked by git - review it, then add and commit it"))
+    return res
+
+
 def cmd_check(root, stage, markdown, lint, top, defines=(), probe_license=False):
     reg = registry()
     a = load_answers(root)
@@ -1704,6 +1743,7 @@ def cmd_check(root, stage, markdown, lint, top, defines=(), probe_license=False)
         tc = tc or toolchain_findings(root, probe_license)
         for k in sorted(k for k in tc if k not in TOOLCHAIN_IDS):
             res.append((tc[k][0], k, tc[k][1]))
+        res.extend(guard_findings(root, repo))
         dr = ans.get("design_root")
         if dr and not os.path.isdir(resolve(repo, dr)):
             res.append(("WARN", "design_root", "%s does not exist yet - fine if the design lands later" % dr))
@@ -2379,7 +2419,7 @@ def _reset(kind, src_text, ctx):
         neutral = {"WSIM_REG_TABLE": "", "WSIM_PYTHON": "python3", "WSIM_LSF_ENABLE": "FALSE",
                    "WSIM_LSF_QUEUE": "", "WSIM_LSF_HOSTS_FILE": "", "WSIM_LSF_SUBMIT_HOSTS": "",
                    "WSIM_LSF_EXEC_HOST_REGEX": "", "WSIM_LSF_QUEUE_SED": "", "WSIM_DPO_DB": "",
-                   "WSIM_AGENT_VCS_MAX_JOBS": "3"}
+                   "WSIM_LOCAL_MAX_JOBS": "4", "WSIM_AGENT_VCS_MAX_JOBS": "3"}
         out = src_text
         for k, v in neutral.items():
             out = re.sub(r"^%s=.*$" % k, lambda m, k=k, v=v: '%s="%s"' % (k, v), out, flags=re.M)
@@ -2465,7 +2505,10 @@ def cmd_bootstrap(dst, with_flags, force):
         src_text, nl = read_text(s) if os.path.isfile(s) else ("", "\n")
         write_text(os.path.join(dst, p), _reset(kind, src_text, ctx), nl)
     print("bootstrap: %d framework files copied, %d files reset -> %s" % (copied, len(reset), dst))
-    print("next steps:\n  cd %s && git init   (if this is a new repo)\n"
+    print("next steps:\n  cd %s\n"
+          "  git init                  (if this is a new repo)\n"
+          "  git add -A && git status  (review what goes in)\n"
+          "  git commit -m \"Bootstrap verification framework\"   (what a regeneration can go back to)\n"
           "  cd verify && start Claude Code here, then run /new-project" % dst)
 
 
@@ -2779,7 +2822,9 @@ def main():
     sc = sub.add_parser("scan")
     sc.add_argument("--markdown", action="store_true")
     s = sub.add_parser("set")
-    s.add_argument("pairs", nargs="*")
+    s.add_argument("pairs", nargs="*", metavar="id=value",
+                   help="value to record; a list variable takes a,b,c or a JSON array of strings; "
+                        "id=@file reads the value from a file")
     s.add_argument("--defer", action="append", default=[])
     s.add_argument("--from", dest="src", help="prefill from another project's answers.json")
     p = sub.add_parser("apply")

@@ -21,13 +21,13 @@ The script resolves the repo-root `sim/` from its own location, so it runs from 
 
 | Column | Meaning |
 |---|---|
-| `case` | case key of `json/case/<mod>.json` |
+| `case` | every case key of `json/case/*.json`, run or not; runs of a name that is no longer there (renamed or removed case) follow in a separate block and are not counted |
 | `oEDA` | status of the case's last oEDA run (the `result.txt` of the newest `sim/uvm_scratch_oeda_*/` invocation dir that ran it) |
 | `oEDA-cov` | `yes` if that invocation has a `-covrpt` annotated report (`cov_report_<case>/`) (line/toggle coverage) |
 | `VCS` | status of the case in the newest `wsim` invocation dir that ran it (`sim/uvm_scratch_<case\|mod\|group>_<timestamp>_.../result.txt`; run names `<case>_<prefix>_iter<N>` are mapped back to the case) |
 | `VCS-cov` | `yes` if that invocation has `comp_<case>/simv.vdb` (`-cm`) |
 
-A status over several iterations is PASS only when every iteration passed, otherwise the first non-PASS status (`FAIL`, `compile_error`, `license_error`, `compile_timeout`, `sim_setup_error`); `-` = the flow has not run the case. `license_error` is an environment blocker, not a test result (ops §3).
+A status over several iterations is PASS only when every iteration passed, otherwise the first non-PASS status (`FAIL`, `compile_error`, `license_error`, `compile_timeout`, `sim_timeout`, `sim_setup_error`); `-` = the flow has not run the case. `license_error` is an environment blocker, not a test result (ops §3).
 
 A case is **converged** only when it shows PASS in both `oEDA` and `VCS` columns;
 the summary line counts those. Functional-coverage closure (`-fm`) is a separate

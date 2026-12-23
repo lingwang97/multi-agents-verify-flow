@@ -430,6 +430,17 @@ def last_line(log):
         return ''
 
 
+def case_of(run, case_mod):
+    """case key of a run name: wsim writes "<case>_iter<N>" or "<case>_<mod|group>_iter<N>", wsim_oeda the case"""
+    if run in case_mod:
+        return run
+    base = re.sub(r'_iter\d+$', '', run).rstrip('_')
+    if base in case_mod:
+        return base
+    hits = [c for c in case_mod if base.startswith(c + '_')]
+    return max(hits, key=len) if hits else run
+
+
 def scan_invocations(case_mod, now, stall_s, live_procs):
     """every wsim / wsim_oeda invocation dir whose cases belong to a known module"""
     invs = []
@@ -449,9 +460,9 @@ def scan_invocations(case_mod, now, stall_s, live_procs):
                 continue
             p = line.split()
             if len(p) >= 2:
-                runs.append((p[0], p[1]))
-        simdirs = [s for s in glob.glob(os.path.join(d, 'sim_*_iter*')) if os.path.isdir(s)]
-        started = set(re.sub(r'^sim_(.*)_iter\d+$', r'\1', os.path.basename(s)) for s in simdirs)
+                runs.append((p[0] if oeda else case_of(p[0], case_mod), p[1]))
+        simdirs = [s for s in glob.glob(os.path.join(d, 'sim_*_iter*' if oeda else '*sim_*_iter*')) if os.path.isdir(s)]
+        started = set(sim_case(s, case_mod) for s in simdirs)
         cases = set(c for c, _ in runs) | started | set(os.path.basename(c)[5:] for c in glob.glob(os.path.join(d, 'comp_*')))
         mods = set(case_mod[c] for c in cases if c in case_mod)
         if not mods:
@@ -480,6 +491,12 @@ def scan_invocations(case_mod, now, stall_s, live_procs):
     return sorted(invs, key=lambda i: i['end'])
 
 
+def sim_case(path, case_mod):
+    """case of a run dir: sim_<case>_iterN (oEDA), [REALCORE_|FAKECORE_]sim_<run name>_<level> (VCS)"""
+    m = re.match(r'^(?:[A-Z]+_)?sim_(.*_iter\d+)', os.path.basename(path))
+    return case_of(re.sub(r'_iter\d+$', '', m.group(1)), case_mod) if m else ''
+
+
 def case_log(inv, case):
     if inv['flow'] == 'oEDA':
         logs = sorted(glob.glob(os.path.join(inv['dir'], 'sim_%s_iter*' % case, 'sim.log')))
@@ -501,7 +518,7 @@ def cov_of(inv, cases, cache):
     dats = [p for c in sorted(cases) for p in glob.glob(os.path.join(inv['dir'], 'sim_%s_iter*' % c, 'coverage.dat'))]
     if not dats:
         return None
-    key = 'v2|%s|%s|%d' % (os.path.basename(inv['dir']), ','.join(sorted(cases)), int(max(mtime(p) for p in dats)))
+    key = 'v3|%s|%s|%d' % (os.path.basename(inv['dir']), ','.join(sorted(cases)), int(max(mtime(p) for p in dats)))
     if key in cache:
         return cache[key]
     points = {}
@@ -735,7 +752,7 @@ def collect(active_min=15):
             st = [s for c, s in inv['runs'] if case_mod.get(c) == name]
             dur = inv['end'] - inv['start'] if inv['start'] and inv['end'] > inv['start'] else 0
             expect = sum(it for _, _, it in my_cases) if inv['target'] == name else len(st)
-            expect = max(expect, len([s for s in inv['simdirs'] if case_mod.get(re.sub(r'^sim_(.*)_iter\d+$', r'\1', os.path.basename(s))) == name]))
+            expect = max(expect, len([s for s in inv['simdirs'] if case_mod.get(sim_case(s, case_mod)) == name]))
             runs.append({'when': stamp(inv['start'] or inv['end']), 'flow': inv['flow'], 'target': inv['target'], 'state': inv['state'],
                          'pass': st.count('PASS'), 'fail': len(st) - st.count('PASS'), 'total': max(expect, len(st)),
                          'min': int(round(dur / 60.0)), 'dir': rel(inv['dir'])})
@@ -1063,7 +1080,7 @@ def M(x):
 
 
 def scls(state):
-    return state if state in ICON else ('fail' if state in ENV_STATUS else 'pending')
+    return state if state in ICON else ('fail' if state in ENV_STATUS + ('sim_timeout',) else 'pending')
 
 
 def text_view(d):

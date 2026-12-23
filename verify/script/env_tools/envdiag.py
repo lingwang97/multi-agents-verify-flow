@@ -786,28 +786,34 @@ def freeze(cfg, bdir, note, overlay_path, title, renderer, rebaseline):
     rebaseline; the old one moves to <parent>/history/<stamp>/)."""
     if not note:
         raise ValueError('--freeze needs --note "<the user confirmation being recorded>"')
+    # every input is read before anything is written: a wrong path must leave the old baseline as it is
+    ov, src_dir = {}, None
+    if overlay_path:
+        with open(overlay_path, encoding='utf-8') as f:
+            ov = json.load(f)
+        src_dir = os.path.dirname(os.path.abspath(overlay_path))
+        for lvl, pf in sorted(ov.get('ports', {}).items()):
+            if not os.path.isfile(pf if os.path.isabs(pf) else os.path.join(src_dir, pf)):
+                raise ValueError('overlay ports[%s]: %s not found (paths are relative to the overlay)' % (lvl, pf))
     stamp = time.strftime('%Y_%m_%d_%H_%M_%S')
+    model, full = build_model(cfg)
     if os.path.isdir(bdir) and os.listdir(bdir):
         if not rebaseline:
             raise ValueError('%s already holds a baseline - re-baselining needs user approval and --rebaseline' % bdir)
         hist = os.path.join(os.path.dirname(os.path.abspath(bdir)), 'history', stamp)
         os.makedirs(os.path.dirname(hist), exist_ok=True)
         shutil.move(bdir, hist)
-    model, full = build_model(cfg)
+        if src_dir and not os.path.isdir(src_dir):      # the overlay lay in the moved baseline
+            src_dir = os.path.join(hist, os.path.relpath(src_dir, os.path.abspath(bdir)))
     os.makedirs(bdir, exist_ok=True)
     with open(os.path.join(bdir, 'config.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(full, f, indent=2, sort_keys=True)
-    ov, ov_dir = {}, bdir
+    ov_dir = bdir
     if overlay_path:
-        with open(overlay_path, encoding='utf-8') as f:
-            ov = json.load(f)
-        src_dir = os.path.dirname(os.path.abspath(overlay_path))
         # the port tables the overlay names (paths relative to the overlay) are copied into
         # <baseline>/ports/ and the baseline overlay points there - the baseline is self-contained
         for lvl, pf in sorted(ov.get('ports', {}).items()):
             src = pf if os.path.isabs(pf) else os.path.join(src_dir, pf)
-            if not os.path.isfile(src):
-                raise ValueError('overlay ports[%s]: %s not found (paths are relative to the overlay)' % (lvl, pf))
             dst = 'ports/%s_%s' % (lvl, os.path.basename(src))
             os.makedirs(os.path.join(bdir, 'ports'), exist_ok=True)
             shutil.copyfile(src, os.path.join(bdir, dst))

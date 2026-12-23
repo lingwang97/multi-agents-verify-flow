@@ -54,6 +54,10 @@ OPTS_LSFSIG=""
 OPTS_TAG=""
 OPTS_TRY_ALL_HOST=0
 OPTS_FGP_VERBOSE="FALSE"
+OPTS_JOBS=""        # -j; default WSIM_LOCAL_MAX_JOBS (flow_env.sh)
+
+# VCS messages of a license that could not be obtained (compile.log, sim.log)
+LICENSE_ERR_RE="Failed to obtain license|Cannot find license file|Licensed number of users already reached|Unable to checkout|License checkout failed"
 
 currentPwd=`pwd`
 wsim_dir_path=$(dirname $(realpath $0))
@@ -68,6 +72,7 @@ if [[ ! -f $flow_env ]]; then
 fi
 source $flow_env
 [[ -z $OPTS_LSF_QUEUE ]] && OPTS_LSF_QUEUE=$WSIM_LSF_QUEUE
+WSIM_LOCAL_MAX_JOBS=${WSIM_LOCAL_MAX_JOBS:-4}
 
 
 
@@ -141,6 +146,8 @@ function usage()
     echo "    -CC  |+c_compile_option     :   Add C inner compile option"
     echo "    -dpo + mode                 :   VCS DPO, mode learn|apply|apply_reco|refer; writes the database under"
     echo "                                    WSIM_DPO_DB (flow_env.sh) - needs write permission on that directory"
+    echo "    -j + N                      :   Local runs: at most N compile/sim jobs at a time (default WSIM_LOCAL_MAX_JOBS in"
+    echo "                                    flow_env.sh; not used for LSF jobs - the queue limits those)"
     echo "    -timeout + seconds          :   Limit each compile/sim make (coreutils timeout); a sim run waits"
     echo "                                    for its compile at most seconds+60 (default wait 7200 s)"
     # echo "    -fpga|                      :   Open fpga switch"
@@ -194,6 +201,12 @@ function print_result()
 
     if [[ $uvm_error == 0 ]] && [[ $uvm_fatal == 0 ]]; then
         result="PASS"
+    elif [[ $3 -eq 124 ]]; then
+        result="sim_timeout"        # stopped by -timeout ($3 = exit status of the run)
+        log 1 "simulation stopped by -timeout $OPTS_TIMEOUT"
+    elif [[ -z $uvm_error ]] && grep -qE "$LICENSE_ERR_RE" sim.log; then
+        result="license_error"      # simv got no runtime license: no UVM report summary
+        log 1 "VCS runtime license error (sim.log) - an environment problem, not a test failure (docs/ops/eda_setup.md)"
     fi
 	echo "$1			$result" >> ${sim_dir}/result.txt
 
@@ -283,14 +296,14 @@ wait_file_timeout() {
 }
 
 ###
- # LSF decision of one job (policy: flow_env.sh). Sets bsub_option, empty for a local run.
+ # LSF policy (project-level, flow_env.sh): master switch + allowed submit hosts. Clears
+ # OPTS_LSF when this host runs its jobs locally.
  ##
-function lsf_setup()
+function lsf_policy()
 {
     host=$(env | grep "^HOST=" | head -n 1 | cut -d '-' -f 3)
     echo ----------------------LSF_INFO-------------------------
     echo -e "\tThe host is : ${host}"
-    # LSF policy is project-level (flow_env.sh): master switch + allowed submit hosts
     if [[ $WSIM_LSF_ENABLE != "TRUE" ]]; then
         OPTS_LSF="FALSE"
         echo -e "OPTS_LSF is $OPTS_LSF due to WSIM_LSF_ENABLE=$WSIM_LSF_ENABLE (flow_env.sh)"
@@ -304,9 +317,14 @@ function lsf_setup()
             echo -e "OPTS_LSF is $OPTS_LSF due to host ${host} not in WSIM_LSF_SUBMIT_HOSTS (${WSIM_LSF_SUBMIT_HOSTS})"
         fi
     fi
+}
 
-
-
+###
+ # LSF decision of one job. Sets bsub_option, empty for a local run.
+ ##
+function lsf_setup()
+{
+    lsf_policy
     if [[ -n $OPTS_HOST ]]; then
         bsub_option="bsub -n ${OPTS_LSF_CORES} -m ${OPTS_HOST} -I ${OPTS_LSF_SIG} -q ${OPTS_LSF_QUEUE}"
     elif [[ $OPTS_LSF == "TRUE" ]]; then
@@ -614,13 +632,15 @@ function buildUvmCase()
         log 2 "running compile command: ${bsub_option} ${timeout_option} ${make_para} at `pwd`"
         ${bsub_option} ${timeout_option} ${make_para}
         local mrc=$?
-        # the compile verdict: make's exit code first, then the log. cstatus.log is written on
-        # every path - the sim runs of this case wait on it.
+        # the compile verdict: make's exit code and simv first (the Makefile can hide a vcs failure,
+        # so a missing simv counts as one), then the log names the reason. A license message in the
+        # log of a good compile is only a queue wait. cstatus.log is written on every path - the
+        # sim runs of this case wait on it.
         local creason=""
         if [[ ! -f compile.log ]]; then
             creason="compile_error"
             log 1 "compile failed before vcs wrote compile.log (make exit $mrc) - see the wsim output above"
-        elif grep -qE "Failed to obtain license|Cannot find license file|Licensed number of users already reached|Unable to checkout|License checkout failed" compile.log; then
+        elif [[ $mrc -ne 0 || ! -e simv ]] && grep -qE "$LICENSE_ERR_RE" compile.log; then
             creason="license_error"
             log 1 "VCS license error (compile.log) - an environment problem, not a test failure: check SNPSLMD_LICENSE_FILE / LM_LICENSE_FILE (docs/ops/eda_setup.md)"
         elif [[ $mrc -eq 124 ]]; then
@@ -628,7 +648,7 @@ function buildUvmCase()
             log 1 "compile stopped by -timeout $OPTS_TIMEOUT"
         elif grep -q "SDF Error:" compile.log; then
             creason="sdf_error"
-        elif [[ $mrc -ne 0 ]] || grep -q "^Error-\[.*\]" compile.log; then
+        elif [[ $mrc -ne 0 || ! -e simv ]] || grep -q "^Error-\[.*\]" compile.log; then
             creason="compile_error"
         fi
         if [[ -n $creason ]]; then
@@ -733,7 +753,7 @@ function buildUvmCase()
         #     rm -rf ../simv.daidir/*.so
         # fi
 
-        print_result $folder $testname  | tee -a sim.log | tee -a $simlog_dir
+        print_result $folder $testname $status | tee -a sim.log | tee -a $simlog_dir
         #go back to dir
         cd $wsim_dir_path
     fi
@@ -818,6 +838,24 @@ function cov_design_of()
     [[ -n $token ]] && echo "$token" | tr 'A-Z' 'a-z' || echo "top"
 }
 
+# Local runs start at most $OPTS_JOBS compile/sim jobs at a time: wait for a free slot. A sim run
+# waiting for its compile holds a slot too; its compile was started before it, so the wait ends.
+function wait_slot()
+{
+    [[ -n $OPTS_HOST || $OPTS_LSF == "TRUE" ]] && return 0      # LSF: the queue limits the jobs
+    while (( $(jobs -rp | wc -l) >= OPTS_JOBS )); do
+        sleep 1
+    done
+}
+
+# Nothing to run: close result.txt (its "pass rate is:" line marks a finished invocation) and stop
+function close_empty_run()
+{
+    log 1 "$1"
+    echo "pass rate is: 0%. $1" >> ${sim_dir}/result.txt
+    exit 1
+}
+
 ###
  # Basic parse function for register list file.
  ##
@@ -868,15 +906,18 @@ function parse_list()
 
 	python_command="$WSIM_PYTHON $database_path/verify/tb_top/scripts/testjson2lst.py -f $database_path/verify/json/module.json $python_opt $realCore_opt -o $outputfile ${level_opt} --project ${project} --dpo ${OPTS_DPO}"
 	rm -f $outputfile      # testjson2lst.py appends: a list left in a fixed-name dir would run every case twice
+	# a fixed-name dir (-nopostfix) may hold a former run: these files describe this run only
+	: > ./result.txt
+	: > ./fail_wave.txt
+	rm -rf ${sim_dir:?}/cov_*
 	log 3 "running command: $python_command"
 	$python_command | tee -a $simlog_dir
 
-	status=$?
+	status=${PIPESTATUS[0]}
 	if [[ $status -eq 0 ]]; then
 	    log 2 "parsing test.json successfully"
 	else
-	    log 1 " ($me) There are errors raised in parsing test.json file, please check the command option. Check the usage of verify/uvm/test/testjson2lst.py usage with -h/--help"
-	    exit
+	    close_empty_run "no run: the case JSON has no such case/module or cannot be read ($python_opt; testjson2lst.py message above)"
 	fi
 
     #exit
@@ -884,12 +925,13 @@ function parse_list()
     ##here parse the test.list specific for UVM simulation environment
     index=0
 	casecnt=0
-    # a fixed-name dir (-nopostfix) may hold a former run: these files describe this run only
-    : > ./result.txt
-    : > ./fail_wave.txt
-    rm -rf ${sim_dir:?}/cov_*
     COV_CASE=(); COV_RUN=(); COV_ITER=(); COV_DESIGN=()     # per selected case, for merge_vcs_cov
     RUN_STARTED="TRUE"     # from here an interrupt closes result.txt
+
+    lsf_policy
+    if [[ -z $OPTS_HOST && $OPTS_LSF != "TRUE" ]]; then
+        log 2 "local run: at most $OPTS_JOBS compile/sim job(s) at a time (-j / WSIM_LOCAL_MAX_JOBS)"
+    fi
 
     exec 3<${outputfile}
 
@@ -935,16 +977,19 @@ function parse_list()
             if (( $iteration == 1 )); then
                 # compile+ continue_simv 
                 casecnt=$(($casecnt+1))
+                wait_slot
                 comp_simv& 
                 sleep 2
 
             else
                 # compile+wait+multi simv
+                wait_slot
                 buildUvmCase "$sim_dir" "$make_define_option" "$test" "$simrun" &
                 simrun="TRUE"
                 casecnt=$(($casecnt+$iteration))
                 for (( iter=0; iter<$iteration; iter=iter+1 ))
                 do
+                    wait_slot
                     # log 2 "buildUvmCase ${testname}_iter${iter} $make_define_option $test $simrun "
                     buildUvmCase "${testname}_iter${iter}" "$make_define_option" "$test" "$simrun"&
                     sleep 2
@@ -956,6 +1001,7 @@ function parse_list()
 	done 
 
 	wait
+	[[ $casecnt -gt 0 ]] || close_empty_run "no run: no case selected ($python_opt, level $OPTS_LEVEL)"
     exec 3< ./result.txt
 	passCnt=0
 	while read line <&3
@@ -1190,6 +1236,10 @@ while [ $# -gt 0 ]; do
 	    shift
        OPTS_TRY_ALL_HOST="$1"
 	    ;;
+	-j)
+	    shift
+	    OPTS_JOBS="$1"
+	    ;;
 	-timeout)
 	    shift
 	    OPTS_TIMEOUT="$1"
@@ -1221,6 +1271,12 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+OPTS_JOBS=${OPTS_JOBS:-$WSIM_LOCAL_MAX_JOBS}
+if [[ ! $OPTS_JOBS =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: -j / WSIM_LOCAL_MAX_JOBS '$OPTS_JOBS': expected a positive integer"
+    exit 1
+fi
 
 # DPO writes the shared database under WSIM_DPO_DB (learn: dpo_learn_db; apply: merges it;
 # apply_reco: dpo_apply_db; refer: dpo_refer_db). Who may write is the database directory's permission (set by its

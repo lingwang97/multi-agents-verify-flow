@@ -11,6 +11,15 @@ FILES="script/uvm_env_config_template.json json/module.json script/env_tools/gen
 GITDIR=$(git -C "$VERIFY" rev-parse --absolute-git-dir 2>/dev/null)
 STATE="${GITDIR:-$VERIFY}/arch_memory_hook.state"
 
+# No commit yet, or verify/ not tracked: there is nothing to compare with. Say so once instead
+# of staying silent.
+if [ -n "$GITDIR" ] && ! git -C "$VERIFY" cat-file -e "HEAD:./CLAUDE.md" 2>/dev/null; then
+  [ "$(cat "$STATE" 2>/dev/null)" = "no-commit" ] && exit 0
+  echo "no-commit" > "$STATE"
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "verify/ is not committed to git yet: a regeneration cannot be taken back and the module-state reminder (maintenance.md R2) cannot compare. Tell the user once and propose the first commit; do not commit without approval."
+  exit 0
+fi
+
 # uncommitted changes to the module-defining files (vs HEAD)
 diff=""
 [ -n "$GITDIR" ] && diff=$(git -C "$VERIFY" diff HEAD -- $FILES 2>/dev/null)
