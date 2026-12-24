@@ -2124,8 +2124,8 @@ def _doc_map_globs(ops_text):
     return out
 
 
-# carried files whose named section is project state: (repo path, heading, placeholder marker)
-CARRIED_PLACEHOLDERS = (("verify/docs/ops/eda_setup.md", "## This machine", "To be filled in"),)
+# sections every new project receives as they are and then fills: (repo path, heading, placeholder marker)
+PLACEHOLDER_SECTIONS = (("verify/docs/memory/arch_memory.md", "## 3. Machine and tools", "To be filled in"),)
 
 
 def audit(repo):
@@ -2199,14 +2199,13 @@ def audit(repo):
         rel = f[len("verify/"):] if f.startswith("verify/") else f
         if not any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(f, g) for g in globs):
             res.append(("FAIL", "doc-map", "%s is carried but not in the ops section 4 doc map" % f))
-    # carried docs with a project section keep it a placeholder in the framework (the project fills its own;
-    # resync merges framework changes into the other sections)
+    # a section the project fills stays a placeholder in the framework: bootstrap copies it into every project
     if "bootstrapped_from" not in load_answers(verify):
-        for f, head, mark in CARRIED_PLACEHOLDERS:
+        for f, head, mark in PLACEHOLDER_SECTIONS:
             p = os.path.join(repo, f)
             sec = re.search(r"(?ms)^%s\s*$(.*?)(?=^## |\Z)" % re.escape(head), read_text(p)[0]) if os.path.isfile(p) else None
             if sec is None or mark not in sec.group(1):
-                res.append(("FAIL", "placeholder", "%s: section '%s' must stay the placeholder ('%s') in the framework - it is carried into every project"
+                res.append(("FAIL", "placeholder", "%s: section '%s' must stay the placeholder ('%s') in the framework - it is copied into every new project"
                             % (f, head, mark)))
     # registry coverage: flow_env variables and config top-level keys
     reg = registry()
@@ -2555,7 +2554,7 @@ def _reset(kind, src_text, ctx):
                 out.append(head + "\n\n| Module | UVC state (adapter_type / enable_ral) | Block-level support | Notes |\n"
                            "|---|---|---|---|\n\n- Filled by json2env_agent after the first `--guvc` of this chip.\n")
             else:
-                # §1 bring-up checklist and §2 open gaps are generic: every new chip has them too
+                # generic, every new chip has them too: §1 bring-up checklist, §2 open gaps, §3 machine placeholder
                 out.append(head + body)
         return "".join(out)
     if kind == "fw_env":

@@ -4,7 +4,7 @@ UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly g
 
 - Launch Claude Code from `verify/` (this directory). Hooks, settings, agents, skills and rules all live in `verify/.claude/`; the repo root has no Claude config.
 - Design database (RTL, IP, netlists, register table): repo-root relative (design root: `hdl`); a new project records its own with `/new-project`.
-- `verify/` is the single UVM tree in the repo. Module list/state, bring-up checklist and open gaps: `docs/memory/arch_memory.md` — read it before structural changes (new module, flow branch, skill/script edit); framework maintenance rules R1–R9 live in `.claude/rules/maintenance.md`.
+- `verify/` is the single UVM tree in the repo. Module list/state, bring-up checklist, open gaps and the machine/tool record: `docs/memory/arch_memory.md` — read it before structural changes (new module, flow branch, skill/script edit); framework maintenance rules R1–R9 live in `.claude/rules/maintenance.md`.
 - Path-scoped rules in `.claude/rules/` load when you open matching files: `oeda-verilator.md` + `uvm-architecture.md` (`*.sv`), `generated-assembly.md` (template-pure assembly files), `filelists.md` (`*.f`), `flow-scripts.md` (`script/sflow`, deploy, `utils/`), `ral.md` (RAL / register table).
 
 ## Commands

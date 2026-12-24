@@ -202,7 +202,7 @@ flowchart LR
 |---|---|
 | Which document holds what | `docs/ops/multi_agent_ops.md` §4 (doc map) |
 | Commands, generation, conventions | `CLAUDE.md` |
-| Current modules, open gaps | `docs/memory/arch_memory.md` (§0, §2) |
+| Current modules, open gaps, machine and tools | `docs/memory/arch_memory.md` (§0, §2, §3) |
 | Framework maintenance rules | `.claude/rules/maintenance.md` (R1–R9) |
 | Machine setup (oEDA toolchain, VCS/Verdi licenses and site environment) | `docs/ops/eda_setup.md` |
 | A module's DUT facts and quirks | `docs/modules/<mod>.md` |

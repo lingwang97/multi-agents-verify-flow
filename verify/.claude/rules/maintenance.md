@@ -9,7 +9,7 @@ paths:
 
 # Maintenance rules (R1-R9)
 
-Framework maintenance policy. Project state - module table, bring-up checklist, open gaps - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a CLAUDE.md, `.claude/`, `docs/`, `script/` or `json/` file is opened, i.e. exactly when source-of-truth files or documentation are being changed.
+Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a CLAUDE.md, `.claude/`, `docs/`, `script/` or `json/` file is opened, i.e. exactly when source-of-truth files or documentation are being changed.
 
 ### R1. Instruction files stay module-agnostic
 - **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the add-test-case skill and its manual) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.

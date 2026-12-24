@@ -1,6 +1,6 @@
 # EDA machine setup (Linux) - oEDA and VCS flows
 
-> Division of labor: day-to-day commands and the pass criterion are canonized in `verify/CLAUDE.md` (VCS and oEDA sections), the Verilator/OPEN_EDA coding rules in `.claude/rules/oeda-verilator.md`, what agents do when a run hits a license or environment error in `docs/ops/multi_agent_ops.md` §3; this file covers only how a Linux machine is set up for the two flows. Record the project's toolchain below once the flows run - versions and the environment variables they rely on; shared EDA-root paths may stay absolute, user-level paths are written as `$HOME/...` (CLAUDE.md Conventions).
+> Division of labor: day-to-day commands and the pass criterion are canonized in `verify/CLAUDE.md` (VCS and oEDA sections), the Verilator/OPEN_EDA coding rules in `.claude/rules/oeda-verilator.md`, what agents do when a run hits a license or environment error in `docs/ops/multi_agent_ops.md` §3; this file covers only how a Linux machine is set up for the two flows. What one project's machine has - versions, variables, the rc file - is recorded in `docs/memory/arch_memory.md` §3, not here.
 
 ## Recommended toolchain
 
@@ -43,9 +43,3 @@
 - Default build fails at link time but `-nowave` passes: the lz4/zlib development libraries are missing (FST tracing needs them; `wsim_oeda` prints the install hint).
 - VCS `result.txt` shows `license_error` (`compile.log`: `Cannot find license file`, `Failed to obtain license`, `Licensed number of users already reached`): an environment problem, not a test result - check the license variables in the shell that ran `wsim` (Agent environment above), then `--probe-license`.
 - `vcs: Command not found` from make although `check` found VCS: it was found off PATH - add its bin or the site `module load` to the rc and restart.
-
-## This machine
-
-Project state: each project records its toolchain here - versions, packages, variable names (`$UVM_HOME`, `<oss-cad-suite>/environment`, the license variable names, the site init and modules); shared EDA-root paths may stay absolute, user-level paths as `$HOME/...`. The framework keeps this section a placeholder - the file is carried, so `/new-project sync` merges framework changes into the sections above and leaves this one to the project.
-
-- To be filled in: OSS CAD Suite path and Verilator version, `UVM_HOME`, `WSIM_PYTHON`, lz4/zlib packages, waveform viewer; VCS and Verdi versions, license variable names (set or not - never the values), site init script and modules, the rc file that holds them.

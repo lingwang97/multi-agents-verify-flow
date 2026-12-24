@@ -82,8 +82,8 @@ Retrieval entry point: **look up this table first** to find the canonical home o
 | `verify/CLAUDE.md` | whole project (loaded every session) | overview/commands and pass criteria; **canon of regeneration config-knob rules and the three file classes** |
 | `.claude/rules/*.md` | whole project (path-scoped, load when matching files are opened) | **canon of Verilator/OPEN_EDA coding rules + dual-track property mechanism** (`oeda-verilator.md`), UVM architecture facts (UVC pattern, top assembly, runtime toggles, DUT/interface wiring; `uvm-architecture.md`), RAL/reg-table flow behaviour (`ral.md`), two-flow closed-loop policy (`two-flow.md`), maintenance rules R1-R9 (`maintenance.md`), flow settings/deploy/script gotchas (`flow-scripts.md`), filelist conventions (`filelists.md`); assembly-file reminder (`generated-assembly.md`, marks the template-pure files) |
 | `docs/ops/multi_agent_ops.md` | leader | **process canon**: roles/tiered confirmation/scheduling/passrate/hooks/this table |
-| `docs/ops/eda_setup.md` | environment | Linux machine setup for both flows - oEDA toolchain, VCS/Verdi host (PATH, licenses, site init/modules), agent environment, pitfalls (carried; only its "This machine" section is project state) |
-| `docs/memory/arch_memory.md` | whole project (spec2json and json2env update the module rows, R2) | **project state only**: architecture/module table §0, system bring-up §1, open gaps §2 (header TOC; framework policy lives in `.claude/rules/maintenance.md` / `two-flow.md`) |
+| `docs/ops/eda_setup.md` | environment | Linux machine setup for both flows - oEDA toolchain, VCS/Verdi host (PATH, licenses, site init/modules), agent environment, pitfalls (carried; the project's own machine record is arch_memory §3) |
+| `docs/memory/arch_memory.md` | whole project (spec2json and json2env update the module rows, R2; `/new-project` records §3) | **project state only**: architecture/module table §0, system bring-up §1, open gaps §2, machine and tools §3 (header TOC; framework policy lives in `.claude/rules/maintenance.md` / `two-flow.md`) |
 | `docs/modules/<mod>.md` | cross-agent | **per-module DUT-knowledge canon**; stable facts distilled from process logs are promoted here per R6 |
 | `docs/memory/fw_env_memory.md` | json2env_agent | environment framework change log |
 | `docs/memory/dev/<mod>.md` | dev_agent | module development log (copy-create from `dev/_template.md`) |
@@ -103,7 +103,7 @@ Retrieval entry point: **look up this table first** to find the canonical home o
 **Key entries per hot file** (retrieval goes to file + section, not just the file):
 
 - `verify/CLAUDE.md`: Commands (wsim usage, pass criterion) · oEDA section (wsim_oeda usage, pass criterion, block-level flow) · "Regenerating the environment" (R5 canon: skip-if-exists vs template-pure, config knobs + generator-enforced rules) · Conventions (naming, deploy rule, language) · Multi-agent section (leader pointer). Non-obvious UVM facts and RalGen/reg-table behaviour live in `.claude/rules/uvm-architecture.md` / `ral.md`.
-- `docs/memory/arch_memory.md`: §0 module/state table · §1 system bring-up checklist · §2 open development gaps. Maintenance rules R1-R9 and the two-flow policy live in `.claude/rules/maintenance.md` / `two-flow.md`.
+- `docs/memory/arch_memory.md`: §0 module/state table · §1 system bring-up checklist · §2 open development gaps · §3 machine and tools. Maintenance rules R1-R9 and the two-flow policy live in `.claude/rules/maintenance.md` / `two-flow.md`.
 - `docs/ops/multi_agent_ops.md`: §0 roles · §1 tiered confirmation + RTL access · §2 scheduling · §3 passrate/coverage · §4 this map · §5 escalation · §6 hooks · §7 dispatch input · §8 intake pointer (canon: `new-verification` skill).
 - `docs/modules/<mod>.md`: DUT details/quirks/case macros per module.
 
