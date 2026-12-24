@@ -70,7 +70,7 @@ python3 script/env_tools/config_view.py -c <cfg> --env | --env-svg <pfx> | --env
 python3 script/env_tools/envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]   # env structure extracted from the generated code (Graphviz dot; --env/--env-svg use it)
 python3 script/env_tools/envdiag.py -c <cfg> --freeze docs/structure/baseline --note "<confirmation>" | --compare docs/structure/baseline [--scope <mod>] [--strict]  # structure baseline (ops §2)
 python3 script/env_tools/gen_uvm_env.py -c script/uvm_env_config_template.json --guvc   # generate UVCs + base_seq + base_test (--overwrite [--yes] rewrites existing uvc/<mod>/: hand edits are lost)
-python3 script/env_tools/gen_uvc.py -n <name> -o <dir> [-t <bus_type>]  # single UVC (adapter only with -t; -p overrides parent dir)
+python3 script/env_tools/gen_uvc.py -n <name> -o <dir> [-t <bus_type>]  # single UVC (adapter only with -t; -p overrides parent dir; existing files that differ: lists them and stops, --yes rewrites them)
 python3 script/env_tools/gen_uvm_env.py -c ... --prune [--yes]         # list/delete files of modules or subsystems gone from the config
 ```
 

@@ -587,3 +587,8 @@ The current module table lives in `arch_memory.md` §0; the generation-rules can
 - Reason: `eda_setup.md` is a carried file - a filled-in section there made it a local edit that every sync had to merge. `arch_memory.md` belongs to the project and sync never touches it.
 - Impact: documents, the skill text and one audit check.
 - Existing projects: add a section "## 3. Machine and tools" to `docs/memory/arch_memory.md` (and to its TOC line) and move the content of "This machine" from `docs/ops/eda_setup.md` into it; when that section was filled in, the sync reports a conflict on `eda_setup.md` - take the framework version there.
+
+## 2026-12-24 gen_uvc.py: overwrite protection for a direct call
+- Change: `gen_uvc.py` on an existing UVC lists the files that differ from its output and stops with exit 1, nothing written; `--yes` rewrites them. `gen_uvm_env.py --overwrite` uses the same comparison (now one function in `gen_uvc.py`, no temporary directory) and passes `--yes` after its own check; `progress.py` passes it for its reference copy.
+- Reason: `gen_uvc.py -n <existing module>` replaced hand-written UVC code without a word.
+- Impact: generator tools; the generated code is byte-identical (single UVC with and without adapter, a five-module environment). A script that calls `gen_uvc.py` on an existing UVC now needs `--yes`.

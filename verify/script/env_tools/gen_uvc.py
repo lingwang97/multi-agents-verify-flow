@@ -659,7 +659,12 @@ endclass: {name}_reg2{type}_adapter
     return templates
 
 
-def generate_uvc(name, output_dir,bus_type):
+# the include generate_tb_top (gen_uvm_env.py) adds to <mod>_pkg.sv after this script ran
+ADAPTER_INCLUDE = re.compile(r'`include "\w+_reg2\w+_adapter\.sv"')
+
+
+def uvc_files(name, output_dir, bus_type):
+    """{path: content} of every file generate_uvc writes"""
     name_lower = name.lower()
     name_upper = name.upper()
     name_cap = name.capitalize()
@@ -667,16 +672,6 @@ def generate_uvc(name, output_dir,bus_type):
 	    bus_type = bus_type.lower()
     
     templates = get_template_content()
-    
-    dirs_to_create = [
-        os.path.join(output_dir, 'src'),
-        os.path.join(output_dir, 'env'),
-        os.path.join(output_dir, 'script'),
-    ]
-    
-    for d in dirs_to_create:
-        os.makedirs(d, exist_ok=True)
-        print(f"Created directory: {d}")
     
     file_contents = {
         os.path.join(output_dir, 'src', f'{name_lower}_sequence_item.sv'): templates['sequence_item'].format(name=name_lower,name_upper=name_upper),
@@ -700,9 +695,32 @@ def generate_uvc(name, output_dir,bus_type):
         os.path.join(output_dir, 'script', 'uvm.f'): templates['uvm_f'].format(name=name_lower),
     }
     
-    for file_path, content in file_contents.items():
-        if(bus_type ==None and ("adapter" in file_path)):
+    if bus_type is None:
+        del file_contents[os.path.join(output_dir, 'src', f'{name_lower}_reg2{bus_type}_adapter.sv')]
+    return file_contents
+
+
+def overwrite_losses(name, output_dir, bus_type):
+    """[(path, only_include)] of existing files whose content generate_uvc would replace;
+    only_include: nothing but the adapter include of gen_uvm_env.py differs"""
+    lost = []
+    for path, content in sorted(uvc_files(name, output_dir, bus_type).items()):
+        if not os.path.isfile(path):
             continue
+        with open(path, encoding='utf-8', errors='replace') as f:   # text mode: CRLF reads as LF
+            have = f.read()
+        if have != content:
+            lost.append((path, ADAPTER_INCLUDE.sub('', have) == ADAPTER_INCLUDE.sub('', content)))
+    return lost
+
+
+def generate_uvc(name, output_dir,bus_type):
+    for d in ('src', 'env', 'script'):
+        d = os.path.join(output_dir, d)
+        os.makedirs(d, exist_ok=True)
+        print(f"Created directory: {d}")
+
+    for file_path, content in uvc_files(name, output_dir, bus_type).items():
         with open(file_path, 'w', encoding='utf-8') as f:
             f.write(content)
         print(f"Generated: {file_path}")
@@ -723,6 +741,9 @@ def main():
     parser.add_argument('-o', '--output', default=None, help='Output directory path')
     parser.add_argument('-p', '--parent', default='uvc', help='Parent directory for UVC (default: uvc)')
     parser.add_argument('-t', '--bus_type', default=None, help='Setting bus type for reg model adapter')
+    parser.add_argument('--yes', action='store_true', default=False,
+                        help='Rewrite existing files that differ from the generator output - hand edits in them are LOST. '
+                             'Without it the script lists these files and stops')
     
     args = parser.parse_args()
     
@@ -745,6 +766,15 @@ def main():
     else:
         bus_type = None
     
+    lost = overwrite_losses(name, output_dir, bus_type)
+    for path, only_include in lost:
+        print("  %s %s%s" % ("rewrite" if args.yes else "would rewrite", path.replace(os.sep, '/'),
+                             "  (only the adapter include: gen_uvm_env.py --guvc adds it again)" if only_include else ""))
+    if lost and not args.yes:
+        print("STOPPED, nothing written: %d existing file(s) above differ from the generator output (hand-written code, "
+              "or an older template). Commit or save them, then rerun with --yes." % len(lost))
+        sys.exit(1)
+
     print(f"Generating UVC: {name}")
     print(f"Output directory: {output_dir}")
     print()

@@ -20,8 +20,9 @@ import argparse
 import re
 import subprocess
 import shutil
-import tempfile
 from datetime import datetime
+
+import gen_uvc   # same directory
 
 # Every default path derives from this file's location, so the generator gives the same
 # result from any working directory (it used to assume cwd == script/).
@@ -3137,38 +3138,21 @@ def generate_tb_top(config, output_dir):
     print(f"Generated: {filepath}")
 
 def uvc_command(module, module_dir):
-    """gen_uvc.py command line of one config module"""
-    cmd = [sys.executable, os.path.join(SCRIPT_DIR, "gen_uvc.py"), "-n", module['name'].lower(), "-o", module_dir]
+    """gen_uvc.py command line of one config module; --yes: main() has listed what an overwrite replaces"""
+    cmd = [sys.executable, os.path.join(SCRIPT_DIR, "gen_uvc.py"), "-n", module['name'].lower(), "-o", module_dir, "--yes"]
     return cmd + (["-t", module['adapter_type']] if module.get('adapter_type') else [])
 
 
 def overwrite_losses(config, output_dir):
-    """Existing uvc/<mod>/ files whose content --overwrite would replace, relative to output_dir."""
-    def text(path):
-        with open(path, 'rb') as f:
-            s = f.read().replace(b'\r\n', b'\n')
-        # generate_tb_top adds the adapter include to <mod>_pkg.sv after gen_uvc.py: no hand edit
-        return re.sub(br'`include "\w+_reg2\w+_adapter\.sv"', b'', s)
+    """Existing uvc/<mod>/ files whose content --overwrite would replace, relative to output_dir.
+    A missing adapter include in <mod>_pkg.sv is no loss here: generate_tb_top adds it again."""
     lost = []
-    tmp = tempfile.mkdtemp(prefix='uvc_overwrite_')
-    try:
-        for module in config.get('modules', []):
-            name = module['name'].lower()
-            old, new = os.path.join(output_dir, 'uvc', name), os.path.join(tmp, name)
-            if not os.path.isdir(old):
-                continue
-            r = subprocess.run(uvc_command(module, new), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            if r.returncode != 0:
-                print("ERROR: cannot generate %s for the comparison: %s" % (name, r.stdout.decode('utf-8', 'replace')[-300:]))
-                sys.exit(1)
-            for d, _, files in os.walk(new):
-                for f in files:
-                    rel = os.path.relpath(os.path.join(d, f), new)
-                    have = os.path.join(old, rel)
-                    if os.path.isfile(have) and text(have) != text(os.path.join(d, f)):
-                        lost.append(os.path.join('uvc', name, rel).replace(os.sep, '/'))
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    for module in config.get('modules', []):
+        name = module['name'].lower()
+        for path, only_include in gen_uvc.overwrite_losses(name, os.path.join(output_dir, 'uvc', name),
+                                                           module.get('adapter_type') or None):
+            if not only_include:
+                lost.append(os.path.relpath(path, output_dir).replace(os.sep, '/'))
     return sorted(lost)
 
 

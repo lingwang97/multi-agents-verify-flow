@@ -355,7 +355,7 @@ def uvc_baseline(unit):
         return None
     if mtime(tag) < mtime(gen) or read(tag).strip() != tree_digest(base):
         shutil.rmtree(base, ignore_errors=True)
-        cmd = [sys.executable, gen, '-n', unit['name'], '-o', base] + (['-t', unit['adapter']] if unit['adapter'] else [])
+        cmd = [sys.executable, gen, '-n', unit['name'], '-o', base, '--yes'] + (['-t', unit['adapter']] if unit['adapter'] else [])
         try:
             r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         except (OSError, subprocess.SubprocessError):
