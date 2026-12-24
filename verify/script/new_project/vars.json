@@ -34,7 +34,7 @@
       "file": "script/uvm_env_config_template.json",
       "key": "project_name",
       "type": "str",
-      "prompt": "Chip/project name (lower-case identifier). Names the system top tb_top_<name>.sv and its filelist. Also the project id: written as `define PID <name> into script/sflow/project_name (deployed as sim/project_name; compiled by both flows).",
+      "prompt": "Chip/project name (lower-case identifier). Names the system top tb_top_<name>.sv and its filelist, so it must differ from every module and subsystem name (a block top is tb_top_<module>.sv). Also the project id: written as `define PID <name> into script/sflow/project_name (deployed as sim/project_name; compiled by both flows).",
       "validate": "^[a-z][a-z0-9_]*$",
       "rewrites": [
         {
@@ -155,6 +155,7 @@
       "phase": 2,
       "kind": "record_only",
       "prompt": "Site EDA environment init script that sets up the VCS/Verdi tools and their licenses (e.g. a shared init.csh; empty = none). Written into the login rc by shell-setup --site-init, guarded by a file-exists check.",
+      "detect": "site_init",
       "validate": "^\\S*$",
       "deferrable": true
     },
@@ -164,6 +165,7 @@
       "phase": 2,
       "kind": "record_only",
       "prompt": "Environment modules to load after the site init (e.g. vcs/<ver>, verdi/<ver>; none = no module system). Written into the login rc by shell-setup --module.",
+      "detect": "eda_modules",
       "list": true,
       "deferrable": true
     },
@@ -194,11 +196,12 @@
       "file": "script/sflow/flow_env.sh",
       "var": "WSIM_LSF_ENABLE",
       "prompt": "Dispatch simulations through LSF (bsub)? FALSE runs every case on the local host.",
+      "detect": "bsub",
       "choices": [
         "TRUE",
         "FALSE"
       ],
-      "default": "TRUE",
+      "default": "FALSE",
       "validate": "^(TRUE|FALSE)$"
     },
     {

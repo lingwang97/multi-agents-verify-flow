@@ -32,11 +32,13 @@ import socket
 import subprocess
 import tempfile
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC_VERIFY = os.path.dirname(os.path.dirname(HERE))
 SRC_REPO = os.path.dirname(SRC_VERIFY)
 TODAY = datetime.date.today().isoformat()
+START = time.time()
 NO_LIST = {"", "-", "none", "empty"}
 STAGES = ("project", "verification")
 DEFAULT_DESIGN_ROOT = "hdl"   # placeholder in the framework repo; a project sets design_root
@@ -780,16 +782,44 @@ def _eda_expand(s, eda):
     return s.replace("${EDA_ROOT}", eda).replace("$EDA_ROOT", eda)
 
 
+SHELL_RC = {"csh": "~/.cshrc", "bash": "~/.bashrc", "zsh": "~/.zshrc"}
+
+
+def _shell_kind(name):
+    """csh | bash | zsh of a shell path or name; '' when it is none of them."""
+    n = (name or "").rsplit("/", 1)[-1].lower()
+    return next((k for k in ("csh", "zsh", "bash") if k in n), "")
+
+
+def _login_shell():
+    """The login shell of the user database (local or NIS/LDAP); '' where there is none (Windows)."""
+    try:
+        import pwd
+        return pwd.getpwuid(os.getuid()).pw_shell or ""
+    except (ImportError, KeyError, AttributeError):
+        return ""
+
+
+def rc_shell(override=None):
+    """The shell whose rc gets the tool env. The login shell counts, not $SHELL: a terminal, a job or
+    Claude Code itself may run with another $SHELL. An unknown shell means csh (user decision)."""
+    if override:
+        return override
+    login, env = _login_shell(), os.environ.get("SHELL") or ""
+    kl, ke = _shell_kind(login), _shell_kind(env)
+    if kl and ke and kl != ke:
+        die("the login shell is %s (%s) but $SHELL is %s (%s): ask the user which one starts their terminals and rerun "
+            "with --shell %s or --shell %s" % (login, SHELL_RC[kl], env, SHELL_RC[ke], kl, ke))
+    return kl or ke or "csh"
+
+
 def write_shell_setup(entries, shell_override, doit, replace=False):
-    """Append the tool-env lines to the login shell rc: ~/.bashrc for bash/zsh, ~/.cshrc for
-    csh/tcsh and whenever the shell is unknown (user decision). Dry-run by default: returns
+    """Append the tool-env lines to the login shell rc: SHELL_RC of rc_shell(). Dry-run by default: returns
     (rc_file, add_lines, skipped, replaced); writes only with doit=True. Existing lines are kept,
     except with replace=True: a variable the rc sets to a different value gets its setenv/export
     line(s) rewritten in place (the rc is first copied to <rc>.bak)."""
-    shell = shell_override or (os.environ.get("SHELL") or "").rsplit("/", 1)[-1].lower()
-    kind = "csh" if ("csh" in shell or "tcsh" in shell or not shell or
-                     ("bash" not in shell and "zsh" not in shell)) else "bash"
-    rc = os.path.expanduser("~/.cshrc" if kind == "csh" else "~/.bashrc")
+    kind = rc_shell(shell_override)
+    rc = os.path.expanduser(SHELL_RC[kind])
     lines = shell_setup_lines(kind, [(k, _home_rel(a) if k == "site" and a else a,
                                       v if k == "site" else _home_rel(v)) for k, a, v in entries])
     existing = read_text(rc)[0] if os.path.isfile(rc) else ""
@@ -934,11 +964,13 @@ def _viewer_version(path):
     return m.group(1) if m else ""
 
 
+VCS_RELEASE_RE = re.compile(r"\b[A-Z]-20\d\d\.\d\d(?:-[A-Z]*\d+)*")
+
+
 def _vcs_version(path="vcs"):
-    """VCS version from `vcs -platform` (no license needed); '' when vcs is absent or silent."""
-    rc, out = _run([path, "-platform"], timeout=120)
-    m = re.search(r"([A-Za-z_]*VCS)?\s*[vV]?(\d+[A-Za-z]\.\d[\w.-]*)", out or "")
-    return (m.group(2) if m else out.strip().split("\n")[0]) if rc == 0 and out.strip() else ""
+    """VCS release from `vcs -ID` (e.g. X-2025.06-SP2-6); '' when vcs is absent or prints none."""
+    m = VCS_RELEASE_RE.search(_run([path, "-ID"], timeout=120)[1] or "")
+    return m.group(0) if m else ""
 
 
 def _vcs_info():
@@ -1088,6 +1120,15 @@ def _sys_lz4_headers():
     return False
 
 
+def lib_versions(out):
+    """'10803 1.2.11' (LZ4_versionNumber = major*10000 + minor*100 + patch, zlibVersion) -> 'lz4 1.8.3, zlib 1.2.11'."""
+    m = re.match(r"\s*(\d+)\s+(\S+)", out or "")
+    if not m:
+        return ""
+    n = int(m.group(1))
+    return "lz4 %d.%d.%d, zlib %s" % (n // 10000, n // 100 % 100, n % 100, m.group(2))
+
+
 def link_probe(libs, cxxflags="", ldflags=""):
     """(ok, versions) whether the C++ compiler compiles AND links a program including the
     headers against libs (None when no compiler); versions = reported library versions.
@@ -1111,8 +1152,7 @@ def link_probe(libs, cxxflags="", ldflags=""):
         rc, o = _run([cxx, src, "-o", out] + cxxflags.split() + list(libs) + ldflags.split(), timeout=60)
         if rc != 0:
             return False, ""
-        rc, o = _run([out], timeout=20)
-        return True, o.strip()
+        return True, lib_versions(_run([out], timeout=20)[1])
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -1314,6 +1354,52 @@ def toolchain_findings(root=None, probe_license=False):
     return out
 
 
+EDA_MODULE_RE = re.compile(r"vcs|verdi|synopsys|snps", re.I)
+
+
+def _rc_files():
+    return [x for x in ("~/.cshrc", "~/.tcshrc", "~/.login", "~/.bashrc", "~/.bash_profile", "~/.profile", "~/.zshrc",
+                        "~/.zprofile") if os.path.isfile(os.path.expanduser(x))]
+
+
+def _module_candidates():
+    """Modules to record: the ones loaded in this shell (LOADEDMODULES), else those an rc file loads."""
+    out = []
+    loaded = [m for m in os.environ.get("LOADEDMODULES", "").split(":") if m]
+    eda = [m for m in loaded if EDA_MODULE_RE.search(m)]
+    if eda:
+        rest = [m for m in loaded if m not in eda]
+        out.append({"value": eda, "note": "loaded in this shell (LOADEDMODULES)" + ("; also loaded: " + ", ".join(rest) if rest else "")})
+    for p in _rc_files():
+        mods = [m for l in read_text(os.path.expanduser(p))[0].splitlines() for h in [re.match(r"\s*module\s+(?:load|add)\s+([^#;]+)", l)] if h
+                for m in h.group(1).split() if EDA_MODULE_RE.search(m)]
+        if mods and all(c["value"] != mods for c in out):
+            out.append({"value": mods, "note": "module load in %s" % p})
+    return out
+
+
+def _site_init_candidates():
+    """Shared init scripts: those an rc file sources, then init/setup scripts next to the module files."""
+    out, home = [], _posix(os.path.expanduser("~")).rstrip("/") + "/"
+
+    def add(path, note):
+        path = _posix(path)
+        if path.startswith("/") and not path.startswith((home, "/etc/")) and os.path.isfile(path) \
+                and all(c["value"] != path for c in out):
+            out.append({"value": path, "note": note})
+    for p in _rc_files():
+        for l in read_text(os.path.expanduser(p))[0].splitlines():
+            m = re.search(r"(?:^|[\s;&])(?:source|\.)\s+[\"']?(/[^\s\"';]+)", l.split("#", 1)[0])
+            if m and not m.group(1).endswith("/environment"):       # the OSS CAD Suite environment is no site init
+                add(m.group(1), "sourced in %s" % p)
+    for d in [x for x in os.environ.get("MODULEPATH", "").split(":") if x]:
+        for base in (d, os.path.dirname(d.rstrip("/"))):
+            for pat in ("init*.csh", "init*.sh", "setup*.csh", "setup*.sh"):
+                for f in sorted(glob.glob(os.path.join(base, pat))):
+                    add(f, "next to the module files (%s) - confirm that it is the site init" % _posix(d))
+    return out[:8]
+
+
 def detect(root, stage=None):
     reg = registry()
     repo = repo_of(root)
@@ -1393,6 +1479,13 @@ def detect(root, stage=None):
                                   [{"value": x["value"], "note": x["note"]} for x in s.get("alternatives", [])]
                 if "diff" in s:
                     d["diff"] = s["diff"]
+        elif how == "eda_modules":
+            d["candidates"] = _module_candidates()
+        elif how == "site_init":
+            d["candidates"] = _site_init_candidates()
+        elif how == "bsub":
+            w = _which("bsub")
+            d["candidates"] = [{"value": "TRUE", "note": "bsub on PATH: %s" % w}] if w else []
         elif how == "lsf_queues":
             if _which("bqueues"):
                 rc, so = _run(["bqueues", "-o", "QUEUE_NAME", "-noheader"])
@@ -1617,14 +1710,17 @@ def cmd_apply(root, stage, dry, force):
     # committed files reference the shared EDA root as $EDA_ROOT/... (the rc file exports it);
     # the answer keeps the absolute path so later applies still resolve
     er = a["answers"].get("eda_root") or a["applied"].get("eda_root")
-    if er and not dry:
-        fe = os.path.join(root, registry()["flow_env_file"])
+    if er:
+        fname, prefix = registry()["flow_env_file"], _posix(er).rstrip("/") + "/"
+        log = [l.replace(prefix, "$EDA_ROOT/") if l.startswith(fname + ": ") else l for l in log]   # shown as written
+        fe = os.path.join(root, fname)
         if os.path.isfile(fe):
-            txt = read_text(fe)[0]
-            new = txt.replace(_posix(er).rstrip("/") + "/", "$EDA_ROOT/")
+            txt, nl = read_text(fe)
+            new = txt.replace(prefix, "$EDA_ROOT/")
             if new != txt:
-                write_text(fe, new, read_text(fe)[1])
-                log.append("eda_root normalized in %s" % registry()["flow_env_file"])
+                if not dry:
+                    write_text(fe, new, nl)
+                log.append("%s: paths below %s written as $EDA_ROOT/..." % (fname, prefix))
     if not dry:
         save_answers(root, a)
     print(("planned changes (dry run):" if dry else "applied changes:") if log else "nothing to change")
@@ -1657,6 +1753,27 @@ def _lint(root, a, top, defines=()):
     return [("FAIL", "lint", e[:160]) for e in errs[:10]] or [("FAIL", "lint", "verilator exit %d" % rc)]
 
 
+HOOK_SEEN_S = 600      # a mark older than this belongs to an earlier command
+
+
+def _hook_loaded(root, repo):
+    """The guard blocks when it is called; does Claude Code call it? path_guard.py marks the Bash call that
+    starts this check (sim/.path_guard_seen) - no mark means the session did not load verify/.claude."""
+    try:
+        with open(os.path.join(repo, "sim", ".path_guard_seen")) as f:
+            age = START - float(f.read().strip())
+    except (OSError, ValueError):
+        age = None
+    if os.environ.get("CLAUDECODE") != "1":
+        return ("WARN", "hooks", "path_guard blocks when called; not checked whether Claude Code loads it - run this check "
+                "from a Claude Code session started in %s" % _posix(root))
+    if age is not None and age < HOOK_SEEN_S:
+        return ("READY", "hooks", "path_guard is loaded by this Claude Code session and blocks a sub-agent write outside the repo")
+    return ("FAIL", "hooks", "this Claude Code session did not run path_guard - the write guard is off. Hooks load only when "
+            "Claude Code is started in %s itself, not in a directory above or below it: restart it there. (Commands typed "
+            "with a leading ! do not pass the hooks: let Claude run the check.)" % _posix(root))
+
+
 def guard_findings(root, repo):
     """[(level, item, detail)]: does the write guard really block here, and is there a commit to go back to"""
     res = []
@@ -1676,7 +1793,7 @@ def guard_findings(root, repo):
         except (OSError, subprocess.SubprocessError) as e:
             rc, err = -1, str(e)
         if rc == 2 and "[path_guard]" in err:
-            res.append(("READY", "hooks", "path_guard blocks a sub-agent write outside the repo"))
+            res.append(_hook_loaded(root, repo))
         else:
             res.append(("FAIL", "hooks", "path_guard did not block a sub-agent write outside the repo (exit %s) %s" % (rc, err[-160:])))
     if _which("git"):
@@ -2834,6 +2951,7 @@ def main():
     c = sub.add_parser("check")
     c.add_argument("--stage", choices=STAGES + ("all",), default="all")
     c.add_argument("--markdown", action="store_true")
+    c.add_argument("--hooks", action="store_true", help="only the write guard: does it block, and did this Claude Code session load it")
     c.add_argument("--lint", action="store_true", help="verilator --lint-only of the design file lists (verification stage)")
     c.add_argument("--top", help="top module for --lint (default: rtl_tops answer)")
     c.add_argument("--probe-license", action="store_true", help="project stage: compile + run a one-line module with vcs to confirm the compile and runtime licenses")
@@ -2848,13 +2966,14 @@ def main():
     rs.add_argument("--markdown", action="store_true")
     sh = sub.add_parser("shell-setup",
                         help="append the tool env lines to the login shell rc (~/.cshrc for csh/tcsh or an unknown "
-                             "shell, ~/.bashrc for bash/zsh); dry-run unless --doit")
+                             "shell, ~/.bashrc for bash, ~/.zshrc for zsh); dry-run unless --doit")
     sh.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="variable to set (repeatable)")
     sh.add_argument("--source", action="append", default=[], metavar="FILE", help="environment script to source (bash rc only; the OSS CAD Suite environment is POSIX sh)")
     sh.add_argument("--path", action="append", default=[], metavar="DIR", help="directory to prepend to PATH (repeatable)")
     sh.add_argument("--site-init", metavar="FILE", help="site EDA init script (init.csh for csh, the .sh one for bash), sourced when present")
     sh.add_argument("--module", action="append", default=[], metavar="NAME", help="environment module to load after --site-init (repeatable, e.g. vcs/<ver>)")
-    sh.add_argument("--shell", choices=("csh", "bash"), help="override the shell detected from $SHELL (unknown shells default to csh)")
+    sh.add_argument("--shell", choices=("csh", "bash", "zsh"), help="the shell whose rc is written (default: the login shell; needed when "
+                    "it differs from $SHELL)")
     sh.add_argument("--replace", action="store_true", help="rewrite in place a variable the rc already sets to a different value (rc copied to <rc>.bak first)")
     sh.add_argument("--doit", action="store_true", help="write (default: print what would be added)")
     args = ap.parse_args()
@@ -2874,6 +2993,11 @@ def main():
         cmd_set(root, args.pairs, args.defer, args.src)
     elif args.cmd == "apply":
         cmd_apply(root, args.stage, args.dry_run, args.force)
+    elif args.cmd == "check" and args.hooks:
+        res = guard_findings(root, repo_of(root))
+        for r in res:
+            print("%-8s %-12s %s" % r)
+        sys.exit(1 if any(r[0] == "FAIL" for r in res) else 0)
     elif args.cmd == "check":
         cmd_check(root, args.stage, args.markdown, args.lint, args.top, args.define, args.probe_license)
     elif args.cmd == "audit":
@@ -2896,8 +3020,8 @@ def main():
         for l in skipped:
             if l and l != SHELL_TAG:
                 print("  = already present: " + l)
-        if args.shell is None and args.doit:
-            print("(shell from $SHELL=%r; an unknown shell defaults to ~/.cshrc)" % os.environ.get("SHELL", ""))
+        if args.shell is None:
+            print("(login shell %s; $SHELL %s)" % (_login_shell() or "unknown", os.environ.get("SHELL") or "not set"))
 
 
 if __name__ == "__main__":

@@ -33,12 +33,16 @@ A call comes from a subagent when the hook input carries `agent_id`
 Exit codes: 0 = allow (or JSON decision on stdout), 2 = block (stderr is
 shown as the reason). Malformed input fails open (exit 0) so a hook bug
 never wedges the flow.
+
+A `new_project.py check` command also leaves a mark (sim/.path_guard_seen): the check
+reads it to tell "Claude Code runs this hook" from "the script works when called".
 """
 import fnmatch
 import json
 import os
 import re
 import sys
+import time
 
 # Source-of-truth paths, relative to the project dir (verify/), "/" separators.
 # Module-private filelists (uvm_blk_<mod>.f, tb_top_<mod>.f, uvm_subsys_<ss>.f, tb_top_<ss>.f)
@@ -250,6 +254,17 @@ def _check_rtl_read(target, data):
     sys.exit(2)
 
 
+def _mark_seen():
+    """Tell `new_project.py check` that Claude Code itself called this hook."""
+    try:
+        sim = os.path.join(os.path.dirname(_project_dir()), "sim")
+        os.makedirs(sim, exist_ok=True)
+        with open(os.path.join(sim, ".path_guard_seen"), "w") as f:
+            f.write("%d\n" % time.time())
+    except OSError:
+        pass
+
+
 def main():
     try:
         data = json.load(sys.stdin)
@@ -280,6 +295,8 @@ def main():
         return
     if tool == "bash":
         cmd = ti.get("command") or ""
+        if re.search(r"new_project\.py\b[^|;&]*\scheck\b", cmd):
+            _mark_seen()
         if not re.search(r"\bgit\b[^|;&]{0,80}\bcommit\b", cmd):
             return
         if data.get("agent_id"):

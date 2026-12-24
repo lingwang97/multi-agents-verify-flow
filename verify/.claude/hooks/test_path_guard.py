@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 V = os.path.dirname(os.path.dirname(HOOK_DIR))  # verify/
@@ -98,11 +99,30 @@ def main():
     run("main: commit with approval", "allow", "Bash", {"command": "COMMIT_APPROVED=1 git commit -m x"})
     run("sub: commit with approval", "deny", "Bash", {"command": "COMMIT_APPROVED=1 git commit -m x"}, True, "default")
     run("sub: other bash", "allow", "Bash", {"command": "git status"}, True, "auto")
+    seen_case()
     run("malformed input", "allow", "", {}, raw="not json")
     dyn_cases()
     rtl_cases()
     print("FAILS: %d" % fails)
     sys.exit(1 if fails else 0)
+
+
+def seen_case():
+    """`new_project.py check` leaves the mark the check reads; other commands do not."""
+    global fails
+    with tempfile.TemporaryDirectory() as d:
+        proj, mark = os.path.join(d, "verify"), os.path.join(d, "sim", ".path_guard_seen")
+        os.makedirs(proj)
+        got = []
+        for cmd in ("git status", "python3 script/new_project/new_project.py status",
+                    "cd x && python3 script/new_project/new_project.py check --hooks"):
+            subprocess.run([sys.executable, os.path.join(HOOK_DIR, "path_guard.py")], cwd=proj, universal_newlines=True,
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}),
+                           env=dict(os.environ, CLAUDE_PROJECT_DIR=proj))
+            got.append(os.path.isfile(mark))
+        ok = got == [False, False, True]
+        fails += not ok
+        print("%s %-42s got=%s" % ("PASS" if ok else "FAIL", "mark for new_project.py check", got))
 
 
 def dyn_cases():

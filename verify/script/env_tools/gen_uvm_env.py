@@ -9,7 +9,7 @@
 # Usage:
 #       1.python gen_uvm_env.py --gcfg
 #       2.python gen_uvm_env.py -c <config_file.json> --guvc
-#       3.python gen_uvm_env.py --guvc -c <config_file.json> --overwrite
+#       3.python gen_uvm_env.py --guvc -c <config_file.json> --overwrite [--yes]   # rewrites existing uvc/<mod>/: hand edits are lost
 # Author: Mr Wang
 ################################################################################
 
@@ -20,6 +20,7 @@ import argparse
 import re
 import subprocess
 import shutil
+import tempfile
 from datetime import datetime
 
 # Every default path derives from this file's location, so the generator gives the same
@@ -3135,6 +3136,42 @@ def generate_tb_top(config, output_dir):
         f.write("This folder stores functional-scripts files or others script tools")
     print(f"Generated: {filepath}")
 
+def uvc_command(module, module_dir):
+    """gen_uvc.py command line of one config module"""
+    cmd = [sys.executable, os.path.join(SCRIPT_DIR, "gen_uvc.py"), "-n", module['name'].lower(), "-o", module_dir]
+    return cmd + (["-t", module['adapter_type']] if module.get('adapter_type') else [])
+
+
+def overwrite_losses(config, output_dir):
+    """Existing uvc/<mod>/ files whose content --overwrite would replace, relative to output_dir."""
+    def text(path):
+        with open(path, 'rb') as f:
+            s = f.read().replace(b'\r\n', b'\n')
+        # generate_tb_top adds the adapter include to <mod>_pkg.sv after gen_uvc.py: no hand edit
+        return re.sub(br'`include "\w+_reg2\w+_adapter\.sv"', b'', s)
+    lost = []
+    tmp = tempfile.mkdtemp(prefix='uvc_overwrite_')
+    try:
+        for module in config.get('modules', []):
+            name = module['name'].lower()
+            old, new = os.path.join(output_dir, 'uvc', name), os.path.join(tmp, name)
+            if not os.path.isdir(old):
+                continue
+            r = subprocess.run(uvc_command(module, new), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if r.returncode != 0:
+                print("ERROR: cannot generate %s for the comparison: %s" % (name, r.stdout.decode('utf-8', 'replace')[-300:]))
+                sys.exit(1)
+            for d, _, files in os.walk(new):
+                for f in files:
+                    rel = os.path.relpath(os.path.join(d, f), new)
+                    have = os.path.join(old, rel)
+                    if os.path.isfile(have) and text(have) != text(os.path.join(d, f)):
+                        lost.append(os.path.join('uvc', name, rel).replace(os.sep, '/'))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return sorted(lost)
+
+
 def generate_uvc_modules(config, output_dir,overwrite):
     """call gen_uvc.py generate UVC"""
     modules = config.get('modules', [])
@@ -3151,10 +3188,7 @@ def generate_uvc_modules(config, output_dir,overwrite):
 
         # gen_uvc.py
         print("adapter_type:",adapter_type)
-        if(adapter_type):
-            cmd = [sys.executable, os.path.join(SCRIPT_DIR, "gen_uvc.py"), "-n", module_name, "-o", module_dir,"-t",adapter_type]
-        else:
-            cmd = [sys.executable, os.path.join(SCRIPT_DIR, "gen_uvc.py"), "-n", module_name, "-o", module_dir]
+        cmd = uvc_command(module, module_dir)
         
         try:
             #result = subprocess.run(cmd, capture_output=True, text=True, cwd=os.getcwd())
@@ -3762,11 +3796,13 @@ def main():
     parser.add_argument('--guvc', action='store_true',
                         help='Generate UVC modules using gen_uvc.py')
     parser.add_argument('--overwrite', action='store_true',default=False,
-                        help='Generate UVC modules using gen_uvc.py')
+                        help='With --guvc: rewrite the files of existing uvc/<mod>/ too - hand edits in them are LOST. '
+                             'Lists the files that differ from the generator output and stops; --yes rewrites them')
     parser.add_argument('--prune', action='store_true', default=False,
                         help='List module files whose module is gone from the config')
     parser.add_argument('--yes', action='store_true', default=False,
-                        help='With --prune: actually delete the listed orphan files/dirs')
+                        help='With --prune: actually delete the listed orphan files/dirs; '
+                             'with --overwrite: actually rewrite the listed UVC files')
     
     args = parser.parse_args()
     if args.prune:
@@ -3795,6 +3831,17 @@ def main():
     
     output_dir = args.output
     overwrite = args.overwrite
+    if overwrite and not args.guvc:
+        print("ERROR: --overwrite only applies to --guvc")
+        sys.exit(1)
+    if overwrite:
+        lost = overwrite_losses(config, output_dir)
+        for path in lost:
+            print("  %s %s" % ("rewrite" if args.yes else "would rewrite", path))
+        if lost and not args.yes:
+            print("STOPPED, nothing written: --overwrite replaces the %d file(s) above, which differ from the generator "
+                  "output (hand-written code, or an older template). Commit or save them, then rerun with --yes." % len(lost))
+            sys.exit(1)
     
     print(f"\n{'='*60}")
     print(f"Generating UVM Environment: {config['project_name']}")
