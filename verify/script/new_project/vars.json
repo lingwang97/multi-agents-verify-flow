@@ -39,22 +39,13 @@
       "rewrites": [
         {
           "files": [
-            "CLAUDE.md",
-            ".claude/rules/oeda-verilator.md",
-            ".claude/rules/generated-assembly.md",
-            ".claude/rules/filelists.md",
-            ".claude/agents/debug_agent.md",
-            ".claude/agents/json2env_agent.md",
-            ".claude/skills/add-test-case/test_case_dev_manual.md"
+            "CLAUDE.md"
           ],
           "pattern": "tb_top_{v}"
         },
         {
           "files": [
-            "CLAUDE.md",
-            ".claude/rules/generated-assembly.md",
-            ".claude/agents/json2env_agent.md",
-            ".claude/skills/add-test-case/SKILL.md"
+            "CLAUDE.md"
           ],
           "pattern": "{v}_sequence_lib"
         },
@@ -83,10 +74,7 @@
       "rewrites": [
         {
           "files": [
-            "CLAUDE.md",
-            ".claude/agents/dev_agent.md",
-            ".claude/agents/spec2json_agent.md",
-            ".claude/skills/new-verification/SKILL.md"
+            "CLAUDE.md"
           ],
           "pattern": "(design root: `{v}`)"
         }

@@ -35,13 +35,13 @@ The leader (main session) runs this. Every value lives in the registry `script/n
 
 ## 3. Record
 
-- `docs/memory/leader_taskboard.md`: close the "New-project setup" row (done, date); add one pending row per deferred variable / missing tool (trigger: when it lands).
-- `docs/memory/fw_env_memory.md`: one entry "date / project parameterized by /new-project / values (summary) / pending items".
+- `docs/memory/leader_taskboard.md`: close the "New-project setup" row (done, date); add ONE pending row for everything deferred or missing ("deferred setup items - list: `new_project.py status` / `check --stage project`", trigger: when they land). The list itself lives in `answers.json`; do not copy it.
+- `docs/memory/fw_env_memory.md`: one line: date, "parameterized by /new-project", the framework commit. The values are in `answers.json`; do not repeat them.
 - Put the `NP check --stage project --markdown` table in the report to the user.
 
 ## 4. Next stage
 
-First ask the user to run `/doctor prompt-audit` (user-typed - Claude cannot invoke it), with the scope spelled out: `verify/CLAUDE.md` and all of `verify/.claude/` including the reference files under `.claude/skills/*/` (manuals, templates - the default scope stops at SKILL.md and misses them): `apply` just rewrote CLAUDE.md, the charters, rules and the ops runbook, and this is the cheapest moment to catch leftovers of the old project (`check` already covers the source project's identity values and its module names). Fix its findings with the user's approval.
+First ask the user to run `/doctor prompt-audit` (user-typed - Claude cannot invoke it), with the scope spelled out: `verify/CLAUDE.md` and all of `verify/.claude/` including the reference files under `.claude/skills/*/` (manuals, templates - the default scope stops at SKILL.md and misses them): `apply` rewrote CLAUDE.md (and the ops runbook when a language changed), and this is the cheapest moment to catch leftovers of the old project (`check` already covers the source project's identity values and its module names). Fix its findings with the user's approval.
 
 Then ask (AskUserQuestion) whether to start the verification intake now: yes → invoke the `new-verification` skill with the chip as the requirement; no → stop and say `/new-verification` starts it later. Tell the user what comes there: specification/RTL inputs, module partition and config (spec2json), register table, `--guvc`, then the design-input step that scans the design root and proposes the file lists for confirmation. Do not continue without the answer.
 
@@ -66,6 +66,6 @@ Pulls the framework's committed HEAD into this project. Only carried files and t
 ## Gotchas
 
 - A new framework value must be registered in `vars.json` (with its `stage`) in the same change that introduces it (`.claude/rules/maintenance.md` R7), otherwise no interview asks it.
-- `project_name` and `design_root` rewrite identity tokens in docs/rules/the path guard (`rewrites` in the registry); `apply` does it, never hand-edit those tokens.
+- `project_name` and `design_root` rewrite identity tokens in `CLAUDE.md` only (`rewrites` in the registry; `apply` does it, never hand-edit them). Every other instruction file writes `tb_top_<project>` / `<project>_sequence_lib` and refers to CLAUDE.md for the design root.
 - Module-level values and everything under `tb_top/` belong to `/new-verification`.
 - Sync takes the framework's last commit, not its uncommitted edits (a NOTE says so). If the recorded base commit is gone from the framework repo (rewritten history), every difference becomes a conflict - pass `--base <sha>` when the user knows the right one.

@@ -20,7 +20,7 @@ In a bootstrapped repo (`script/new_project/answers.json` has `bootstrapped_from
 
 ## Step 1 - verification inputs
 
-`NP detect --stage verification`; ask `spec_dir` (architecture/design/plan documents, or `none` = pre-research mode on reference RTL) and `rtl_dir` (inside the design database (design root: `hdl`)); `NP set`. `spec_dir` sets the RTL-access mode (ops §1); both go into the plan table and the spec2json task.
+`NP detect --stage verification`; ask `spec_dir` (architecture/design/plan documents, or `none` = pre-research mode on reference RTL) and `rtl_dir` (inside the design database; design root: `verify/CLAUDE.md`); `NP set`. `spec_dir` sets the RTL-access mode (ops §1); both go into the plan table and the spec2json task.
 
 ## Step 2 - plan table and decision
 
@@ -59,7 +59,7 @@ The R2 sync rewrote the state docs (arch §0/§2, `docs/modules/`): ask the user
 
 The scan WARN lines (modules, packages or macros used but defined nowhere in the scan, each with a location and its `ifdef branch) and the `ifdef switches it lists are design questions for the user - a missing IP/package file, or a macro/target switch that belongs in `rtl_define.f`; ask, do not guess.
 
-Summary table → confirm → `NP apply --stage verification` → `NP check --stage verification --lint [--define NAME[=VAL]]` (Verilator lint of the lists, `--define` for a target switch not yet in `rtl_define.f`; where Verilator is not on PATH, run the printed command where it is) → deferred items become taskboard rows, one fw_env entry. These lists are user-maintained skeletons - later `--guvc` runs keep them. The scan reads structure only (file, module, package, include names); it is not RTL behaviour reading, so the ops §1 RTL-access rule does not apply - in doc mode its hierarchy output feeds the file lists and the tb_top DUT wiring, not the spec analysis.
+Summary table → confirm → `NP apply --stage verification` → `NP check --stage verification --lint [--define NAME[=VAL]]` (Verilator lint of the lists, `--define` for a target switch not yet in `rtl_define.f`; where Verilator is not on PATH, run the printed command where it is) → deferred items: one taskboard row for all of them, pointing at `NP status --stage verification` (`answers.json` holds the list); one fw_env entry. These lists are user-maintained skeletons - later `--guvc` runs keep them. The scan reads structure only (file, module, package, include names); it is not RTL behaviour reading, so the ops §1 RTL-access rule does not apply - in doc mode its hierarchy output feeds the file lists and the tb_top DUT wiring, not the spec analysis.
 
 ## New chip
 
