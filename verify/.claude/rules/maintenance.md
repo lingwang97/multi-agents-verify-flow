@@ -19,7 +19,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 ### R2. Adding or removing a module or subsystem → update the state documents
 - **Rule:** in the same change, update the module table in arch_memory §0, the open-gap list in §2 and `docs/modules/<mod>.md` (create it for a new module when DUT facts exist; remove it with the module). A subsystem add/remove changes the module table's level column the same way (the subsystem's name and members), and `--prune` must be run when one is removed.
 - **Why:** these hold the per-module state every agent reads first; stale rows mislead tooling and people.
-- **Automatic reminder:** the `arch_memory_check.sh` hook (triggers and state: ops §6) injects a once-per-state reminder when the module-defining files change; nothing is edited until the user confirms.
+- **Automatic reminder:** the `arch_memory_check.sh` hook (triggers and state: ops §6) injects a once-per-state reminder when the module-defining files change: the main session edits after the user confirms, json2env_agent / spec2json_agent sync within their approved dispatch.
 - **Check:** re-verify arch §2 whenever RAL, adapters, block-level flow, subsystem level or the generated case JSON change.
 
 ### R3. Prefer the skill over hand-writing leaf test cases

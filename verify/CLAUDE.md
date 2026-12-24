@@ -12,8 +12,8 @@ UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly g
 VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a license - machine setup: `docs/ops/eda_setup.md`; LSF dispatch optional). Run from the repo-root `sim/` (sibling of `verify/`; `wsim` and `project_name` are deployed there by `file_manage.sh`):
 
 ```bash
-./wsim -c <case> -uvm                    # run one test case (-uvm is accepted but a no-op)
-./wsim -c <case> -uvm -fsdb              # + dump FSDB waveform (forces iteration=1)
+./wsim -c <case>                         # run one test case
+./wsim -c <case> -fsdb                   # + dump FSDB waveform (forces iteration=1)
 ./wsim -c <case> -seed 12345             # fixed seed (default: random)
 ./wsim -m <mod>                          # run all tests of module <mod>
 ./wsim -smoke | -stage1 | -stage2 | -full   # regression groups (from case JSON flags)

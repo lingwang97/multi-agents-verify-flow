@@ -160,7 +160,7 @@ function usage()
     echo "    -stage2                     :   set to run all the tests defined for stage2 running"
     echo "    -smoke                      :   set to run all the tests defined for smoke running"
     echo "    -full                       :   set to run the full regression"
-    echo "    -uvm                        :   set to support UVM verification environment"
+    echo "    -uvm                        :   accepted for old command lines, no effect"
     echo "    -upf| + upf_file            :   set to run netlist+upf sim flow"
     echo "    +NAME[=value]               :   runtime plusarg passed to simv (repeatable; placed before the case JSON plusargs, so it wins; a value must not contain '+')"
 
@@ -241,7 +241,7 @@ function print_result()
     else
         caseseed=$(grep -oP '\+ntb_random_seed\=\K[0-9]+' sim.log)
         if ! grep  -q "$casename[[:space:]]\+" ${sim_dir}/fail_wave.txt;then
-            echo "./wsim -c $casename -uvm -fsdb -seed $caseseed${OPTS_CMD_PLUSARGS//+/ +}"  >>${sim_dir}/fail_wave.txt
+            echo "./wsim -c $casename -fsdb -seed $caseseed${OPTS_CMD_PLUSARGS//+/ +}"  >>${sim_dir}/fail_wave.txt
         fi
         cm_post -dir $sim_dir$comp_dir/simv.vdb -test_status "fail"
 
@@ -1105,7 +1105,7 @@ while [ $# -gt 0 ]; do
 	-fsdb|--dumpfsdb)
 	    OPTS_DUMPFSDB="TRUE"
 	    ;;
-    ##-uvm is not used in env
+    ## -uvm: kept so that old command lines still run
 	-uvm)
         ;;
 	-vpd|--dumpvpd|vpd)

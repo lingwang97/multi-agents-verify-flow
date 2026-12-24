@@ -13,7 +13,7 @@ Closed-loop policy. Neighbouring canons: usage and pass criteria `verify/CLAUDE.
 
 Naming: the open-source flow is **oEDA** (script `wsim_oeda`, one invocation dir `sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/` per run; layout in CLAUDE.md Commands, oEDA section); the business flow is VCS (`wsim`, one `sim/uvm_scratch_<case|mod|group>_<timestamp>_.../` per invocation).
 
-**Loop:** develop/debug a case with `./wsim_oeda -c <case> [-seed 1]` (fast iteration, FST waves) -> once stable, confirm the same case on VCS with `./wsim -c <case> -uvm` -> converge with VCS regression groups (`-smoke/-stage1/-stage2/-full`) and coverage (`-cm`, functional covergroups via `-fm`). Which VCS runs the agents start on their own: ops §3 tiers.
+**Loop:** develop/debug a case with `./wsim_oeda -c <case> [-seed 1]` (fast iteration, FST waves) -> once stable, confirm the same case on VCS with `./wsim -c <case>` -> converge with VCS regression groups (`-smoke/-stage1/-stage2/-full`) and coverage (`-cm`, functional covergroups via `-fm`). Which VCS runs the agents start on their own: ops §3 tiers.
 
 **Sign-off rule: an oEDA PASS is necessary but never sufficient.** Convergence is signed off on VCS only. Equivalence between flows is judged by pass/fail plus coverage, never by cycle-accurate waveform comparison (randomization seed streams differ between simulators).
 

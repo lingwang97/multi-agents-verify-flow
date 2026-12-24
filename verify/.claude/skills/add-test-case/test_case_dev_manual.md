@@ -169,7 +169,7 @@ Before calling a new test case finished, confirm:
 - [ ] Any new protocol signals are added to `*_if.sv`, sampled in the monitor, and covered in `*_coverage.sv`.
 - [ ] The driver drives real protocol behaviour, not just `card_sel`.
 - [ ] The scoreboard has a real check (not the generated stub).
-- [ ] Coverage has meaningful bins/crosses beyond the generic single-range bin.
+- [ ] Coverage has meaningful bins/crosses beyond the generic value bins (0-31, one bin each).
 - [ ] The sequence calls `.start()` on the correct (virtual) sequencer (§3.3).
 - [ ] The JSON entry carries only the macros/plusargs the case needs (§4.3) and `UVM_TESTNAME` matches an actual class.
 - [ ] The case runs with zero `UVM_ERROR`/`UVM_FATAL` **and** you've confirmed the scoreboard actually exercised the intended behaviour.
