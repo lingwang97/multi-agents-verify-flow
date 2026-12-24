@@ -2,13 +2,15 @@
 """progress - where does every module's verification stand right now?
 
 Reads what is on disk (nothing is asked from a running agent) and writes one
-snapshot plus two views of it under sim/progress/:
+snapshot plus its views under sim/progress/:
 
   status.json      the snapshot (per module: agent state, the 8 stages, feature
                    points, UVC files, reference model, cases, runs, bugs,
                    coverage, open gaps; on top: decisions waiting for the user,
-                   alerts, simulations running now, trends)
+                   alerts, simulations running now, trends, env structure)
   index.html       the dashboard, self-contained (no external resource), reloads itself
+  structure/       envdiag.py output: the env structure as it is in the code now, compared
+                   with docs/structure/baseline (made again only when a source changed)
 
 Sources: script/uvm_env_config_template.json, json/case/*.json,
 docs/features/<mod>/ (feature list, PROGRESS.md), docs/memory/dev|debug/<mod>.md,
@@ -17,7 +19,9 @@ wsim / wsim_oeda invocation dirs under sim/ (result.txt, sim.log, coverage.dat;
 the urg text report `cov_<design>/urgReport/dashboard.txt` of a VCS -cm regression),
 sim/progress/activity.jsonl (what each sub-agent does now - written by the
 .claude/hooks/activity_log.py hook when it is registered) and
-sim/progress/history.jsonl (one line per changed snapshot, for the trends).
+sim/progress/history.jsonl (one line per changed snapshot, for the trends);
+for the structure pictures and differences the generated SV files, docs/structure/ and
+envdiag.py (it never writes to docs/structure/ from here, and logs no checkpoint).
 Measured values (files, runs, coverage) and self-reported ones (feature status,
 gaps, bug log) are kept apart on the page; a `partial` point is never counted as
 verified, and no finish time is predicted.
@@ -25,7 +29,7 @@ verified, and no finish time is predicted.
 Usage (from verify/):
   python3 script/env_tools/progress.py                 # one snapshot + text summary
   python3 script/env_tools/progress.py --watch 60      # refresh every 60 s until Ctrl-C
-  python3 script/env_tools/progress.py --text          # text summary only, nothing written
+  python3 script/env_tools/progress.py --text          # text summary only, no page written
   python3 script/env_tools/progress.py --check [<mod> ...]   # format + rule check of the feature / PROGRESS /
                                                        # debug files (exit 1 on a finding); writes nothing
   python3 script/env_tools/progress.py --demo -o <dir>  # page from built-in sample data (layout reference)
@@ -34,12 +38,15 @@ Usage (from verify/):
 Read-only outside sim/progress/. Python 3.6+, standard library only.
 """
 import argparse
+import base64
 import difflib
 import glob
+import hashlib
 import html
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -59,7 +66,7 @@ STAGES = [('feat', 'Features'), ('uvc', 'UVC components'), ('ref', 'Reference mo
 FEAT_ORDER = [('done', 'done'), ('partial', 'partial'), ('in-dev', 'in dev'), ('confirmed', 'confirmed'), ('proposed', 'proposed')]
 FEAT_KEYS = [k for k, _ in FEAT_ORDER]
 TS_RE = re.compile(r'_(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})')
-DATE_RE = re.compile(r'(\d{4}-\d{2}-\d{2})')
+DATE_RE = re.compile(r'(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?')
 ENV_STATUS = ('compile_error', 'license_error', 'compile_timeout', 'sim_setup_error')
 STUB_MARK = 'TODO: real stimulus'
 
@@ -88,6 +95,38 @@ def load_json(path, default):
             return json.load(f)
     except (OSError, IOError, ValueError):
         return default
+
+
+def write_atomic(path, body):
+    """Replace a file in one step: a reloading browser or a second progress.py never sees half of it."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = '%s.%d.tmp' % (path, os.getpid())
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(body)
+    replace_file(tmp, path)
+
+
+def replace_file(src, dst):
+    for n in range(20):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:          # Windows: another process has the target open right now
+            if n == 19:
+                raise
+            time.sleep(0.1)
+
+
+def tree_digest(root):
+    """Digest of the files below root: a cache cut short by a crash or a killed run does not match its record."""
+    h = hashlib.sha256()
+    for d, dirs, files in os.walk(root):
+        dirs.sort()
+        for f in sorted(files):
+            if f not in ('.stamp', 'state.json') and not f.endswith('.tmp'):
+                h.update(os.path.relpath(os.path.join(d, f), root).encode('utf-8'))
+                with open(os.path.join(d, f), 'rb') as fh:
+                    h.update(fh.read())
+    return h.hexdigest()
 
 
 def mtime(path):
@@ -178,10 +217,15 @@ def section_items(text, title_re):
 # ------------------------------------------------------------------ static inputs
 def load_config():
     cfg = load_json(os.path.join(VERIFY, 'script', 'uvm_env_config_template.json'), {})
-    units = []
+    units, member = [], {}
+    for s in cfg.get('subsystems') or []:
+        if isinstance(s, dict) and s.get('name'):
+            member.update((str(x).lower(), 'subsystem ' + s['name'].lower()) for x in s.get('members') or [])
     for m in cfg.get('modules') or []:
         if isinstance(m, dict) and m.get('name'):
-            units.append({'name': m['name'].lower(), 'kind': 'module', 'level': 'block', 'adapter': m.get('adapter_type') or ''})
+            name = m['name'].lower()
+            level = ' + '.join(x for x in ('block' if m.get('has_tb_top') else '', member.get(name, '')) if x) or 'system'
+            units.append({'name': name, 'kind': 'module', 'level': level, 'adapter': m.get('adapter_type') or ''})
     for s in cfg.get('subsystems') or []:
         if isinstance(s, dict) and s.get('name'):
             units.append({'name': s['name'].lower(), 'kind': 'subsystem', 'adapter': '',
@@ -283,7 +327,7 @@ def section_kv(text, title_re):
 def parse_date(text):
     m = DATE_RE.search(text or '')
     try:
-        return time.mktime(time.strptime(m.group(1), '%Y-%m-%d')) if m else 0
+        return time.mktime(time.strptime('%s %s' % (m.group(1), m.group(2) or '00:00'), '%Y-%m-%d %H:%M')) if m else 0
     except (ValueError, OverflowError):
         return 0
 
@@ -309,7 +353,8 @@ def uvc_baseline(unit):
     tag = os.path.join(base, '.stamp')
     if not os.path.isfile(gen):
         return None
-    if mtime(tag) < mtime(gen):
+    if mtime(tag) < mtime(gen) or read(tag).strip() != tree_digest(base):
+        shutil.rmtree(base, ignore_errors=True)
         cmd = [sys.executable, gen, '-n', unit['name'], '-o', base] + (['-t', unit['adapter']] if unit['adapter'] else [])
         try:
             r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
@@ -317,9 +362,29 @@ def uvc_baseline(unit):
             return None
         if r.returncode != 0:
             return None
-        with open(tag, 'w') as f:
-            f.write('ok\n')
+        write_atomic(tag, tree_digest(base) + '\n')
     return base
+
+
+def own_writes(unit, paths):
+    """The files among paths (files or trees) that somebody edited after the generator wrote them.
+
+    A UVC file counts when it differs from the untouched generator output. For seq/, test/ and json/case/
+    files there is no such reference: one written within a minute of json/module.json (rewritten by every
+    generator run, last by it) or of an unchanged file of this UVC came from the generator (or the checkout)."""
+    root = os.path.join(VERIFY, 'uvc', unit['name'])
+    base = uvc_baseline(unit) if unit['kind'] == 'module' and os.path.isdir(root) else None
+    born, out, rest = [mtime(os.path.join(VERIFY, 'json', 'module.json'))], [], []
+    for p in paths:
+        for f in [os.path.join(d, x) for d, _, fs in os.walk(p) for x in fs] if os.path.isdir(p) else [p]:
+            ref = os.path.join(base, os.path.relpath(f, root)) if base and f.startswith(root + os.sep) else None
+            if ref and os.path.isfile(ref) and norm_lines(ref) == norm_lines(f):
+                born.append(mtime(f))
+            elif ref:
+                out.append(f)
+            else:
+                rest.append(f)
+    return out + [f for f in rest if not any(abs(mtime(f) - t) <= 60 for t in born)]
 
 
 def norm_lines(path):
@@ -398,11 +463,13 @@ def ref_model(unit, texts, kv=None):
 
 
 def seq_bodies(name):
-    """seq class name -> 'filled' | 'stub'"""
+    """seq class name -> 'filled' | 'stub' | 'empty' (nothing but super calls and messages, as generated)"""
     out = {}
     for path in glob.glob(os.path.join(VERIFY, 'seq', '*%s*.sv' % name)):
         for m in re.finditer(r'^\s*class\s+(\w+)\b(.*?)^\s*endclass', read(path), re.S | re.M):
-            out[m.group(1)] = 'stub' if STUB_MARK in m.group(2) else 'filled'
+            body = re.search(r'\btask\s+body\b[^;]*;(.*?)\bendtask', m.group(2), re.S)
+            code = re.sub(r'//[^\n]*|/\*.*?\*/|\bsuper\.body\s*\(\s*\)\s*;|`uvm_info\s*\([^\n]*', '', body.group(1), flags=re.S) if body else 'x'
+            out[m.group(1)] = 'stub' if STUB_MARK in m.group(2) else ('filled' if code.strip() else 'empty')
     return out
 
 
@@ -693,6 +760,7 @@ def collect(active_min=15):
     project, units = load_config()
     cases = {u['name']: load_cases(u['name']) for u in units}
     case_mod = {c: n for n, cl in cases.items() for c, _, _ in cl}
+    classes = set(re.findall(r'^\s*class\s+(\w+)', '\n'.join(read(p) for p in glob.glob(os.path.join(VERIFY, 'test', '*.sv'))), re.M))
     procs = ops_watch.processes()
     invs = scan_invocations(case_mod, now, max(active_s, 1200), bool(procs))
     board = taskboard()
@@ -723,7 +791,7 @@ def collect(active_min=15):
         # ---- cases: latest result per flow, rounds, failure streak
         crow, latest = [], {'oEDA': {}, 'VCS': {}}
         for case, test, _ in my_cases:
-            row = {'name': case, 'body': bodies.get(re.sub(r'_test$', '_seq', test), '-'), 'oeda': '-', 'vcs': '-', 'rounds': 0, 'sig': '', 'streak': 0}
+            row = {'name': case, 'body': bodies.get(re.sub(r'_test$', '_seq', test), '-') if test in classes else 'none', 'oeda': '-', 'vcs': '-', 'rounds': 0, 'sig': '', 'streak': 0}
             for inv in mine:
                 st = [s for c, s in inv['runs'] if c == case]
                 if not st:
@@ -780,7 +848,7 @@ def collect(active_min=15):
             c = cov_of(inv, cnames, cache)
             if not c:
                 continue
-            used['v2|%s|%s|' % (os.path.basename(inv['dir']), ','.join(sorted(cnames)))] = 1
+            used['v3|%s|%s|' % (os.path.basename(inv['dir']), ','.join(sorted(cnames)))] = 1
             cur = (c, inv)
             ln = c['stats'].get('v_line')
             if ln and ln[1]:
@@ -831,27 +899,19 @@ def collect(active_min=15):
         ev += [(stamp(i['start'] or i['end'], '%Y-%m-%d %H:%M'), 'sim', '%s %s started' % (i['flow'], i['target'])) for i in mine if i['state'] == 'running']
         events = [[d, w, t[:200]] for d, w, t in sorted(set(ev), reverse=True)[:14]]
 
-        # ---- review / structure
+        # ---- review
         reviews = [p for p in glob.glob(os.path.join(VERIFY, 'docs', 'review', '*.md')) if re.search(r'(^|[_\W])%s([_\W]|$)' % re.escape(name), os.path.basename(p))]
-        sdir = os.path.join(VERIFY, 'docs', 'structure')
-        if os.path.isdir(os.path.join(sdir, 'baseline')):
-            logl = [l.strip() for l in read(os.path.join(sdir, 'baseline', 'CHANGELOG.md')).splitlines() if l.strip()]
-            logl = logl or [l.strip() for l in read(os.path.join(sdir, 'CHANGELOG.md')).splitlines() if l.strip()]
-            last = clean(logl[-1].lstrip('-|# '))[:200] if logl else ''
-            structure = {'state': 'warning' if re.search(r'drift', last, re.I) else 'done',
-                         'note': last or 'baseline frozen; no --compare logged yet (envdiag.py --compare ... --log)'}
-        else:
-            structure = {'state': 'na', 'note': 'no structure baseline in this project'}
 
         # ---- agent state (inferred from files; the taskboard names the agent)
-        srcs = [os.path.join(VERIFY, 'uvc', name), fdir, devm, dbgm, os.path.join(VERIFY, 'json', 'case', name + '.json')]
-        srcs += glob.glob(os.path.join(VERIFY, 'seq', '*%s*' % name)) + glob.glob(os.path.join(VERIFY, 'test', '*%s*' % name))
-        lw = newest(srcs)
+        gen = [os.path.join(VERIFY, 'uvc', name), os.path.join(VERIFY, 'json', 'case', name + '.json')]
+        gen += glob.glob(os.path.join(VERIFY, 'seq', '*%s*' % name)) + glob.glob(os.path.join(VERIFY, 'test', '*%s*' % name))
+        edited = own_writes(u, gen)
+        lw = newest([fdir, devm, dbgm] + edited)
         running_inv = [i for i in mine if i['state'] == 'running']
         rows = [r for r in board if re.search(r'(^|[^\w])%s([^\w]|$)' % re.escape(name), r['scope']) and not re.match(r'^(done|closed|cancel)', r['status'], re.I)]
         owner = rows[-1]['owner'] if rows else ''
         ran_real = any('smoke' not in c and case_mod.get(c) == name for i in mine for c, _ in i['runs'])
-        debug_side = (mtime(dbgm) or ran_real) and max([mtime(dbgm)] + [i['end'] for i in mine]) > max(mtime(devm), mtime(prog_path), newest(srcs[:1])[0])
+        debug_side = (mtime(dbgm) or ran_real) and max([mtime(dbgm)] + [i['end'] for i in mine]) > max(mtime(devm), mtime(prog_path), newest([p for p in edited if p.startswith(gen[0] + os.sep)])[0])
         typ = next((t for t in ('debug_agent', 'dev_agent', 'review_agent') if t.split('_')[0] in owner.lower()), None)
         typ = typ or ('-' if not lw[1] and not mine else ('debug_agent' if debug_side else 'dev_agent'))
         last_any = max([lw[0]] + [i['end'] for i in mine])
@@ -864,7 +924,7 @@ def collect(active_min=15):
         elif any(i['state'] == 'aborted' for i in mine[-1:]):
             state, act = 'stalled', ['last run has no result and nothing is writing']
         elif not last_any:
-            state, act = 'idle', ['not started']
+            state, act = 'idle', ['generated, no development yet' if any(os.path.exists(p) for p in gen) else 'not started']
         else:
             state, act = 'idle', ['no write for %s', age_txt(now - last_any)]
         agent = {'type': typ, 'state': state, 'age_min': int((now - last_any) // 60) if last_any else None,
@@ -912,8 +972,9 @@ def collect(active_min=15):
         # ---- stages
         changed = [c for c in comps if c['state'] in ('done', 'active')]
         real = [c for c in crow if 'smoke' not in c['name']]
-        real_pass = [c for c in real if c['oeda'] == 'pass' and c['body'] != 'stub']
-        stubs = [c for c in crow if c['body'] == 'stub']
+        real_pass = [c for c in real if c['oeda'] == 'pass' and c['body'] in ('filled', '-')]
+        stubs = [c for c in real if c['body'] in ('stub', 'empty', 'none')]      # the generated smoke cases are empty by design
+        written = [c for c in real if c['body'] != 'none']
 
         def run_stage(key, flow):
             p, t = passes[key]
@@ -921,14 +982,15 @@ def collect(active_min=15):
                 return 'active', ['running, %d / %d pass', p, t]
             if not t:
                 return 'pending', ''
-            return ('done' if p == t and not stubs else 'active'), ['%d / %d pass', p, t]
+            return ('done' if p == t and written and not stubs else 'active'), ['%d / %d pass', p, t]
         st = []
         st.append(('pending', ['no feature list']) if not feats['list'] else
                   (('blocked', ['%d proposed, waiting for you', fc['proposed']]) if fc['proposed'] else ('done', ['%d points', len(feats['list'])])))
         st.append(('pending', '') if not changed else (('done' if real_pass and not any(c['state'] == 'active' for c in comps) else 'active'),
                                                        ['%d of %d files changed', len(changed), len(comps)]))
         st.append((rm['state'], rm['note']))
-        st.append(('pending', '') if not real else (('active' if stubs else 'done'), ['%d cases, %d still stubs', len(crow), len(stubs)]))
+        st.append(('pending', ['%d generated cases only', len(crow)] if crow else '') if not written else
+                  (('active' if stubs else 'done'), ['%d cases, %d not written yet', len(crow), len(stubs)]))
         st.append(run_stage('oeda', 'oEDA'))
         st.append(run_stage('vcs', 'VCS'))
         if cov['vcs']:
@@ -941,7 +1003,7 @@ def collect(active_min=15):
         modules.append({'name': name, 'level': u['level'], 'agent': agent, 'stages': stages, 'features': fc,
                         'feature_list': feats['list'], 'pass': passes, 'coverage': cov, 'components': comps, 'ref_model': rm,
                         'cases': [{k: v for k, v in c.items() if k != 'streak'} for c in crow], 'runs': runs, 'bugs': bugs,
-                        'gaps': gaps, 'structure': structure, 'events': events})
+                        'gaps': gaps, 'events': events})
 
     # ---- pass-rate trend: replay the finished oEDA invocations
     seen, tt, tv = {}, [], []
@@ -954,23 +1016,158 @@ def collect(active_min=15):
         tt.append(stamp(inv['end']))
         tv.append(pct(sum(1 for v in vals if v), len(vals)))
     if cache != load_json(cache_path, {}) or used:
-        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-        with open(cache_path, 'w', encoding='utf-8') as f:
-            json.dump({k: v for k, v in cache.items() if any(k.startswith(p) for p in used)}, f)
+        write_atomic(cache_path, json.dumps({k: v for k, v in cache.items() if any(k.startswith(p) for p in used)}))
     ft, fv = [], []
     for h in history(modules, now):
         tot = sum(v[1] for v in h['m'].values())
         if tot and (not fv or fv[-1] != pct(sum(v[0] for v in h['m'].values()), tot)):
             ft.append(stamp(h['t']))
             fv.append(pct(sum(v[0] for v in h['m'].values()), tot))
+    envs = env_structure([u['name'] for u in units], now)
+    if envs['error']:
+        alerts.append({'level': 'warning', 'mod': 'structure', 'text': ['the structure check failed, the Structure page is older: %s', envs['error']]})
+    for x in envs['notes']:
+        if x.startswith('config changed'):
+            alerts.append({'level': 'critical', 'mod': 'structure', 'text': x})
+    for n, c in sorted(envs['by'].items()):
+        if c['gone']:
+            alerts.append({'level': 'critical', 'mod': n, 'text': ['structure drift: %d baseline part(s) gone or changed - see Structure', len(c['gone'])]})
+        elif c['unplanned']:
+            alerts.append({'level': 'warning', 'mod': n, 'text': ['structure: %d unplanned addition(s) - see Structure', len(c['unplanned'])]})
+    if envs['pending']:
+        needs.append({'mod': 'structure', 'kind': 'Structure check', 'text': ['checkpoint "%s" waits for a decision', envs['pending']],
+                      'wait': age_txt(now - (parse_date(envs['pending']) or now)), 'where': 'verify/docs/structure/CHANGELOG.md'})
     return {'project': project, 'generated': stamp(now, '%Y-%m-%d %H:%M:%S'), 'demo': False, 'refresh_s': 60,
-            'needs_user': needs, 'alerts': alerts, 'runs_live': live,
+            'needs_user': needs, 'alerts': alerts, 'structure': envs, 'runs_live': live,
             'trend': {'t': tt[-12:], 'oeda': tv[-12:], 'ft': ft[-12:], 'feat': fv[-12:]},
             'hook': bool(activity) or os.path.isfile(os.path.join(SIM, 'progress', 'activity.jsonl')),
             'processes': None if procs is None else len(procs), 'modules': modules}
 
 
 # ------------------------------------------------------------------ sample data (layout reference)
+# ---------------------------------------------------------------- env structure (envdiag.py)
+def structure_sources():
+    """Every file the structure is read from, and what it is compared against."""
+    out = []
+    for pat in (('uvc', '*', '*', '*.sv'), ('env', '*.sv'), ('test', '*base_test.sv'), ('tb_top', 'tb_top', '*.sv'), ('tb_top', 'component', '*.sv'),
+                ('intf', '*.sv'), ('script', 'uvm_env_config_template.json'), ('script', 'env_tools', 'envdiag.py'),
+                ('docs', 'structure', '*.json'), ('docs', 'structure', 'baseline', '*')):
+        out += glob.glob(os.path.join(VERIFY, *pat))
+    return sorted(out)
+
+
+def owner_of(fact):
+    m = re.match(r'^(?:uvc |blk_|subsys_)(\w+):', fact) or re.match(r'^(\w+):', fact)
+    return m.group(1) if m else 'system'
+
+
+PARTS = ('gone', 'unplanned', 'missing', 'manual', 'done')
+DIFF_SECTION = (('DRIFT - ', 'gone'), ('planned, NOT FOUND', 'missing'), ('UNPLANNED ', 'unplanned'), ('manual check', 'manual'), ('added, planned', 'done'))
+
+
+def structure_dirs():
+    return os.path.join(SIM, 'progress', 'structure'), os.path.join(VERIFY, 'docs', 'structure', 'baseline')
+
+
+def run_envdiag(out, base):
+    """envdiag.py into a private dir, then its files into out one by one -> error text ('' = fine)."""
+    tmp = '%s.%d.tmp' % (out, os.getpid())
+    cmd = [sys.executable, os.path.join(HERE, 'envdiag.py'), '-o', tmp, '--tree', VERIFY] + (['--compare', base] if base else [])
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        if r.returncode not in (0, 2, 3):
+            msg = r.stderr.decode('utf-8', 'replace').strip()
+            msg = msg[max(0, msg.rfind('ERROR:')):].replace(REPO + os.sep, '')
+            return re.sub(r'\s+', ' ', msg)[:400] or 'envdiag.py exit %d' % r.returncode
+        new = os.listdir(tmp)
+        os.makedirs(out, exist_ok=True)
+        for f in new:
+            replace_file(os.path.join(tmp, f), os.path.join(out, f))
+        for f in os.listdir(out):
+            if f not in new and f != 'state.json' and not f.endswith('.tmp'):
+                try:
+                    os.remove(os.path.join(out, f))
+                except OSError:
+                    pass
+        return ''
+    except (OSError, subprocess.SubprocessError) as x:
+        return str(x)[:300]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def env_structure(names, now):
+    """The env structure as it is in the code now against the frozen baseline (docs/structure/baseline)."""
+    out, base = structure_dirs()
+    has = os.path.isfile(os.path.join(base, 'facts.txt'))
+    d = {'baseline': has, 'read': '-', 'frozen': '-', 'state': 'na', 'error': '', 'notes': [], 'pending': '',
+         'by': {n: {k: [] for k in PARTS} for n in names}}
+    files = structure_sources()
+    if not any(os.sep + 'uvc' + os.sep in f for f in files):
+        return d
+    key = ['%s %d %s' % (rel(f), os.path.getsize(f), mtime(f)) for f in files if os.path.isfile(f)]
+    key = hashlib.sha256('\n'.join(key + [os.environ.get('ENVDIAG_DOT') or shutil.which('dot') or '']).encode('utf-8')).hexdigest()
+    spath = os.path.join(out, 'state.json')
+    st = load_json(spath, {})
+    if st.get('key') != key or st.get('files') != tree_digest(out) or (st.get('error') and now - mtime(spath) > 600):
+        err = run_envdiag(out, base if has else None)
+        st = {'key': key, 'error': err, 'read': st.get('read', '-') if err else stamp(now, '%Y-%m-%d %H:%M:%S'), 'files': tree_digest(out)}
+        write_atomic(spath, json.dumps(st))
+    d.update(read=st.get('read', '-'), error=st.get('error', ''))
+    log = re.split(r'(?m)^## ', read(os.path.join(VERIFY, 'docs', 'structure', 'CHANGELOG.md')))
+    pend = [x.split('\n', 1)[0].strip() for x in log if re.search(r'(?m)^- Resolution: pending', x)]
+    d['pending'] = pend[-1] if pend else ''
+    if not has:
+        return d
+    lines = read(os.path.join(out, 'diff.txt')).splitlines()
+    m = re.search(r'\(frozen ([^)]*)\).*: (DRIFT|OPEN ITEMS|OK)$', lines[0] if lines else '')
+    if m:
+        d['frozen'], d['state'] = m.group(1), {'DRIFT': 'critical', 'OPEN ITEMS': 'warning', 'OK': 'done'}[m.group(2)]
+    owner = {}
+    try:
+        import envdiag
+        owner = {it['id']: it.get('mod') or it.get('level') or 'system' for it in envdiag.planned_items(base)}
+    except (ImportError, ValueError):
+        pass
+    sec = None
+    for ln in lines[1:]:
+        if ln.startswith('  note: '):
+            d['notes'].append(ln[8:])
+        if not ln.startswith('    '):
+            sec = next((k for t, k in DIFF_SECTION if ln.strip().startswith(t)), None)
+        elif sec:
+            body = ln.strip()[2:]
+            own = owner.get(body.split(':', 1)[0], 'system') if sec in ('missing', 'manual') else owner_of(body)
+            own = re.sub(r'^(blk|subsys)_', '', own)
+            d['by'].setdefault('system' if own == '*' else own, {k: [] for k in PARTS})[sec].append(body)
+    return d
+
+
+def sstate(c):
+    return ('critical', 'drift') if c['gone'] else ('warning', 'open items') if c['unplanned'] or c['missing'] or c['manual'] else ('done', 'as planned')
+
+
+def pictures(d):
+    """{"cur/<view>" | "base/<view>": data URI} of the envdiag views, for one self-contained page."""
+    st, pics = d.get('structure'), {}
+    if not st:
+        return pics
+    out, base = structure_dirs()
+    for tag, dirname in (('cur', out), ('base', base if st['baseline'] else None)):
+        for p in sorted(glob.glob(os.path.join(dirname, 'env_structure_*.svg'))) if dirname else []:
+            k = os.path.basename(p)[len('env_structure_'):-4]
+            body = read(p)
+            pics[tag + '/' + k] = 'data:image/svg+xml;base64,' + base64.b64encode(body.encode('utf-8')).decode()
+            m = re.search(r'same shape: ([\w, ]+)', body)
+            for other in m.group(1).split(', ') if m else []:
+                pics.setdefault(tag + '/uvc_' + other.strip(), '@' + tag + '/' + k)
+        p = os.path.join(dirname, 'sys_structure.svg') if dirname else ''
+        if os.path.isfile(p):
+            pics.setdefault('cur/levels', '@base/levels')
+            pics[tag + '/levels'] = 'data:image/svg+xml;base64,' + base64.b64encode(read(p).encode('utf-8')).decode()
+    return pics
+
+
 def demo():
     def stages(states, notes=None):
         notes = notes or {}
@@ -986,7 +1183,7 @@ def demo():
         'agent': {'type': 'debug_agent', 'state': 'running', 'age_min': 2, 'since': '2026-12-23',
                   'activity': ['simulation running: %s %s', 'oEDA', 'mod_a'], 'source': 'file times + sim dirs + taskboard'},
         'stages': stages(['done', 'done', 'done', 'done', 'active', 'pending', 'active', 'pending'],
-                         {'feat': ['%d points', 14], 'uvc': ['%d of %d files changed', 7, 8], 'tests': ['%d cases, %d still stubs', 6, 1],
+                         {'feat': ['%d points', 14], 'uvc': ['%d of %d files changed', 7, 8], 'tests': ['%d cases, %d not written yet', 6, 1],
                           'oeda': ['running, %d / %d pass', 4, 6], 'cov': ['line %d%%, %d holes', 78, 6]}),
         'features': {'done': 7, 'partial': 3, 'in-dev': 2, 'confirmed': 2, 'proposed': 0},
         'pass': {'oeda': [4, 6], 'vcs': [0, 0]},
@@ -1022,7 +1219,7 @@ def demo():
         'bugs': [{'id': 'B3', 'state': 'open', 'title': 'FIFO overflow: expected data differs after full', 'cause': '-', 'date': '2026-12-23'},
                  {'id': 'B2', 'state': 'fixed', 'title': 'monitor samples one cycle late', 'cause': 'sampled on ready, not valid && ready', 'date': '2026-12-22'}],
         'gaps': ['narrow transfers (size < 4) never sent - FP06', 'prescaler values other than 0 - FP04'],
-        'structure': {'state': 'done', 'note': '2026-12-22 checkpoint "mod_a UVC": OK, 2 planned items found'},
+        
         'events': [['2026-12-23 14:31', 'sim', 'oEDA mod_a finished: 4 of 6 passed'], ['2026-12-23', 'debug', 'bug: FIFO overflow: expected data differs after full'],
                    ['2026-12-22', 'dev', 'case batch 2 written (size_rand, fifo_stress)']]}
     mod_b = {
@@ -1040,7 +1237,7 @@ def demo():
         'feature_list': [{'id': 'FP01', 'desc': 'reset and link bring-up', 'method': 'directed', 'status': 'in-dev', 'cases': '-', 'evidence': '-'}],
         'cases': [case('mod_b_smoke_block_test', 'filled', 'pass', 1)],
         'runs': [{'when': '12-23 14:22', 'flow': 'oEDA', 'target': 'mod_b_smoke_block_test', 'state': 'finished', 'pass': 1, 'fail': 0, 'total': 1, 'min': 6, 'dir': 'sim/uvm_scratch_oeda_mod_b_smoke_block_test_2026_12_23_14_22_10'}],
-        'bugs': [], 'gaps': [], 'structure': {'state': 'done', 'note': 'baseline frozen; no --compare logged yet (envdiag.py --compare ... --log)'},
+        'bugs': [], 'gaps': [], 
         'events': [['2026-12-23', 'dev', 'ref-model assessment: needed - plan submitted']]}
     mod_c = {
         'name': 'mod_c', 'level': 'block',
@@ -1050,7 +1247,7 @@ def demo():
         'coverage': {'line': None, 'toggle': None, 'branch': None, 'func': None, 'vcs': None, 'vcs_src': '-', 'trend': [], 'trend_t': [], 'holes': [], 'nholes': 0, 'src': '-'},
         'components': [], 'ref_model': {'state': 'na', 'file': '-', 'integrated': '-', 'last': '-', 'said': '-', 'assessment': '-', 'plan': '-', 'rstatus': '-', 'note': ['no reference model file']},
         'feature_list': [{'id': 'FP01', 'desc': 'register access', 'method': 'RAL frontdoor', 'status': 'proposed', 'cases': '-', 'evidence': '-'}],
-        'cases': [], 'runs': [], 'bugs': [], 'gaps': [], 'structure': {'state': 'na', 'note': 'no structure baseline in this project'}, 'events': []}
+        'cases': [], 'runs': [], 'bugs': [], 'gaps': [], 'events': []}
     return {
         'project': 'chip', 'generated': '2026-12-23 15:37:00', 'demo': True, 'refresh_s': 60, 'processes': 2,
         'needs_user': [{'mod': 'mod_c', 'kind': 'Feature list', 'text': ['%d proposed feature points wait for your confirmation', 9], 'wait': '47 min', 'where': 'verify/docs/features/mod_c/mod_c_features.md'},
@@ -1237,11 +1434,94 @@ def overview(d):
     return ''.join(out)
 
 
-def detail(m):
+PART = (('gone', 'Gone or changed since the baseline'), ('unplanned', 'Added without a plan'), ('missing', 'Planned, not in the code yet'),
+        ('manual', 'To confirm by reading the code'), ('done', 'Added as planned or accepted'))
+
+
+def seg(viewer, group, opts):
+    """A row of buttons that picks one part of the picture shown by a viewer."""
+    return '<div class="seg" role="group">%s</div>' % ''.join(
+        '<button data-w="%s" data-g="%s" data-x="%s" onclick="pick(this)">%s</button>' % (viewer, group, x, e(l)) for x, l in opts)
+
+
+def viewer(vid, groups, first):
+    """Picture viewer; the picture key is <version>/<level><view> (JS: draw())."""
+    return ('<div class="viewer" id="w-%s" data-first="%s"><div class="bar">%s<button class="zoom" onclick="zoom(this)">Full size</button></div>'
+            '<div class="canvas"><img alt=""><p class="mute">no picture for this choice</p></div></div>'
+            % (vid, e(json.dumps(first)), ''.join(seg(vid, g, o) for g, o in groups if len(o) > 1)))
+
+
+def counts(c):
+    return ''.join('<span class="cnt%s"><b>%d</b>%s</span>' % (' z' if not c[k] else '', len(c[k]), e(l)) for k, l in
+                   (('gone', 'gone'), ('unplanned', 'unplanned'), ('missing', 'planned, missing'), ('manual', 'to confirm'), ('done', 'as planned')))
+
+
+def short_fact(x):
+    return e(re.sub(r'\b\w+_env_h\.(?:\w+_agent_h\.)?', '', re.sub(r'^(?:uvc \w+|\w+): ', '', x)))
+
+
+def diff_lists(c):
+    return ''.join('<details%s><summary>%s <span class="mute">%d</span></summary><ul class="plain facts">%s</ul></details>'
+                   % (' open' if k in ('gone', 'unplanned') else '', e(l), len(c[k]), ''.join('<li><code title="%s">%s</code></li>' % (e(x), short_fact(x)) for x in c[k]))
+                   for k, l in PART if c[k]) or '<p class="mute">no difference and no open item</p>'
+
+
+def structure_view(d, pics):
+    st = d['structure']
+    if not any(k.startswith('cur/') for k in pics):
+        why = st['error'] or ('no picture: Graphviz dot is not installed (PATH or ENVDIAG_DOT)' if st['read'] != '-' else 'no environment generated yet')
+        return card('Structure', '<p class="mute">%s</p>' % e(why))
+    word = {'critical': 'drift', 'warning': 'open items', 'done': 'as planned', 'na': 'not checked' if st['baseline'] else 'no baseline'}[st['state']]
+    head = '<div class="mhead"><h2>Structure</h2>%s<p class="sub">code read %s%s</p></div>' % (
+        chip(st['state'], word), e(st['read']), e(' - baseline frozen %s' % st['frozen']) if st['baseline'] else ' - no baseline: differences are not marked')
+    if st['notes']:
+        head += '<ul class="plain sub">%s</ul>' % ''.join('<li>%s</li>' % e(x) for x in st['notes'])
+    if st['error']:
+        head += '<p class="demo">%s</p>' % e('the last structure check failed, the content below is older: ' + st['error'])
+    keys = sorted({k.split('/', 1)[1] for k in pics if not k.split('/', 1)[1].startswith(('uvc_', 'regpath_', 'dut_', 'levels'))} - {''})
+    lv = [k for k in keys if not k.endswith('_ctrl')]
+    lv.sort(key=lambda k: (k != 'system', not k.startswith('subsys_'), k))
+    label = lambda k: 'Partition' if k == 'levels' else 'System' if k == 'system' else 'Subsystem ' + k[7:] if k.startswith('subsys_') else 'Block ' + k[4:]
+    if 'cur/levels' in pics:
+        lv.insert(0, 'levels')
+    ver = [('cur', 'Now'), ('base', 'Baseline')] if st['baseline'] else [('cur', 'Now')]
+    tot = {k: [x for c in st['by'].values() for x in c[k]] for k, _ in PART}
+    out = [head.replace('</div>', '<div class="srow">%s</div></div>' % counts(tot), 1) if st['state'] != 'na' else head]
+    rows = [['<b>%s</b>' % e(n), chip(*sstate(c))] + ['<span class="%s">%d</span>' % ('' if c[k] else 'mute', len(c[k])) for k in ('gone', 'unplanned', 'missing', 'manual', 'done')]
+            for n, c in sorted(st['by'].items(), key=lambda x: (x[0] not in [m['name'] for m in d['modules']], x[0]))]
+    out.append(card('UVM environment by level', viewer('s', [('l', [(k, label(k)) for k in lv]), ('p', [('', 'Components and data'), ('_ctrl', 'Stimulus, config, registers')]), ('v', ver)],
+                                                       {'l': 'system' if 'system' in lv else lv[0], 'p': '', 'v': 'cur'}), 'extracted from the code by envdiag.py; green + as planned, red ! unplanned'))
+    if st['state'] != 'na':
+        allc = {k: [('%s: ' % n if k in ('missing', 'manual') else '') + x for n, c in sorted(st['by'].items()) for x in c[k]] for k, _ in PART}
+        lists = ''.join('<details%s><summary>%s <span class="mute">%d</span></summary><ul class="plain facts">%s</ul></details>'
+                        % (' open' if k in ('gone', 'unplanned') else '', e(l), len(allc[k]), ''.join('<li><code>%s</code></li>' % e(x) for x in allc[k]))
+                        for k, l in PART if allc[k])
+        out.append('<div class="two">%s%s</div>' % (
+            card('Against the baseline', table(['Module / level', 'State', 'Gone', 'Unplanned', 'Planned, missing', 'To confirm', 'As planned'], rows, 'nums')),
+            card('What differs', lists or '<p class="mute">no difference and no open item</p>')))
+    return ''.join(out)
+
+
+def module_structure(m, d, pics):
+    """The structure card of one module page."""
+    st, n = d.get('structure') or {}, m['name']
+    c = st.get('by', {}).get(n)
+    if c is None or not any(k.startswith('cur/') for k in pics):
+        return ''
+    kinds = [(k, l) for k, l in (('blk_' + n, 'Block level'), ('uvc_' + n, 'UVC internals'), ('subsys_' + n, 'Components and data'),
+                                ('subsys_' + n + '_ctrl', 'Stimulus, config, registers')) if 'cur/' + k in pics or 'base/' + k in pics]
+    ver = [('cur', 'Now'), ('base', 'Baseline')] if st['baseline'] else [('cur', 'Now')]
+    body = '<div class="srow">%s%s</div>' % (chip(*sstate(c)), counts(c)) if st['state'] != 'na' else ''
+    body += viewer('m-' + n, [('l', kinds), ('v', ver)], {'l': kinds[0][0] if kinds else '', 'p': '', 'v': 'cur'})
+    return card('Structure', body + (diff_lists(c) if st['state'] != 'na' else ''), 'extracted from the code - read %s' % st['read'])
+
+
+def detail(m, d, pics):
     a, c = m['agent'], m['coverage']
     out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s<p>%s <span class="sub inl">%s</span></p></div>'
            % (e(m['name']), e(m['level']), agent_chip(a), e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])))]
     out.append(card('Stage pipeline', stepper(m['stages'], big=True)))
+    out.append(module_structure(m, d, pics))
     fmap = {'done': 'done', 'partial': 'warning', 'in-dev': 'active'}
     out.append(card('Feature points', featbar(m['features'], legend=True) + table(
         ['ID', 'Feature point', 'Method', 'Status', 'Cases', 'Evidence / what is missing'],
@@ -1263,7 +1543,8 @@ def detail(m):
     out.append(card('Test cases / sequences', table(
         ['Case', 'Sequence body', 'oEDA', 'VCS', 'Runs', 'First error of the last failure'],
         [['<code>%s</code>' % e(x['name']),
-          chip('done', 'filled') if x['body'] == 'filled' else (chip('pending', 'TODO stub') if x['body'] == 'stub' else '<span class="mute">-</span>'),
+          chip('done', 'filled') if x['body'] == 'filled' else
+          (chip('pending', {'stub': 'TODO stub', 'empty': 'empty', 'none': 'no test class'}[x['body']]) if x['body'] != '-' else '<span class="mute">-</span>'),
           chip(x['oeda']) if x['oeda'] != '-' else '<span class="mute">%s</span>' % 'not run',
           chip(x['vcs']) if x['vcs'] != '-' else '<span class="mute">%s</span>' % 'not run',
           '%d' % x['rounds'], '<code>%s</code>' % e(x['sig']) if x['sig'] else ''] for x in m['cases']]), 'runs = invocations that ran the case'))
@@ -1291,11 +1572,9 @@ def detail(m):
         card('Coverage', cov, 'newest oEDA -covrpt run, DUT sources only'),
         card('Coverage holes', table(['Where', 'Kind', 'Not hit'], [['<code>%s</code>' % e(h[0]), e(M(h[1])), e(M(h[2]))] for h in c['holes']]) +
              ('<p class="sub">%s</p>' % e('%d holes in total - full list: cov_gaps.py -t %s' % (c['nholes'], m['name'])) if c['nholes'] else ''), 'first entries')))
-    st = m['structure']
     out.append('<div class="two">%s%s</div>' % (
         card('Open gaps', ('<ul class="plain">%s</ul>' % ''.join('<li>%s</li>' % e(g) for g in m['gaps'])) if m['gaps'] else '<p class="mute">%s</p>' % 'none recorded',
-             'self-reported, from PROGRESS.md') +
-        card('Structure vs baseline', '<p>%s %s</p>' % (chip(st['state'], {'done': 'checked', 'warning': 'drift', 'na': 'no baseline'}[st['state']]), e(M(st['note'])))),
+             'self-reported, from PROGRESS.md'),
         card('Activity log', table(['Time', 'Who', 'Event'], [['<span class="nw">%s</span>' % e(x[0]), e(x[1]), e(x[2])] for x in m['events']]), 'checkpoints, log entries, runs')))
     return ''.join(out)
 
@@ -1349,6 +1628,16 @@ code{font:12px ui-monospace,Consolas,monospace}td:first-child,td:first-child cod
 svg{width:100%;max-width:560px;height:auto;display:block}.grid{stroke:var(--grid);stroke-width:1}.tick{fill:var(--ink2);font-size:11px}
 .ln{fill:none;stroke:var(--series-1);stroke-width:2;stroke-linejoin:round}.pt{fill:var(--series-1);stroke:var(--surface);stroke-width:2}.hit{fill:transparent}.endlab{fill:var(--ink);font-size:12px}
 .tv{margin-top:6px;color:var(--ink2);font-size:12px}.tv table{width:auto}.tv td,.tv th{padding:3px 10px}
+
+.seg{display:inline-flex;flex-wrap:wrap;gap:2px;background:var(--wash);border-radius:8px;padding:2px}.bar{display:flex;flex-wrap:wrap;gap:8px 14px;margin-bottom:10px;align-items:center}
+.seg button,.zoom{font:inherit;font-size:13px;color:var(--ink2);background:none;border:0;border-radius:6px;padding:4px 10px;cursor:pointer}
+.seg button.on{background:var(--surface);color:var(--ink);box-shadow:0 0 0 1px var(--ring);font-weight:600}.seg button:disabled{opacity:.4;cursor:default}
+.zoom{margin-left:auto;box-shadow:0 0 0 1px var(--ring)}button:focus-visible{outline:2px solid var(--series-1);outline-offset:1px}
+.canvas{background:#fff;border:1px solid var(--ring);border-radius:8px;overflow:auto;max-height:80vh;text-align:center}.canvas img{max-width:100%;height:auto;display:block;margin:0 auto}
+.canvas.full img{max-width:none;margin:0}.canvas p{color:#666;padding:24px}
+.srow{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-bottom:10px}.cnt{color:var(--ink2);font-size:12px}.cnt b{color:var(--ink);font-size:14px;margin-right:4px}.cnt.z b{color:var(--ink2);font-weight:400}
+details{margin:8px 0 0}summary{cursor:pointer;font-size:13px}.facts{margin-top:4px}.facts li{margin:2px 0}.facts code{white-space:normal;overflow-wrap:anywhere}.two{grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))}.two>.card{overflow-x:auto}
+table.nums td:nth-child(n+3){font-variant-numeric:tabular-nums}
 @media (max-width:640px){header,nav,main{padding-left:16px;padding-right:16px}.demo{margin:0 16px 8px}}
 """
 
@@ -1357,15 +1646,29 @@ function show(id){var v=document.querySelectorAll('.view'),b=document.querySelec
 for(var i=0;i<v.length;i++)v[i].className='view'+(v[i].id=='v-'+id?' on':'');
 for(i=0;i<b.length;i++)b[i].className=(b[i].getAttribute('data-v')==id?'on':'');
 try{history.replaceState(null,'','#'+id)}catch(x){}window.scrollTo(0,0);return false}
+function key(o){var k=o.v+'/'+o.l+o.p;return PICS[k]?k:(PICS[o.v+'/'+o.l]?o.v+'/'+o.l:'')}
+function mem(k,v){try{if(v===undefined)return sessionStorage.getItem(k);sessionStorage.setItem(k,v)}catch(x){return null}}
+function draw(w){var o=w.st,k=key(o),s=PICS[k]||'',im=w.querySelector('img');if(s.charAt(0)=='@')s=PICS[s.slice(1)];
+im.style.display=s?'':'none';w.querySelector('.canvas p').style.display=s?'none':'';if(s&&im.src!=s)im.src=s;im.alt=k;
+var b=w.querySelectorAll('.seg button');for(var i=0;i<b.length;i++){var g=b[i].getAttribute('data-g'),x=b[i].getAttribute('data-x');
+b[i].className=o[g]==x?'on':'';if(g=='p')b[i].disabled=!!x&&!PICS[o.v+'/'+o.l+x];if(g=='p'&&x&&b[i].disabled&&o.p==x){o.p='';draw(w);return}}
+mem('pg-'+w.id,JSON.stringify(o))}
+function pick(b){var w=document.getElementById('w-'+b.getAttribute('data-w'));w.st[b.getAttribute('data-g')]=b.getAttribute('data-x');draw(w)}
+function zoom(b){var c=b.parentNode.parentNode.querySelector('.canvas'),f=c.className.indexOf('full')<0;c.className='canvas'+(f?' full':'');b.textContent=f?'Fit width':'Full size'}
+(function(){var w=document.querySelectorAll('.viewer');for(var i=0;i<w.length;i++){w[i].st=JSON.parse(w[i].getAttribute('data-first'));
+try{var o=JSON.parse(mem('pg-'+w[i].id)||'null');if(o&&key(o))w[i].st=o}catch(x){}draw(w[i])}})();
 var h=location.hash.replace('#','');show(document.getElementById('v-'+h)?h:'overview');
+var y=mem('pg-y');if(y)window.scrollTo(0,+y);window.addEventListener('pagehide',function(){mem('pg-y',String(window.pageYOffset))});
 """
 
 
 def page(d):
-    tabs = [('overview', 'Overview')] + [(m['name'], m['name']) for m in d['modules']]
+    pics = pictures(d)
+    tabs = [('overview', 'Overview')] + ([('structure', 'Structure')] if d.get('structure') else []) + [(m['name'], m['name']) for m in d['modules']]
     nav = ''.join('<button data-v="%s" onclick="show(\'%s\')">%s</button>' % (k, k, e(l)) for k, l in tabs)
     views = '<div class="view" id="v-overview">%s</div>' % overview(d) + \
-        ''.join('<div class="view" id="v-%s">%s</div>' % (m['name'], detail(m)) for m in d['modules'])
+        ('<div class="view" id="v-structure">%s</div>' % structure_view(d, pics) if d.get('structure') else '') + \
+        ''.join('<div class="view" id="v-%s">%s</div>' % (m['name'], detail(m, d, pics)) for m in d['modules'])
     note = '<p class="demo">%s</p>' % 'Sample data - this page shows the layout only; no value comes from a real run.' if d.get('demo') else ''
     return ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta http-equiv="refresh" content="%d"><title>%s</title><style>%s</style></head><body>'
@@ -1374,23 +1677,18 @@ def page(d):
             % ('en', d['refresh_s'], 'Verification progress', CSS, 'Verification progress', e(d['project']),
                e('snapshot %s - the page reloads every %d s; the data is as new as the last progress.py run - agent activity: %s'
                  % (d['generated'], d['refresh_s'], 'from the activity hook' if d.get('hook') else 'inferred from file times (activity hook not registered)')),
-               note, nav, views, JS))
+               note, nav, views, 'var PICS=%s;' % json.dumps(pics) + JS))
 
 
 def write_all(d, outdir):
-    os.makedirs(outdir, exist_ok=True)
-    for fname, body in (('status.json', json.dumps(d, indent=1)),
-                        ('index.html', page(d))):
-        tmp = os.path.join(outdir, fname + '.tmp')
-        with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(body)
-        os.replace(tmp, os.path.join(outdir, fname))      # a reloading browser never sees a half-written page
+    write_atomic(os.path.join(outdir, 'status.json'), json.dumps(d, indent=1))
+    write_atomic(os.path.join(outdir, 'index.html'), page(d))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--watch', type=int, metavar='SEC', help='collect again every SEC seconds until interrupted')
-    ap.add_argument('--text', action='store_true', help='print the text summary only; write nothing')
+    ap.add_argument('--text', action='store_true', help='print the text summary only; write no page')
     ap.add_argument('--active', type=float, default=15, help='minutes without a write before a module is not "running" (default 15)')
     ap.add_argument('--check', nargs='*', metavar='MOD', help='format + rule check of the feature / PROGRESS / debug files (all modules when none is named)')
     ap.add_argument('--demo', action='store_true', help='built-in sample data instead of the project (layout reference)')

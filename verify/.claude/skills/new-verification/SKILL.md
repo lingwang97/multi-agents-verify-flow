@@ -44,6 +44,8 @@ Partition choice: one AskUserQuestion (single select), one option per spec2json 
 
 Then AskUserQuestion on spec2json's config proposal, including the top-level `enable_ral` / `has_top_if_cfg` / `ral_frontdoor` (which module's bus carries system register access; empty = backdoor only) (registry owner spec2json). If `enable_ral` is true, ask `reg_table`: candidates from `NP scan` (CSVs carrying the RalGen columns), current value, "defer"; `NP set reg_table=...` and `NP apply --stage verification` (writes `WSIM_REG_TABLE`). spec2json then writes the approved config and freezes the structure baseline from it (`docs/structure/baseline/`, the user's partition + config confirmation recorded as `--note`; ops §2 "Structure baseline"); `NP check --stage verification` compares the top-level values: record the confirmed ones with `NP set` (`subsystems` is JSON - `NP set subsystems=@<file>.json`); an owner value with no recorded answer is reported from the config as is.
 
+Then start the progress view: run `python3 script/env_tools/progress.py` once and give the user the path of `sim/progress/index.html` (repo root) and the `--watch 60` command for a terminal of their own. From here on refresh it as ops §2 "Progress view" says.
+
 ## After stage 2 - when modules were added or removed
 
 The R2 sync rewrote the state docs (arch §0/§2, `docs/modules/`): ask the user to run `/doctor prompt-audit docs/` (user-typed); findings are fixed with approval. Instruction files name no modules (maintenance.md R1), so they need no audit here. Not needed when only design lists changed. (`/new-project` asks for the same audit once, before this intake.)
