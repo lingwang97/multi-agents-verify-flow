@@ -12,6 +12,8 @@ snapshot plus its views under sim/progress/:
                    comes back to the same tab, scroll position and opened details. Every
                    section can be collapsed (remembered by the browser). Links to the logs
                    work where the browser reaches sim/
+  waves/           one viewer file per failed run with a waveform (GTKWave .gtkw, Verdi .rc):
+                   interface signals of the module loaded, cursor at the first error
   structure/       envdiag.py output: the env structure as it is in the code now, compared
                    with docs/structure/baseline (made again only when a source changed)
 
@@ -51,15 +53,18 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_tools
 sys.path.insert(0, HERE)
 import cov_gaps      # noqa: E402  (coverage.dat parser, DUT/TB source filter)
 import ops_watch     # noqa: E402  (process list)
+import wave_cfg      # noqa: E402  (viewer files that open a waveform at the error)
 
 REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 VERIFY = os.path.join(REPO, 'verify')
@@ -234,6 +239,7 @@ def load_config():
     for s in cfg.get('subsystems') or []:
         if isinstance(s, dict) and s.get('name'):
             units.append({'name': s['name'].lower(), 'kind': 'subsystem', 'adapter': '',
+                          'members': [str(x).lower() for x in s.get('members') or []],
                           'level': 'subsystem (%s)' % ' + '.join(s.get('members') or [])})
     return cfg.get('project_name') or 'chip', units
 
@@ -652,6 +658,49 @@ def wave_command(info):
     return 'verdi -ssf %s' % path
 
 
+def view_file(info, mods):
+    """Viewer file of a failed run below sim/progress/waves/; '' when the viewer or the waveform allows none.
+    Made again only when the waveform, an interface or wave_cfg.py is newer."""
+    oeda = info['flow'] == 'oEDA'
+    if info['result'] == 'pass' or not info['wave'] or (oeda and not info['open'].startswith('gtkwave ')):
+        return ''
+    wave = os.path.join(REPO, info['wave'])
+    out = os.path.join(SIM, 'progress', 'waves', os.path.relpath(os.path.dirname(wave), SIM) + ('.gtkw' if oeda else '.rc'))
+    ifs = [(m, os.path.join(VERIFY, 'uvc', m, 'src', m + '_if.sv')) for m in mods]
+    if mtime(out) > max([mtime(wave), mtime(wave_cfg.__file__)] + ([] if oeda else [mtime(p) for _, p in ifs])):
+        return out
+    at = info['err']['time'] if info['err'] else ''
+    try:
+        if oeda:
+            made = wave_cfg.write_gtkw(wave, out, mods, at)
+        else:
+            tops = [read(p) for p in glob.glob(os.path.join(VERIFY, 'tb_top', 'tb_top', 'tb_top_*.sv'))]
+            made = wave_cfg.write_rc(wave, out, [(m, read(p)) for m, p in ifs], at, tops)
+    except (OSError, ValueError, IndexError, struct.error, zlib.error):      # still being written, damaged, not readable
+        return ''
+    return out if made else ''
+
+
+def view_command(info, view):
+    """The open command of the run with its viewer file"""
+    if not view:
+        return ''
+    return '%s %s%s' % (info['open'], '' if info['flow'] == 'oEDA' else '-sswr ', shlex.quote(os.path.relpath(view, SIM).replace('\\', '/')))
+
+
+def drop_old_views(keep):
+    """Remove the viewer files of runs that are no longer the latest failed ones"""
+    for d, _, files in os.walk(os.path.join(SIM, 'progress', 'waves'), topdown=False):
+        try:
+            for f in files:
+                if f.endswith(('.gtkw', '.rc')) and os.path.join(d, f) not in keep:
+                    os.remove(os.path.join(d, f))
+            if not os.listdir(d):
+                os.rmdir(d)
+        except OSError:                          # another progress.py was faster, or the file is open
+            pass
+
+
 def cov_of(inv, cases, cache):
     """DUT coverage of the given cases in one oEDA invocation: {page: [hit, total]}, holes, stuck bits"""
     dats = [p for c in sorted(cases) for p in glob.glob(os.path.join(inv['dir'], 'sim_%s_iter*' % c, 'coverage.dat'))]
@@ -841,6 +890,7 @@ def collect(active_min=15):
     cache = load_json(cache_path, {})
     used = {}
     needs, alerts, live, modules = [], [], [], []
+    views = set()
 
     def durations(target, flow):
         ds = sorted(i['end'] - i['start'] for i in invs if i['state'] == 'finished' and i['target'] == target
@@ -878,6 +928,9 @@ def collect(active_min=15):
             for inv, worst in sorted(row.pop('last', {}).values(), key=lambda x: -x[0]['end']):
                 info = run_info(inv, case, worst, case_mod)
                 info['open'] = wave_command(info)
+                view = view_file(info, u.get('members') or [name])
+                views.add(view)
+                info['view'] = view_command(info, view)
                 row['info'][inv['flow']] = info
                 if worst != 'pass' and info['err']:
                     row['sig'] = row['sig'] or info['err']['sig']
@@ -1101,6 +1154,7 @@ def collect(active_min=15):
         vals = [v for k, v in seen.items() if not isinstance(k, tuple)]
         tt.append(stamp(inv['end']))
         tv.append(pct(sum(1 for v in vals if v), len(vals)))
+    drop_old_views(views)
     if cache != load_json(cache_path, {}) or used:
         write_atomic(cache_path, json.dumps({k: v for k, v in cache.items() if any(k.startswith(p) for p in used)}))
     ft, fv = [], []
@@ -1269,6 +1323,7 @@ def demo():
                 'wave': run + '/wave.fst' if oeda == 'pass' else '', 'err': err, 'tail': [], 'iters': 1,
                 'rerun': './wsim_oeda -c %s%s' % (n, ' -seed 271828' if built else '')}
         info['open'] = 'gtkwave %s/wave.fst' % run[4:] if info['wave'] else ''
+        info['view'] = ''
         return {'name': n, 'body': body, 'oeda': oeda, 'vcs': '-', 'rounds': rounds, 'sig': err['sig'] if err else '', 'info': {'oEDA': info}}
     mod_a = {
         'name': 'mod_a', 'level': 'block',
@@ -1652,7 +1707,8 @@ def run_block(mod, case, info, outdir):
     lines = err['text'] if err else info['tail']
     pre = '<pre>%s</pre>' % ''.join('<span%s><i>%s</i>%s</span>' % (' class="hit-line"' if err and n == err['line'] else '', n, e(t)) for n, t in lines) if lines else ''
     if info.get('open'):
-        cmds = command_row('Open the waveform', info['open']) + (command_row('Rerun', info['rerun']) if bad else '')
+        cmds = (command_row('Open at the error' if err and err['time'] else 'Open with the interface signals', info['view']) if info.get('view') else '') + \
+            command_row('Open the waveform', info['open']) + (command_row('Rerun', info['rerun']) if bad else '')
     else:
         cmds = command_row('Rerun with waveform' if info['result'] not in ENV_STATUS else 'Rerun', info['rerun'])
     return '<details class="run" data-k="%s"><summary><b>%s</b> %s</summary><p class="sub">%s %s</p>%s%s</details>' % (

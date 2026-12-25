@@ -35,6 +35,8 @@ env_tools/ - keep the files together: they import and call each other
     progress.py       progress of every module from the files on disk: text summary and the
                       dashboard sim/progress/index.html; --check lints the feature / PROGRESS /
                       debug files the agents write
+    wave_cfg.py       viewer files (GTKWave, Verdi) that open a failed run at its error;
+                      used by progress.py
 
 sflow/
     wsim              VCS flow                          (deployed to sim/)
