@@ -264,13 +264,17 @@ else
 endif
 
 #-------------------------------------------------------------------------
-# Checking coverage switch
+# Checking coverage switch: wsim -cm (cm_switch=1) and "codecoverage":"true" of the case JSON (cm=1 in
+# the case list) decide together, a case marked "false" runs without coverage.
+# assert = SVA assertions and cover properties (*_if_pc.sv); covergroups need no type of their own.
+# Compile and simulation take the same types.
 #-------------------------------------------------------------------------
-ifeq ($(cm_switch),1)
+cm_types = line+cond+fsm+tgl+branch+assert
+ifeq ($(cm_switch)$(cm),11)
 	ifneq ($(findstring $(level),gate post),)
 	else
-		cm_para_comp = -cm line+cond+fsm+tgl+branch -cm_line contassign -cm_name $(testname) -cm_hier Makefile.coverage.cfg 
-		cm_para_sim  = -cm line+cond+fsm+tgl+branch -cm_line contassign -cm_name $(if $(cm_name),$(cm_name),$(testname)) $(if $(cm_dir),-cm_dir $(cm_dir),) 
+		cm_para_comp = -cm $(cm_types) -cm_line contassign -cm_name $(testname) -cm_hier Makefile.coverage.cfg
+		cm_para_sim  = -cm $(cm_types) -cm_line contassign -cm_name $(if $(cm_name),$(cm_name),$(testname)) $(if $(cm_dir),-cm_dir $(cm_dir),)
 	endif
 endif
 

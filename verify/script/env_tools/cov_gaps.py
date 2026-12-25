@@ -153,7 +153,7 @@ def main():
         dats, where = sorted(glob.glob(os.path.join(inv, 'sim_*_iter*', 'coverage.dat'))), inv
     dats = [d for d in dats if os.path.isfile(d)]
     if not dats:
-        sys.stderr.write('cov_gaps: no coverage.dat under %s (was the run started with -covrpt?)\n' % where)
+        sys.stderr.write('cov_gaps: no coverage.dat under %s (was the run started with -covrpt, and is codecoverage true in the case JSON?)\n' % where)
         return 2
 
     points = {}

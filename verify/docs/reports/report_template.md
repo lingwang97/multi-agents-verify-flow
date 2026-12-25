@@ -42,7 +42,7 @@ Per-case table: case / iters / seeds / macros / result per flow; passrate per fl
 
 ## 6. Coverage [debug_agent]
 
-Code coverage (oEDA DUT-only annotated lines + VCS `-cm`); functional covergroups (VCS `-fm`); property dual-track status (oEDA procedural checks + VCS SVA in `*_if_pc.sv`).
+Code coverage (oEDA DUT-only annotated lines + VCS `-cm`); functional covergroups (VCS `-cm`); property dual-track status (oEDA procedural checks + VCS SVA in `*_if_pc.sv`).
 
 ## 7. DUT issues & risks (for design review) [debug_agent]
 

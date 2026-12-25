@@ -129,7 +129,7 @@ Every test entry must have these 9 keys (`testStruct` in `testjson2lst.py`); the
 | `stage2` | `"true"`/`"false"` — included in a `-stage2` regression run |
 | `smoke` | `"true"`/`"false"` — included in a `-smoke` run |
 | `full` | `"true"`/`"false"` — included in a `-full` run |
-| `codecoverage` | `"true"` appends `cm=1` to the `.list` line |
+| `codecoverage` | `"true"` = the case takes part in coverage; collected only when the run has `wsim -cm` / `wsim_oeda -covrpt` too. `"false"` = never collected or merged, code coverage, SVA and covergroups alike: for a case whose hits prove nothing (forced signals, injected faults). Every case has the key |
 | `iteration` | how many times the test repeats (with different random seeds) |
 | `UVM_TESTNAME` | the actual `+UVM_TESTNAME=` — **must match a real class name** |
 | `VCS_MACRO_OPT` | compile-time `+define+`s specific to this test |

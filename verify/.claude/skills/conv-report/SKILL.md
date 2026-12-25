@@ -32,7 +32,7 @@ The post-sim cases (`gate_post_sim`) follow in a list of their own with a summar
 A status over several iterations is PASS only when every iteration passed, otherwise the first non-PASS status (`FAIL`, `compile_error`, `license_error`, `compile_timeout`, `sim_timeout`, `sim_setup_error`); `-` = the flow has not run the case. `license_error` is an environment blocker, not a test result (ops §3).
 
 A case is **converged** only when it shows PASS in both `oEDA` and `VCS` columns;
-the summary line counts those. Functional-coverage closure (`-fm`) is a separate
+the summary line counts those. Functional-coverage closure (covergroups in the `-cm` report) is a separate
 VCS step and is not in this report (sign-off rules: `verify/.claude/rules/two-flow.md`).
 
 ## Notes

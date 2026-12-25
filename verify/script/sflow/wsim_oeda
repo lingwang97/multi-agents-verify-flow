@@ -84,7 +84,8 @@ function usage() {
     echo "    -seed + seed_num          : Fixed seed; forces iteration 1 (default: random seeds)"
     echo "    -j + N                    : Parallel simulations (default 2; builds run one at a time)"
     echo "    -wave | -nowave           : FST dump on/off (default: on for -c, off for -m/groups)"
-    echo "    -covrpt                   : verilator_coverage annotated report (per case; merged for -m/groups)"
+    echo "    -covrpt                   : verilator_coverage annotated report (per case; merged for -m/groups) of the"
+    echo "                                cases with codecoverage true in the case JSON"
     echo "    -tag + name               : Add a name to the invocation dir: uvm_scratch_oeda_<target>_<timestamp>_<name>"
     echo "    -nopostfix                : Drop the timestamp: uvm_scratch_oeda_<target>[_<name>] (fixed; rerun starts clean)"
     echo "    +NAME[=value]             : runtime plusarg passed to simv (repeatable; wins over the case JSON plusargs)"
@@ -236,7 +237,7 @@ function gen_case_list() {
         || die "testjson2lst.py failed for '${LIST_OPT[*]}'"
 }
 
-# One list line -> CASE_NAME WL_MODULE WL_TESTNAME WL_ITER WL_DEFINES WL_PLUSARGS
+# One list line -> CASE_NAME WL_MODULE WL_TESTNAME WL_ITER WL_DEFINES WL_PLUSARGS WL_COV
 function parse_case_line() {
     local line="$1" macros
     CASE_NAME=$(echo "$line" | sed -n 's/^testname=\([^ ]*\).*/\1/p')
@@ -248,6 +249,7 @@ function parse_case_line() {
         | grep -v '^$' | sed 's/^/+define+/' | tr '\n' ' ')
     WL_DEFINES="${macros% }"
     WL_PLUSARGS=$(echo "$line" | sed -n 's/.*VCS_PLUSARGS_OPT=\([^ ]*\).*/\1/p')
+    WL_COV=0; [[ "$line " == *" cm=1 "* ]] && WL_COV=1      # "codecoverage":"true"
 }
 
 ################################################################################
@@ -478,6 +480,8 @@ function run_one() {
             "+verilator+seed+$seed" \
             $plusargs > sim.log 2>&1
     ) || rc=$?
+    # the build is shared, so a case with "codecoverage":"false" writes its data too: drop it for every reader
+    [ -n "${CASE_NOCOV[$case]}" ] && rm -f "$rundir/coverage.dat"
     # PASS requires simv exit 0 AND a UVM report summary with zero errors/fatals;
     # an aborted run (e.g. bad plusarg) leaves no summary and must not pass.
     local uvm_err uvm_fatal result="FAIL"
@@ -512,6 +516,7 @@ ORDER=()                 # case names in list order
 declare -A CASE_SEEN     # case -> 1 once queued (a case listed twice runs once)
 declare -A CASE_BUILT    # case -> 1 when its build succeeded
 declare -A CASE_BUILDS   # case -> its build dir
+declare -A CASE_NOCOV    # case -> 1 when a -covrpt run leaves it out (codecoverage false)
 Q_CASE=(); Q_ITER=(); Q_SEED=(); Q_DIR=(); Q_SIMV=(); Q_TEST=(); Q_ARGS=()
 
 [ -d "$INV_DIR" ] && rm -rf "$INV_DIR"
@@ -536,6 +541,10 @@ for line in "${CASE_LINES[@]}"; do
     case_dir="$INV_DIR/comp_${CASE_NAME}"
     mkdir -p "$case_dir"
     ORDER+=("$CASE_NAME")
+    if [ "$OPTS_COVRPT" == "TRUE" ] && [ "$WL_COV" == "0" ]; then
+        CASE_NOCOV[$CASE_NAME]=1
+        echo "****$me****: [$CASE_NAME] no coverage collected, codecoverage is false in the case JSON"
+    fi
     iters=$WL_ITER
     [ -n "$OPTS_SEED_VALUE" ] && iters=1
     echo "****$me****: case=$CASE_NAME module=$WL_MODULE test=$WL_TESTNAME iter=$iters"

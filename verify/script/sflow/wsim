@@ -25,7 +25,6 @@ export OPTS_MODULE=""
 export OPTS_GEN_MODE_SWITCH="FALSE"
 export OPTS_TIME_POSTFIX="TRUE"
 export OPTS_CODECOV="FALSE"
-export OPTS_FUNCCOV="FALSE"
 export OPTS_STEPDEBUG_SWITCH="00000"
 export OPTS_SEED_VALUE=""
 export OPTS_RO_TEST="FALSE"
@@ -111,7 +110,6 @@ function print_Opts()
     echo "OPTS_DUMPVPD                  :	$OPTS_DUMPVPD"
     echo "OPTS_LEVEL                    :	$OPTS_LEVEL"
     echo "OPTS_CODECOV                  :	$OPTS_CODECOV"
-    echo "OPTS_FUNCCOV                  :	$OPTS_FUNCCOV"
     echo "OPTS_MODULE                   :	$OPTS_MODULE"
     echo "OPTS_GEN_MODE_SWITCH          :	$OPTS_GEN_MODE_SWITCH"
     echo "OPTS_STEPDEBUG_SWITCH         :	$OPTS_STEPDEBUG_SWITCH"
@@ -137,12 +135,12 @@ function usage()
     echo "    -corner + corner_type       :   Set corner(typ/bst/wst)"
     echo "    -simv|--simv|simv           :   Execute the simv executable file with not compiling progress"
     echo "    -seed| + seed_num           :   Set the random seed number, default is 1"
-    echo "    -cm                         :   Open code coverage sample switch; with -m / a regression group the"
+    echo "    -cm                         :   Collect coverage (code, assertions, covergroups) of the cases with"
+    echo "                                    codecoverage true in the case JSON; with -m / a regression group the"
     echo "                                    databases of the passing cases are merged with urg into cov_<design>/"
     echo "    -tag + name                 :   Add a name to the run directory: uvm_scratch_<target>_<timestamp>_<name>_..."
     echo "    -nopostfix                  :   No timestamp in the run directory name (fixed name, a rerun reuses it);"
     echo "                                    with -tag: uvm_scratch_<target>_<name>"
-    echo "    -fm  |--funccov             :   Open function coverage sample switch"
     echo "    -CC  |+c_compile_option     :   Add C inner compile option"
     echo "    -dpo + mode                 :   VCS DPO, mode learn|apply|apply_reco|refer; writes the database under"
     echo "                                    WSIM_DPO_DB (flow_env.sh) - needs write permission on that directory"
@@ -459,8 +457,10 @@ function buildUvmCase()
 	    make_option+=" ro=1"
     fi
 
+    # -cm collects only from cases with "codecoverage":"true" (cm=1 in the case list, make_define); the Makefile tests both
     if [ $OPTS_CODECOV == "TRUE" ] ; then
         make_option+=" cm_switch=1"
+        [[ $simrun == "FALSE" ]] && ! cov_wanted "$make_define" && log 2 "$testname: no coverage collected, codecoverage is false in the case JSON"
     fi
 
     if [ -n "$OPTS_SEED_VALUE" ] ; then
@@ -780,7 +780,7 @@ function buildUvmCase()
  # -cm of a module / regression group run: merge the coverage databases with urg, one merge
  # per compiled design (block <mod>, subsystem <ss>, or "top" = system level), into
  # cov_<design>/ of the invocation dir: merged.vdb, urgReport/ (html + text), merge_list.txt
- # (merged / excluded cases), urg.log. Only cases whose runs all passed are merged. A merge
+ # (merged / excluded cases), urg.log. Only cases with codecoverage true whose runs all passed are merged. A merge
  # problem is a warning and never changes the pass rate.
  ##
 function merge_vcs_cov()
@@ -807,6 +807,7 @@ function merge_vcs_cov()
             index($1, p) == 1 && substr($1, length(p) + 1) ~ /^[0-9]+$/ { if ($2 == "PASS") ok[$1] = 1; else bad = 1 }
             END { n = 0; for (r in ok) n++; if (bad || n != want) print n "/" want " runs passed" }' ${sim_dir}/result.txt)
         [[ -z $reason && ! -d $vdb ]] && reason="no simv.vdb"
+        [[ ${COV_ON[$i]} == "0" ]] && reason="codecoverage false"
         if [[ -n $reason ]]; then
             cov_excluded[$design]+="excluded  ${COV_CASE[$i]}  ($reason)"$'\n'
         else
@@ -820,7 +821,7 @@ function merge_vcs_cov()
         mkdir -p "$cov_dir"
         printf '%s' "${cov_merged[$design]}${cov_excluded[$design]}" > "$cov_dir/merge_list.txt"
         if [[ -z ${cov_vdbs[$design]} ]]; then
-            log 2 "WARNING: coverage of design '$design' not merged: no case passed all its runs ($cov_dir/merge_list.txt)"
+            log 2 "WARNING: coverage of design '$design' not merged: no case with codecoverage true passed all its runs ($cov_dir/merge_list.txt)"
             continue
         fi
         cd "$cov_dir"
@@ -838,6 +839,12 @@ function merge_vcs_cov()
         fi
         cd $sim_dir
     done
+}
+
+# Options of a case-list line: does the case take part in coverage ("codecoverage":"true" -> cm=1)?
+function cov_wanted()
+{
+    [[ " $1 " == *" cm=1 "* ]]
 }
 
 # Compiled design of a case from its VCS_MACRO_OPT, same rule as the Makefile: <MOD>_BLOCK_TEST
@@ -940,7 +947,7 @@ function parse_list()
     ##here parse the test.list specific for UVM simulation environment
     index=0
 	casecnt=0
-    COV_CASE=(); COV_RUN=(); COV_ITER=(); COV_DESIGN=()     # per selected case, for merge_vcs_cov
+    COV_CASE=(); COV_RUN=(); COV_ITER=(); COV_DESIGN=(); COV_ON=()     # per selected case, for merge_vcs_cov
     RUN_STARTED="TRUE"     # from here an interrupt closes result.txt
 
     lsf_policy
@@ -988,6 +995,7 @@ function parse_list()
             # run names in result.txt: "<case>_iter0" from comp_simv, else "<case>_<mod|group>_iter<N>"
             (( $iteration == 1 )) && COV_RUN+=("$test") || COV_RUN+=("$testname")
             COV_DESIGN+=("$(cov_design_of "$make_define_option")")
+            cov_wanted "$make_define_option" && COV_ON+=("1") || COV_ON+=("0")
 
             if (( $iteration == 1 )); then
                 # compile+ continue_simv 
@@ -1147,9 +1155,6 @@ while [ $# -gt 0 ]; do
 	    ;;
 	-cm|--codecov)
 	    OPTS_CODECOV="TRUE"
-	    ;;
-	-fm|--funccov)
-	    OPTS_FUNCCOV="TRUE"
 	    ;;
 	-m|--module)
 	    shift
