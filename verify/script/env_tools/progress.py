@@ -87,6 +87,9 @@ TS_RE = re.compile(r'_(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})')
 DATE_RE = re.compile(r'(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?')
 ENV_STATUS = ('compile_error', 'license_error', 'compile_timeout', 'sim_setup_error')
 STUB_MARK = 'TODO: real stimulus'
+URG_PAGES = (('dashboard', 'dashboard'), ('hierarchy', 'hierarchy'), ('modules', 'modlist'), ('groups', 'groups'), ('assertions', 'asserts'), ('tests', 'tests'))
+STAGE_SEC = {'feat': 'feat', 'uvc': 'uvc', 'ref': 'ref', 'tests': 'tests', 'oeda': 'runs', 'vcs': 'runs', 'cov': 'cov', 'review': 'review'}      # stage -> section of the module page
+NEED_SEC = {'Feature list': 'feat', 'Reference model': 'ref', 'VCS tier': 'tests', 'Waiting for user': 'gaps'}
 LOGS = {'old': {}, 'new': {}}      # first_error() results of logs that did not change since
 NO_BASE = set()                   # (unit, generator time) whose reference copy could not be made
 
@@ -869,19 +872,22 @@ def newest_code(unit, seqtest, test):
 
 
 def urg_dashboard(inv_dir, name, target):
-    """coverage of a urg text report inside a VCS invocation dir: {'line': 92, 'group': 40, ...} or None
+    """coverage of a urg text report inside a VCS invocation dir: ({'line': 92, 'group': 40, ...}, report dir) or None
 
     wsim -cm merges per compiled design into cov_<design>/urgReport/: the module's own one is
     taken; the system-level one (cov_top) only when the run was started for this module.
     """
     hits = glob.glob(os.path.join(inv_dir, 'cov_%s' % name, 'urgReport', 'dashboard.txt'))
     if not hits:
-        hits = [h for h in glob.glob(os.path.join(inv_dir, '**', 'dashboard.txt'), recursive=True)
-                if not os.path.relpath(h, inv_dir).startswith('cov_')
-                or (target == name and os.path.relpath(h, inv_dir).startswith('cov_top' + os.sep))]
+        # a report made by hand, at most two levels down: the compile dirs below hold thousands of files
+        hits = [h for deep in ((), ('*',), ('*', '*')) for h in glob.glob(os.path.join(inv_dir, *(deep + ('dashboard.txt',))))
+                if not os.path.relpath(h, inv_dir).startswith('cov_')]
+        if target == name:
+            hits += glob.glob(os.path.join(inv_dir, 'cov_top', 'urgReport', 'dashboard.txt'))
     if not hits:
         return None
-    lines = read(max(hits, key=mtime)).splitlines()
+    best = max(hits, key=mtime)
+    lines = read(best).splitlines()
     for i, line in enumerate(lines):
         if 'Total Coverage Summary' in line:
             rows = [l.split() for l in lines[i + 1:i + 4] if l.strip()]
@@ -892,7 +898,7 @@ def urg_dashboard(inv_dir, name, target):
                         out[k.lower()] = int(round(float(v)))
                     except ValueError:
                         pass
-                return out or None
+                return (out, os.path.dirname(best)) if out else None
     return None
 
 
@@ -1030,12 +1036,12 @@ def collect(active_min=15):
                 if worst != 'pass' and info['err']:
                     row['sig'] = row['sig'] or info['err']['sig']
             if row['streak'] >= 3:
-                alerts.append({'level': 'serious', 'mod': name, 'text': ['%s failed %d runs in a row - the debug loop is not converging', case, row['streak']]})
+                alerts.append({'level': 'serious', 'mod': name, 'text': ['%s failed %d runs in a row - the debug loop is not converging', case, row['streak']], 'sec': 'tests', 'case': case})
             for flow, key in (('oEDA', 'oeda'), ('VCS', 'vcs')):
                 if row[key] == 'compile_error':
-                    alerts.append({'level': 'serious', 'mod': name, 'text': ['%s does not build on %s (compile_error)', case, flow]})
+                    alerts.append({'level': 'serious', 'mod': name, 'text': ['%s does not build on %s (compile_error)', case, flow], 'sec': 'tests', 'case': case + '/' + flow})
                 elif row[key] in ENV_STATUS:
-                    alerts.append({'level': 'warning', 'mod': name, 'text': ['%s: %s on %s - an environment problem, not a test result', case, row[key], flow]})
+                    alerts.append({'level': 'warning', 'mod': name, 'text': ['%s: %s on %s - an environment problem, not a test result', case, row[key], flow], 'sec': 'tests', 'case': case + '/' + flow})
             crow.append(row)
         passes = {}
         for f, k in (('oEDA', 'oeda'), ('VCS', 'vcs')):
@@ -1055,7 +1061,7 @@ def collect(active_min=15):
                          'min': int(round(dur / 60.0)), 'dir': rel(inv['dir'])})
             if inv['state'] == 'aborted':
                 alerts.append({'level': 'serious', 'mod': name, 'text': ['run %s has no result and no write for %s - it looks aborted, rerun it',
-                                                                         os.path.basename(inv['dir']), age_txt(now - inv['end'])]})
+                                                                         os.path.basename(inv['dir']), age_txt(now - inv['end'])], 'sec': 'runs'})
             if inv['state'] == 'running' and not any(l['dir'] == rel(inv['dir']) for l in live):
                 typ = durations(inv['target'], inv['flow'])
                 el = now - inv['start'] if inv['start'] else 0
@@ -1068,7 +1074,7 @@ def collect(active_min=15):
                              'fail': len(inv['runs']) - [s for _, s in inv['runs']].count('PASS'), 'dir': rel(inv['dir']), 'tail': tail, 'now': inv['now']})
                 if typ and el > 2 * typ and el - typ > 300:
                     alerts.append({'level': 'warning', 'mod': name, 'text': ['run %s is at %s; the same target usually takes %s',
-                                                                             inv['target'], age_txt(el), age_txt(typ)]})
+                                                                             inv['target'], age_txt(el), age_txt(typ)], 'sec': 'runs'})
 
         # ---- coverage (oEDA -covrpt runs, DUT sources only)
         cnames = set(c for c, _, _ in my_cases)
@@ -1099,7 +1105,8 @@ def collect(active_min=15):
         for inv in reversed([i for i in mine if i['flow'] == 'VCS']):
             u_cov = urg_dashboard(inv['dir'], name, inv['target'])
             if u_cov:
-                cov['vcs'], cov['vcs_src'] = u_cov, rel(inv['dir'])
+                cov['vcs'], cov['vcs_src'] = u_cov[0], rel(inv['dir'])
+                cov['vcs_html'] = [[t, rel(os.path.join(u_cov[1], f + '.html'))] for t, f in URG_PAGES if os.path.isfile(os.path.join(u_cov[1], f + '.html'))]
                 break
 
         # ---- self-reported: gaps, blockers, bugs, events
@@ -1108,13 +1115,13 @@ def collect(active_min=15):
             since = parse_date(b) or mtime(prog_path)
             needs.append({'mod': name, 'kind': 'Waiting for user', 'text': b[:200], 'wait': age_txt(now - since), 'where': rel(prog_path)})
             if now - since > 24 * 3600:
-                alerts.append({'level': 'warning', 'mod': name, 'text': ['a decision has been open for %s: %s', age_txt(now - since), b[:120]]})
+                alerts.append({'level': 'warning', 'mod': name, 'text': ['a decision has been open for %s: %s', age_txt(now - since), b[:120]], 'sec': 'gaps'})
         if rm['state'] == 'blocked':
             needs.append({'mod': name, 'kind': 'Reference model', 'text': ['development plan %s - approve it before the model is written', rm['plan']],
                           'wait': age_txt(now - (parse_date(rm['plan']) or mtime(prog_path))), 'where': rel(prog_path)})
         findings = lint(name)
         if findings:
-            alerts.append({'level': 'warning', 'mod': name, 'text': ['%d format or rule findings in the progress files - progress.py --check %s', len(findings), name]})
+            alerts.append({'level': 'warning', 'mod': name, 'text': ['%d format or rule findings in the progress files - progress.py --check %s', len(findings), name], 'sec': 'feat'})
         bugs = []
         for n, b in enumerate(parse_memory(dbgm), 1):
             fix, bst = b['f'].get('fix', ''), b['f'].get('status', '').lower()
@@ -1129,7 +1136,14 @@ def collect(active_min=15):
         events = [[d, w, t[:200]] for d, w, t in sorted(set(ev), reverse=True)[:14]]
 
         # ---- review
-        reviews = [p for p in glob.glob(os.path.join(VERIFY, 'docs', 'review', '*.md')) if re.search(r'(^|[_\W])%s([_\W]|$)' % re.escape(name), os.path.basename(p))]
+        def about(pat):
+            return [p for p in glob.glob(pat) if re.search(r'(^|[_\W])%s([_\W]|$)' % re.escape(name), os.path.basename(p))]
+        reviews = about(os.path.join(VERIFY, 'docs', 'review', '*.md'))
+        papers = [('review report', p) for p in reviews]
+        for p in about(os.path.join(REPO, 'deliver_bridge', '*.md')):
+            kind = re.match(r'deliver_status|design_issue|design_clarif\w*', os.path.basename(p))
+            papers.append((kind.group(0).replace('_', ' ') if kind else 'design interface', p))
+        papers = [{'kind': k, 'file': rel(p), 'date': stamp(mtime(p), '%Y-%m-%d %H:%M')} for k, p in sorted(papers, key=lambda x: -mtime(x[1]))[:12]]
 
         # ---- agent state (inferred from files; the taskboard names the agent)
         gen = [os.path.join(VERIFY, 'uvc', name), os.path.join(VERIFY, 'json', 'case', name + '.json')]
@@ -1238,7 +1252,7 @@ def collect(active_min=15):
         modules.append({'name': name, 'level': u['level'], 'agent': agent, 'stages': stages, 'features': fc,
                         'feature_list': feats['list'], 'pass': passes, 'coverage': cov, 'components': comps, 'ref_model': rm,
                         'cases': [{k: v for k, v in c.items() if k != 'streak'} for c in crow], 'runs': runs, 'bugs': bugs,
-                        'gaps': gaps, 'events': events})
+                        'gaps': gaps, 'events': events, 'papers': papers})
 
     # ---- pass-rate trend: replay the finished oEDA invocations
     seen, tt, tv = {}, [], []
@@ -1268,9 +1282,9 @@ def collect(active_min=15):
             alerts.append({'level': 'critical', 'mod': 'structure', 'text': x})
     for n, c in sorted(envs['by'].items()):
         if c['gone']:
-            alerts.append({'level': 'critical', 'mod': n, 'text': ['structure drift: %d baseline part(s) gone or changed - see Structure', len(c['gone'])]})
+            alerts.append({'level': 'critical', 'mod': n, 'text': ['structure drift: %d baseline part(s) gone or changed - see Structure', len(c['gone'])], 'sec': 'struct'})
         elif c['unplanned']:
-            alerts.append({'level': 'warning', 'mod': n, 'text': ['structure: %d unplanned addition(s) - see Structure', len(c['unplanned'])]})
+            alerts.append({'level': 'warning', 'mod': n, 'text': ['structure: %d unplanned addition(s) - see Structure', len(c['unplanned'])], 'sec': 'struct'})
     if envs['pending']:
         needs.append({'mod': 'structure', 'kind': 'Structure check', 'text': ['checkpoint "%s" waits for a decision', envs['pending']],
                       'wait': age_txt(now - (parse_date(envs['pending']) or now)), 'where': 'verify/docs/structure/CHANGELOG.md'})
@@ -1507,8 +1521,8 @@ def demo():
                    {'type': 'dev_agent', 'mod': 'mod_b', 'activity': ['%s %s', 'Edit', 'verify/uvc/mod_b/src/mod_b_driver.sv'], 'age_min': 1, 'since': '12-23 14:40'}],
         'needs_user': [{'mod': 'mod_c', 'kind': 'Feature list', 'text': ['%d proposed feature points wait for your confirmation', 9], 'wait': '47 min', 'where': 'verify/docs/features/mod_c/mod_c_features.md'},
                        {'mod': 'mod_b', 'kind': 'Reference model', 'text': ['development plan %s - approve it before the model is written', 'submitted 2026-12-23'], 'wait': '1 h 09 min', 'where': 'verify/docs/features/mod_b/PROGRESS.md'}],
-        'alerts': [{'level': 'serious', 'mod': 'mod_a', 'text': ['%s failed %d runs in a row - the debug loop is not converging', 'mod_a_fifo_stress_block_test', 3]},
-                   {'level': 'warning', 'mod': 'mod_a', 'text': ['%s does not build on %s (compile_error)', 'mod_a_err_resp_block_test', 'oEDA']}],
+        'alerts': [{'level': 'serious', 'mod': 'mod_a', 'text': ['%s failed %d runs in a row - the debug loop is not converging', 'mod_a_fifo_stress_block_test', 3], 'sec': 'tests', 'case': 'mod_a_fifo_stress_block_test'},
+                   {'level': 'warning', 'mod': 'mod_a', 'text': ['%s does not build on %s (compile_error)', 'mod_a_err_resp_block_test', 'oEDA'], 'sec': 'tests', 'case': 'mod_a_err_resp_block_test/oEDA'}],
         'runs_live': [{'mod': 'mod_a', 'flow': 'oEDA', 'target': 'mod_a', 'elapsed': 4, 'typical': 22, 'done': 1, 'total': 6, 'pass': 1, 'fail': 0,
                        'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_15_33_02', 'tail': 'UVM_INFO @ 9120ns: mod_a_fifo_stress_seq: burst 14/64',
                        'now': [{'case': 'mod_a_fifo_stress_block_test', 'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_15_33_02/sim_mod_a_fifo_stress_block_test_iter0',
@@ -1585,7 +1599,12 @@ def pass_notes(p):
                                           (p['empty'], 'passed without a stimulus'), (p['stale'], 'older than the code')) if n]
 
 
-def stepper(stages, big=False):
+def jump(mod, sec, text, case=''):
+    """Link inside the page: module tab, its section (unfolded), and one case there; text is html"""
+    return '<a class="jp" href="#%s" onclick="return jump(%s)">%s</a>' % (e(mod), e(json.dumps([mod, sec, case])[1:-1]), text)
+
+
+def stepper(stages, mod, big=False):
     out = ['<ol class="steps%s">' % (' big' if big else '')]
     for s in stages:
         note = M(s['note'])
@@ -1593,7 +1612,7 @@ def stepper(stages, big=False):
         body = '<i>%s</i>' % ICON[s['state']]
         if big:
             body += '<b>%s</b><em>%s</em>' % (e(s['label']), e(note or s['state']))
-        out.append('<li class="s-%s" title="%s">%s</li>' % (s['state'], e(tip), body))
+        out.append('<li class="s-%s" title="%s">%s</li>' % (s['state'], e(tip), jump(mod, STAGE_SEC[s['key']], body)))
     return ''.join(out) + '</ol>'
 
 
@@ -1637,11 +1656,11 @@ def linechart(labels, name, vals, title):
     return ''.join(o)
 
 
-def table(head, rows, cls=''):
+def table(head, rows, cls='', tags=None):
     if not rows:
         return '<p class="mute">%s</p>' % 'nothing yet'
     return '<div class="scroll"><table class="%s"><tr>%s</tr>%s</table></div>' % (
-        cls, ''.join('<th>%s</th>' % e(h) for h in head), ''.join('<tr>%s</tr>' % ''.join('<td>%s</td>' % c for c in r) for r in rows))
+        cls, ''.join('<th>%s</th>' % e(h) for h in head), ''.join('<tr%s>%s</tr>' % (' data-f=\"%s\"' % e(tags[n]) if tags else '', ''.join('<td>%s</td>' % c for c in r)) for n, r in enumerate(rows)))
 
 
 def card(title, body, sub='', cid=''):
@@ -1672,10 +1691,10 @@ def overview(d, outdir):
              ('VCS pass rate', rate(vp), ' - '.join(['sign-off flow, %d / %d cases' % (vp['pass'], vp['total'])] + (pass_notes(vp) if vp['run'] else [])), 'c-modules'),
              ('Simulations running', str(sims), 'in %d wsim / wsim_oeda command%s%s' % (len(live), '' if len(live) == 1 else 's', ' - building or between runs' if live and not sims else ''), 'c-running')]
     out = ['<div class="tiles">%s</div>' % ''.join('<a class="tile" href="#overview" onclick="return go(\'%s\')"><span>%s</span><b>%s</b><em>%s</em></a>' % (i, e(a), e(b), e(c)) for a, b, c, i in tiles)]
-    need = ''.join('<li><i class="ic s-waiting">%s</i><div><b>%s - %s</b><p>%s</p><span class="sub">%s</span></div></li>'
-                   % (ICON['waiting'], e(n['mod']), e(n['kind']), e(M(n['text'])), e('waiting %s - %s' % (n['wait'], n['where']))) for n in d['needs_user'])
-    al = ''.join('<li><i class="ic s-%s">%s</i><div><b>%s - %s</b><p>%s</p></div></li>'
-                 % (a['level'], ICON[a['level']], e(a['mod']), e(a['level']), e(M(a['text']))) for a in d['alerts'])
+    need = ''.join('<li><i class="ic s-waiting">%s</i><div><b>%s</b><p>%s</p><span class="sub">waiting %s - %s</span></div></li>'
+                   % (ICON['waiting'], jump(n['mod'], NEED_SEC.get(n['kind'], ''), e('%s - %s' % (n['mod'], n['kind']))), e(M(n['text'])), e(n['wait']), doc_link(n['where'], outdir)) for n in d['needs_user'])
+    al = ''.join('<li><i class="ic s-%s">%s</i><div><b>%s</b><p>%s</p></div></li>'
+                 % (a['level'], ICON[a['level']], jump(a['mod'], a.get('sec', ''), e('%s - %s' % (a['mod'], a['level'])), a.get('case', '')), e(M(a['text']))) for a in d['alerts'])
     none = '<p class="mute">%s</p>' % 'nothing'
     out.append('<div class="two">%s%s</div>' % (card('Waiting for your decision', '<ul class="msgs">%s</ul>' % need if need else none),
                                                 card('Alerts', '<ul class="msgs">%s</ul>' % al if al else none)))
@@ -1685,7 +1704,7 @@ def overview(d, outdir):
         age = '' if a['age_min'] is None else '<span class="sub">%s</span>' % e('last write %s ago' % age_txt(a['age_min'] * 60))
         rows.append(['<a href="#%s" onclick="return show(\'%s\')"><b>%s</b></a><span class="sub">%s</span>' % (m['name'], m['name'], e(m['name']), e(m['level'])),
                      agent_chip(a) + '<span class="sub act">%s</span>%s' % (e(M(a['activity'])), age + also_line(a)),
-                     stepper(m['stages']), featbar(m['features']), ratio(m['pass']['oeda']), ratio(m['pass']['vcs']),
+                     stepper(m['stages'], m['name']), featbar(m['features']), ratio(m['pass']['oeda']), ratio(m['pass']['vcs']),
                      meter(m['coverage']['line'], 'no data'), '%d' % sum(1 for b in m['bugs'] if b['state'] == 'open'), '%d' % len(m['gaps'])])
     legend = '<div class="legend">%s ' % 'Stages:' + ''.join('<span>%d %s</span>' % (i + 1, l) for i, (_, l) in enumerate(STAGES)) + \
         ' &nbsp;|&nbsp; ' + ''.join('<span><i class="st s-%s">%s</i>%s</span>' % (s, ICON[s], s) for s in ('done', 'active', 'blocked', 'pending', 'na')) + '</div>'
@@ -1793,7 +1812,7 @@ def module_structure(m, d, pics):
     ver = [('cur', 'Now'), ('base', 'Baseline')] if st['baseline'] else [('cur', 'Now')]
     body = '<div class="srow">%s%s</div>' % (chip(*sstate(c)), counts(c)) if st['state'] != 'na' else ''
     body += viewer('m-' + n, [('l', kinds), ('v', ver)], {'l': kinds[0][0] if kinds else '', 'p': '', 'v': 'cur'})
-    return card('Structure', body + (diff_lists(c) if st['state'] != 'na' else ''), 'extracted from the code - read %s' % st['read'])
+    return card('Structure', body + (diff_lists(c) if st['state'] != 'na' else ''), 'extracted from the code - read %s' % st['read'], 's-%s-struct' % n)
 
 
 def href(path, outdir):
@@ -1806,6 +1825,25 @@ def href(path, outdir):
 
 def file_link(path, text, outdir):
     return '<a href="%s" target="_blank" rel="noopener">%s</a>' % (e(href(path, outdir)), e(text))
+
+
+def doc_link(where, outdir):
+    """'<path>' or '<path>, section 3' as a link when the file is there"""
+    path, sep, more = where.partition(', ')
+    path = path if path.startswith(('verify/', 'deliver_bridge/')) else 'verify/' + path
+    return file_link(path, path, outdir) + e(sep + more) if os.path.isfile(os.path.join(REPO, path)) else e(where)
+
+
+def case_tags(x):
+    """What the filter of the case table can ask for"""
+    return ' '.join([t for t, yes in (('fail', any(x[k] not in ('-', 'pass') for k in ('oeda', 'vcs'))), ('nooeda', x['oeda'] == '-'), ('novcs', x['vcs'] == '-'),
+                                      ('nostim', x['body'] in ('stub', 'empty', 'none')), ('old', any(i.get('stale') for i in x['info'].values()))) if yes])
+
+
+def case_filter(mod, tags):
+    opts = [('', 'All'), ('fail', 'Failed'), ('nooeda', 'Not run on oEDA'), ('novcs', 'Not run on VCS'), ('nostim', 'No stimulus'), ('old', 'Older than the code')]
+    return '<div class="bar filter" data-m="%s"><div class="seg">%s</div><input type="search" placeholder="Case name" aria-label="Case name"><span class="sub inl"></span></div>' % (
+        e(mod), ''.join('<button data-x="%s">%s %d</button>' % (k, l, sum(1 for t in tags if not k or k in t.split())) for k, l in opts))
 
 
 def result_cell(state, info, outdir):
@@ -1846,65 +1884,71 @@ def run_block(mod, case, info, outdir):
 
 def detail(m, d, pics, outdir):
     a, c = m['agent'], m['coverage']
+
+    def sec(k):
+        return 's-%s-%s' % (m['name'], k)
+    tags = [case_tags(x) for x in m['cases']]
     out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s<p>%s <span class="sub inl">%s</span></p>%s</div>'
            % (e(m['name']), e(m['level']), agent_chip(a), e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])), also_line(a))]
-    out.append(card('Stage pipeline', stepper(m['stages'], big=True)))
+    out.append(card('Stage pipeline', stepper(m['stages'], m['name'], big=True)))
     out.append(module_structure(m, d, pics))
     fmap = {'done': 'done', 'partial': 'warning', 'in-dev': 'active'}
     out.append(card('Feature points', featbar(m['features'], legend=True) + table(
         ['ID', 'Feature point', 'Method', 'Status', 'Cases', 'Evidence / what is missing'],
         [[e(f['id']), e(f['desc']), e(f['method']), chip(fmap.get(f['status'], 'pending'), f['status']), e(f['cases']), e(f['evidence'])]
-         for f in m['feature_list']]), 'self-reported; partial is never counted as verified'))
+         for f in m['feature_list']]), 'self-reported; partial is never counted as verified', sec('feat')))
     rm = m['ref_model']
     cstate = {'pending': 'untouched', 'active': 'being edited', 'done': 'changed', 'na': 'unknown'}
     out.append('<div class="two">%s%s</div>' % (
         card('UVC components', table(['File', 'State', 'Lines vs generated', 'Last edit', 'Found in the file'],
                                      [['<code>%s</code>' % e(x['name']), chip(x['state'], cstate[x['state']]), e(x['changed']),
                                        '<span class="nw">%s</span>' % e(x['last']), e(', '.join(y for y in (x['note'], x['facts']) if y))]
-                                      for x in m['components']]), 'measured from the files'),
+                                      for x in m['components']]), 'measured from the files', sec('uvc')),
         card('Reference model', '<dl class="kv">%s</dl>' % ''.join('<dt>%s</dt><dd>%s</dd>' % kv for kv in (
             ('State', chip(rm['state'], {'na': 'no file', 'active': 'file exists, not used', 'done': 'in use', 'blocked': 'plan waits for approval',
                                          'pending': 'needed, not written'}.get(rm['state'], rm['state']))),
             ('File', '<code>%s</code>' % e(rm['file'])), ('Integration', e(M(rm['integrated']))), ('Last edit', e(rm['last'])),
             ('Assessment', e(rm.get('assessment', '-'))), ('Plan', e(rm.get('plan', '-'))), ('Status', e(rm.get('rstatus', '-'))),
-            ('Last mention in the logs', e(rm['said'])))), 'file facts measured; assessment, plan and status are self-reported')))
-    out.append(card('Test cases / sequences', table(
+            ('Last mention in the logs', e(rm['said'])))), 'file facts measured; assessment, plan and status are self-reported', sec('ref'))))
+    out.append(card('Test cases / sequences', (case_filter(m['name'], tags) if tags else '') + table(
         ['Case', 'Sequence body', 'oEDA', 'VCS', 'Runs', 'First error, log and waveform of the last run'],
         [['<code>%s</code>' % e(x['name']),
           chip('done', 'filled') if x['body'] == 'filled' else
           (chip('pending', {'stub': 'TODO stub', 'empty': 'empty', 'none': 'no test class'}[x['body']]) if x['body'] != '-' else '<span class="mute">-</span>'),
           result_cell(x['oeda'], x['info'].get('oEDA'), outdir), result_cell(x['vcs'], x['info'].get('VCS'), outdir),
           '%d' % x['rounds'], ''.join(run_block(m['name'], x['name'], x['info'][k], outdir) for k in ('oEDA', 'VCS') if k in x['info'])]
-         for x in m['cases']], 'cases'), 'runs = invocations that ran the case; click a result to open its log'))
+         for x in m['cases']], 'cases', tags), 'runs = invocations that ran the case; click a result to open its log', sec('tests')))
     out.append('<div class="two">%s%s</div>' % (
         card('Simulation runs (newest first)', table(
             ['Started', 'Flow', 'Target', 'State', 'Result', 'Minutes'],
-            [['<span class="nw">%s</span>' % e(r['when']), e(r['flow']), '<a href="%s" target="_blank" rel="noopener" title="open the result list of %s"><code>%s</code></a>'
-              % (e(href(r['dir'] + '/result.txt', outdir)), e(r['dir']), e(r['target'])), chip(r['state']),
+            [['<span class="nw">%s</span>' % e(r['when']), e(r['flow']), '<a href="%s" target="_blank" rel="noopener" title="open the result list of %s"><code>%s</code></a><span class="sub nw">%s</span>'
+              % (e(href(r['dir'] + '/result.txt', outdir)), e(r['dir']), e(r['target']), file_link(r['dir'], 'directory', outdir)), chip(r['state']),
               '<span class="pf" title="%s">%s</span><span class="sub">%s</span>'
               % (e(r['dir']), ''.join('<span class="%s" style="flex:%d"></span>' % (k, n) for k, n in
                                       (('p', r['pass']), ('x', r['fail']), ('r', r['total'] - r['pass'] - r['fail'])) if n > 0),
-                 e('%d pass / %d fail / %d' % (r['pass'], r['fail'], r['total']))), '%d' % r['min']] for r in m['runs']])),
+                 e('%d pass / %d fail / %d' % (r['pass'], r['fail'], r['total']))), '%d' % r['min']] for r in m['runs']]), 'click a target to open its result list', sec('runs')),
         card('Bugs (debug log)', table(['ID', 'Date', 'State', 'Symptom', 'Root cause'],
-                                       [[e(b['id']), '<span class="nw">%s</span>' % e(b['date']), chip(b['state']), e(b['title']), e(b['cause'])] for b in m['bugs']]), 'self-reported')))
-    cov = '<dl class="kv"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd><code>%s</code></dd></dl>' % (
+                                       [[e(b['id']), '<span class="nw">%s</span>' % e(b['date']), chip(b['state']), e(b['title']), e(b['cause'])] for b in m['bugs']]), 'self-reported', sec('bugs'))))
+    cov = '<dl class="kv"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>' % (
         'DUT line', meter(c['line'], 'no data'), 'DUT toggle', meter(c['toggle'], 'no data'), 'DUT branch', meter(c.get('branch'), 'no data'),
-        'Functional', meter(c['func'], 'not collected on oEDA - see the VCS group coverage'), 'Run', e(c['src']))
+        'Functional', meter(c['func'], 'not collected on oEDA - see the VCS group coverage'), 'Run', '-' if c['src'] == '-' else file_link(c['src'], c['src'], outdir))
     if c.get('vcs'):
         v = c['vcs']
-        cov += '<h4>VCS (urg report)</h4><dl class="kv">%s<dt>Run</dt><dd><code>%s</code></dd></dl>' % (
+        cov += '<h4>VCS (urg report)</h4><dl class="kv">%s<dt>Report pages</dt><dd class="links">%s</dd><dt>Run</dt><dd>%s</dd></dl>' % (
             ''.join('<dt>%s</dt><dd>%s</dd>' % (e(k), meter(v[k])) for k in ('score', 'line', 'cond', 'toggle', 'fsm', 'branch', 'group', 'assert') if k in v),
-            e(c.get('vcs_src', '-')))
+            ''.join(file_link(p, t, outdir) for t, p in c.get('vcs_html') or []) or '<span class="mute">text report only</span>', file_link(c['vcs_src'], c['vcs_src'], outdir))
     if len(c['trend']) > 1:
         cov += linechart(c['trend_t'], 'line cov', c['trend'], 'line coverage per run')
     out.append('<div class="two">%s%s</div>' % (
-        card('Coverage', cov, 'newest oEDA -covrpt run, DUT sources only'),
+        card('Coverage', cov, 'newest oEDA -covrpt run, DUT sources only', sec('cov')),
         card('Coverage holes', table(['Where', 'Kind', 'Not hit'], [['<code>%s</code>' % e(h[0]), e(M(h[1])), e(M(h[2]))] for h in c['holes']]) +
-             ('<p class="sub">%s</p>' % e('%d holes in total - full list: cov_gaps.py -t %s' % (c['nholes'], m['name'])) if c['nholes'] else ''), 'first entries')))
+             ('<p class="sub">%s</p>' % e('%d holes in total - full list: cov_gaps.py -t %s' % (c['nholes'], m['name'])) if c['nholes'] else ''), 'first entries', sec('holes'))))
     out.append('<div class="two">%s%s</div>' % (
         card('Open gaps', ('<ul class="plain">%s</ul>' % ''.join('<li>%s</li>' % e(g) for g in m['gaps'])) if m['gaps'] else '<p class="mute">%s</p>' % 'none recorded',
-             'self-reported, from PROGRESS.md'),
+             'self-reported, from PROGRESS.md', sec('gaps')),
         card('Activity log', table(['Time', 'Who', 'Event'], [['<span class="nw">%s</span>' % e(x[0]), e(x[1]), e(x[2])] for x in m['events']]), 'checkpoints, log entries, runs')))
+    out.append(card('Review / deliver', table(['Kind', 'File', 'Written'], [[e(x['kind']), file_link(x['file'], x['file'], outdir), '<span class="nw">%s</span>' % e(x['date'])]
+                                                                          for x in m.get('papers') or []]), 'review reports and design-interface files that name the module', sec('review')))
     return ''.join(out)
 
 
@@ -1927,6 +1971,8 @@ main{padding:14px 20px 40px;max-width:1500px;margin:0 auto}.view{display:none}.v
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}.two>.card,.two>div{margin-bottom:14px}.two>div>.card:last-child{margin-bottom:0}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:14px}
 .tile{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:12px 16px}
+a.jp{text-decoration:none}a.jp:hover{text-decoration:underline}.steps a{color:inherit;display:flex;align-items:center}.steps.big li:hover{border-color:var(--series-1)}.steps.big a{flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-decoration:none}
+.filter input{font:inherit;font-size:13px;color:var(--ink);background:var(--surface);border:1px solid var(--ring);border-radius:8px;padding:4px 10px;width:200px}.links a{margin-right:12px}tr[hidden]{display:none}
 a.tile{text-decoration:none;display:block}a.tile:hover{border-color:var(--series-1)}.card{scroll-margin-top:64px}#old{border-color:var(--warning);color:var(--ink)}#old[hidden]{display:none}.sim{display:block}
 .tile span{color:var(--ink2);font-size:12px}.tile b{display:block;font-size:28px;line-height:1.2;margin:2px 0}.tile em{font-style:normal;color:var(--ink2);font-size:12px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--grid);vertical-align:top}
@@ -1987,6 +2033,18 @@ JS = """
 (function old(){var s=Date.now()/1000-MADE,o=document.getElementById('old');o.hidden=!MADE||s<Math.max(180,EVERY*3);
 o.textContent='This data is '+(s<7200?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' days')+' old: progress.py is not running. From verify/: python3 script/env_tools/progress.py --watch 60';setTimeout(old,20000)})();
 function go(id){var c=document.getElementById(id);if(c.classList.contains('shut'))c.querySelector('h3').click();c.scrollIntoView();return false}
+// a stage, an alert or a decision -> module tab, section, and the lines of one case (or case/flow)
+function jump(mod,sec,k){if(!document.getElementById('v-'+mod))return false;show(mod);if(!sec)return false;var id='s-'+mod+'-'+sec;if(!document.getElementById(id))return false;
+var f=document.querySelector('#'+id+' .filter');if(k&&f)filter(f,'','');go(id);if(!k)return false;
+var ds=document.querySelectorAll('#'+id+' details.run'),first,i;for(i=0;i<ds.length;i++)if((ds[i].getAttribute('data-k')+'/').indexOf('run/'+mod+'/'+k+'/')==0){ds[i].open=true;first=first||ds[i]}
+if(first){first.scrollIntoView();window.scrollBy(0,-70)}return false}
+function filter(f,x,q){var rows=f.parentNode.querySelectorAll('table.cases tr[data-f]'),n=0,b=f.querySelectorAll('button'),i,on,t;
+for(i=0;i<b.length;i++)b[i].className=b[i].getAttribute('data-x')==x?'on':'';f.querySelector('input').value=q;
+for(i=0;i<rows.length;i++){t=rows[i];on=(!x||(' '+t.getAttribute('data-f')+' ').indexOf(' '+x+' ')>=0)&&t.cells[0].textContent.toLowerCase().indexOf(q.trim().toLowerCase())>=0;t.hidden=!on;n+=on?1:0}
+f.querySelector('span').textContent=n<rows.length?n+' of '+rows.length+' cases shown':'';f.x=x;mem('pg-f-'+f.getAttribute('data-m'),JSON.stringify([x,q]))}
+(function(){var fs=document.querySelectorAll('.filter'),i;for(i=0;i<fs.length;i++)(function(f){var st=['',''];try{st=JSON.parse(mem('pg-f-'+f.getAttribute('data-m')))||st}catch(x){}
+f.addEventListener('click',function(ev){if(ev.target.tagName=='BUTTON')filter(f,ev.target.getAttribute('data-x'),f.querySelector('input').value)});
+f.querySelector('input').addEventListener('input',function(){filter(f,f.x,this.value)});filter(f,st[0],st[1])})(fs[i])})();
 function show(id){var v=document.querySelectorAll('.view'),b=document.querySelectorAll('nav button');
 for(var i=0;i<v.length;i++)v[i].className='view'+(v[i].id=='v-'+id?' on':'');
 for(i=0;i<b.length;i++)b[i].className=(b[i].getAttribute('data-v')==id?'on':'');
@@ -2032,8 +2090,8 @@ try{history.scrollRestoration='manual'}catch(x){}
 if(y){window.scrollTo(0,+y);window.addEventListener('load',function(){window.scrollTo(0,+y)})}
 window.addEventListener('pagehide',function(){mem('pg-y',String(window.pageYOffset))});
 // not a meta refresh: that one goes back to the address the page was opened with, and does nothing when it has a #part.
-// Selected text (a command being copied) holds the reload back for up to a minute.
-(function next(held){setTimeout(function(){if(held<6&&String(window.getSelection?getSelection():''))next(held+1);else location.reload()},held?10000:REFRESH*1000)})(0);
+// Selected text (a command being copied) or a name being typed holds the reload back for up to a minute.
+(function next(held){setTimeout(function(){if(held<6&&(String(window.getSelection?getSelection():'')||(document.activeElement||{}).tagName=='INPUT'))next(held+1);else location.reload()},held?10000:REFRESH*1000)})(0);
 """
 
 
