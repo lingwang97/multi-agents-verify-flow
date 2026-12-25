@@ -46,6 +46,8 @@ env_tools/ - keep the files together: they import and call each other
     case_history.py   results of the cases over time: history, unstable cases, regression
                       comparison, oEDA / VCS mismatches, feature points against their cases;
                       used by progress.py
+    struct_links.py   source line of an entry of the structure check; used by progress.py
+    urg_groups.py     covergroups and uncovered bins of a urg text report; used by progress.py
 
 sflow/
     wsim              VCS flow                          (deployed to sim/)

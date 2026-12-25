@@ -43,7 +43,7 @@ This page is the map. The rules themselves live in `CLAUDE.md` (commands, genera
 │   ├── json/                ← test-case definitions (json/case/<mod>.json)              ┘
 │   ├── docs/                ← ops runbook, memories, features, reports
 │   └── .claude/             ← agents, skills, rules, hooks
-├── sim/                     ← deployed wsim / wsim_oeda + scratch runs
+├── sim/                     ← deployed wsim / wsim_oeda + scratch runs; progress/ = the progress page
 ├── deliver_bridge/          ← exchange with the design team
 └── <design-root>/           ← RTL, IP, netlists, register table (chosen in /new-project)
 ```
@@ -86,12 +86,12 @@ cd <repo>/sim
 | one case | `./wsim_oeda -c <case>` | `./wsim -c <case>` |
 | fixed seed | `./wsim_oeda -c <case> -seed 1` | `./wsim -c <case> -seed 1` |
 | waveform | FST by default for `-c`, off for regressions (`-wave` / `-nowave`) | `-fsdb` |
-| coverage | `-covrpt` (line/toggle; merged for a regression) | `-cm` (code), `-fm` (functional) |
-| regression | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N` parallel runs, default 2) | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` |
+| coverage | `-covrpt` (line/toggle; merged for a regression); holes: `cov_gaps.py -t <mod>` (section 7) | `-cm` (code), `-fm` (functional); a regression with `-cm` is merged by urg into `cov_<design>/` (`urgReport/`) |
+| regression | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N` parallel runs, default 2) | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N`: local jobs at a time without LSF) |
 | runtime plusarg | `./wsim_oeda -c <case> +NAME=value` | `./wsim -c <case> +NAME=value` (no `+` inside a value) |
 | guard a license wait | — | `-timeout <seconds>` |
 
-**Pass** = simulator exit 0 and no `UVM_ERROR` / `UVM_FATAL` in `sim.log`. Results: inside the invocation dir - VCS `sim/uvm_scratch_<case|mod|group>_<timestamp>_.../` (`result.txt` + rerun commands in `fail_wave.txt`), oEDA `sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/` (`result.txt` closed by the pass-rate line, `fail_rerun.txt` for regressions; `-tag <t>`/`-nopostfix` fix the name like wsim).
+**Pass** = simulator exit 0 and no `UVM_ERROR` / `UVM_FATAL` in `sim.log`. Results: inside the invocation dir - VCS `sim/uvm_scratch_<case|mod|group>_<timestamp>_.../` (`result.txt` + rerun commands in `fail_wave.txt`), oEDA `sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/` (`case_list.txt` = the selected cases, written first; `result.txt` closed by the pass-rate line, `fail_rerun.txt` for regressions; `-tag <t>`/`-nopostfix` fix the name like wsim).
 
 - A **block-level case** carries `+<MOD>_BLOCK_TEST` in its `VCS_MACRO_OPT` (any position); both flows then compile `tb_top/filelist/uvm_blk_<mod>.f` with the top `tb_top_<mod>.sv`. A **subsystem-level case** carries `+<SS>_SUBSYS_TEST` and selects `uvm_subsys_<ss>.f` with `tb_top_<ss>.sv` the same way (config `subsystems` entries; details: `verify/CLAUDE.md` "Subsystem-level flow").
 - `wsim_oeda` **shares one Verilator build** between cases with the same filelist, defines and wave/coverage flags (`sim/oeda_build/`) and **rebuilds by itself when a source changes** — a module regression usually compiles once or twice.
@@ -113,13 +113,15 @@ An oEDA pass is **necessary, never sufficient**: functional coverage, SVA and ga
 | Define a test | `json/case/<mod>.json` entry: regression flags, `UVM_TESTNAME`, `VCS_MACRO_OPT`, `VCS_PLUSARGS_OPT` — never edit generated list files |
 | Wire a DUT (block level) | DUT instance in `tb_top/tb_top/tb_top_<mod>.sv`, its ports bound to `dut_<port>` nets; the nets and their assigns to/from the interface in `intf/<mod>_if_conn.sv` (`_gpls.sv` for gate/post-layout) — `.claude/rules/uvm-architecture.md` "Interface connection" |
 | Code that VCS and Verilator read differently | Verilator form under `` `ifdef OPEN_EDA ``, the VCS form unchanged under `` `else `` — `.claude/rules/oeda-verilator.md` |
-| Compare the two flows | `/conv-report` |
+| See where every module stands | `python3 script/env_tools/progress.py --watch 60`, then open `sim/progress/index.html` (section 6, "Progress page") |
+| Debug a failed case | progress page → `Failing cases` or the module's case table: first error in its context, log, seed, rerun command, `Open at the error` (waveform) |
+| Compare the two flows | `/conv-report`; at a glance: `oEDA and VCS disagree` on the progress page |
 | Add / remove a module | via `/new-verification` (spec2json → json2env) — never by hand |
 | New design files arrived | rerun `/new-verification` → design-input step shows what changed |
 
 ## 6. The multi-agent flow
 
-The main Claude session is the **leader**: it plans, dispatches the agents and asks you; it does not write verification code (it edits the framework only when you ask and approve). Each agent handles one stage (one dev/debug instance per module).
+The main Claude session is the **leader**: it plans, dispatches the agents and asks you; it does not write verification code (it edits the framework only when you ask and approve). Each agent handles one stage. Modules run in parallel, with one editing dev/debug instance per module; more debug_agent instances may analyze failing cases of the same module without editing.
 
 ```mermaid
 flowchart LR
@@ -148,7 +150,34 @@ flowchart LR
 
 **VCS runs by agents** (canon: ops §3): debug_agent confirms an oEDA-passing case on VCS and reproduces a VCS-only failure with `-fsdb` on its own; everything bigger waits for your approval. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
 
-Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant. Process details: `docs/ops/multi_agent_ops.md`.
+Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `docs/ops/multi_agent_ops.md`.
+
+### Progress page
+
+```bash
+# from verify/, in a terminal of your own - it works with and without agents
+python3 script/env_tools/progress.py --watch 60     # refresh every 60 s; without --watch: one snapshot
+python3 script/env_tools/progress.py --check [<mod>]  # format and rule check of the feature / PROGRESS / debug files
+python3 script/env_tools/progress.py --demo -o <dir>  # the page with sample data
+```
+
+Open `sim/progress/index.html` in a browser that reaches `sim/` (the links to logs and reports need it). The page reloads itself when something changed and keeps your place.
+
+| Where | What it shows |
+|---|---|
+| Overview: state | pass rate per flow over **all** defined cases, the eight stages per module, alerts, decisions waiting for you |
+| Overview: failures | `Failing cases` of all modules grouped by first error, with one command that reruns the group; `Regression comparison` (new failures, fixed, still failing); `oEDA and VCS disagree` |
+| Overview: now | `Running now`: state of every selected case, progress and estimated remaining time; `Agents at work`: task, running call and latest checkpoint of each sub-agent |
+| Structure | env structure from the code, now and baseline, with the differences linked to their source lines |
+| Module page: plan | feature points against the latest results of their cases, sequences, tests, UVC files - sources open with the changes marked |
+| Module page: cases | filter, last ten results per flow with the failing seeds, log, rerun, waveform at the first error (GTKWave / Verdi) |
+| Module page: closure | bugs with the results of their cases, coverage holes and trend, covergroups below their goal with the uncovered bins (VCS), open gaps |
+
+- File and run facts are measured; feature status, gaps and bugs are what the agents or you wrote. A result marked `older than the code` needs a rerun before you rely on it.
+- It reads the invocation dirs still under `sim/`: deleted runs are gone from the history. It writes only under `sim/progress/`.
+- That directory holds log excerpts and copies of the verification sources, never RTL - mind this before you pass it on.
+
+How each number is counted: `progress.py -h`; the full description: `docs/ops/multi_agent_ops.md` §2 "Progress view".
 
 ## 7. Commands and skills
 
@@ -159,6 +188,8 @@ Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge
 | `/new-verification <req>` | start a verification effort (intake → pipeline) |
 | add-test-case *(ask Claude)* | scaffold test + sequence + JSON entry |
 | `/conv-report` | oEDA vs VCS convergence report |
+| `python3 script/env_tools/progress.py [--watch 60] [--text] [--check [<mod>]]` | progress of every module: page `sim/progress/index.html` + text summary; format check of the feature / PROGRESS / debug files (section 6) |
+| `python3 script/env_tools/cov_gaps.py -t <mod>` | holes of the newest `-covrpt` run: zero-hit DUT points, stuck bits |
 | `/doctor prompt-audit [docs/]` | check instruction files / docs for stale or conflicting text |
 | `python3 script/new_project/new_project.py status` | which project values are set, deferred, pending |
 | `python3 script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |
@@ -166,6 +197,8 @@ Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge
 | `python3 .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
 | `python3 script/env_tools/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
 | `python3 script/env_tools/envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]` | UVM env structure per level, extracted from the code `--guvc` generates for the config (scratch tree; `--tree <verify>` reads an existing one): overview, UVC internals, register path, DUT boundary; Graphviz dot by default (`ENVDIAG_DOT`), built-in SVG fallback; `config_view.py --env/--env-svg` use it |
+| `python3 script/env_tools/envdiag.py -c <cfg> --compare docs/structure/baseline [--scope <mod>]` | the real structure against the confirmed baseline (exit 2 = drift); the baseline itself: ops §2 |
+| `python3 script/env_tools/gen_uvc.py -n <name> -o <dir> [-t <bus_type>]` | single UVC; for an existing one it lists the files that differ and stops, `--yes` rewrites them (hand edits are lost) |
 
 ## 8. Rules of thumb
 
@@ -202,6 +235,8 @@ flowchart LR
 |---|---|
 | Which document holds what | `docs/ops/multi_agent_ops.md` §4 (doc map) |
 | Commands, generation, conventions | `CLAUDE.md` |
+| Progress of every module, right now | `sim/progress/index.html` (`progress.py --watch 60`) |
+| Feature list, PROGRESS and bug-log format | `docs/features/README.md`, `docs/memory/debug/_template.md` |
 | Current modules, open gaps, machine and tools | `docs/memory/arch_memory.md` (§0, §2, §3) |
 | Framework maintenance rules | `.claude/rules/maintenance.md` (R1–R9) |
 | Machine setup (oEDA toolchain, VCS/Verdi licenses and site environment) | `docs/ops/eda_setup.md` |
@@ -226,7 +261,10 @@ flowchart LR
 | `[path_guard] BLOCKED … design database` | doc mode: the agent must file an RTL ACCESS REQUEST; the leader asks you |
 | `[path_guard] BLOCKED … permission mode 'auto'` | switch to default mode (Shift+Tab) to approve source-of-truth edits, then re-dispatch |
 | oEDA compile fails after a regeneration | check `git diff` on assembly files; template escapes (`\\n`) in `gen_uvm_env.py` |
-| Edited a hook | run `python3 .claude/hooks/test_path_guard.py` before committing |
+| Edited a hook | run `python3 .claude/hooks/test_path_guard.py` and `python3 .claude/hooks/test_activity_log.py` before committing |
+| Progress page: `This data is … old: progress.py is not running` | start `python3 script/env_tools/progress.py --watch 60` from `verify/`; after a sync restart a running one |
+| Progress page: `total taken from the case JSON` under `Running now` | the deployed `wsim_oeda` is older than `case_list.txt`: `bash script/file_manage.sh` |
+| Progress page: no running call under `Agents at work`, or agents only estimated (`~`) | `.claude/settings.json` needs the `activity_log.py` entries PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart and SubagentStop; restart Claude Code after adding them |
 | `<file>.fw-new` after a sync | a framework change collided with a local edit: compare (`git diff --no-index <file> <file>.fw-new`), merge by hand, delete the `.fw-new` |
 | Project bootstrapped before sync existed | ask Claude to follow the *Sync mode* section of `<framework-repo>/verify/.claude/skills/new-project/SKILL.md` (the project's own copy has none until the first sync) |
 | `bootstrap: the framework audit failed` | in the source repo run `python3 script/new_project/new_project.py audit` and fix each FAIL (classify the file in `manifest.txt`, reword a module name, add a doc-map row, register the value in `vars.json`) |

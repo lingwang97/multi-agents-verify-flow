@@ -78,6 +78,8 @@ import ops_watch     # noqa: E402  (process list)
 import agent_log     # noqa: E402  (the sub-agents and what they do)
 import case_history  # noqa: E402  (results of the cases over time)
 import run_state     # noqa: E402  (states and remaining time of unfinished runs)
+import struct_links  # noqa: E402  (source lines of the structure entries)
+import urg_groups    # noqa: E402  (covergroups of a urg report)
 import src_view      # noqa: E402  (source pages with the changes marked)
 import wave_cfg      # noqa: E402  (viewer files that open a waveform at the error)
 
@@ -900,7 +902,13 @@ def urg_dashboard(inv_dir, name, target):
     if not hits:
         return None
     best = max(hits, key=mtime)
-    lines = read(best).splitlines()
+    out = urg_scores(best)
+    return (out, os.path.dirname(best)) if out else None
+
+
+def urg_scores(path):
+    """{'score': 81, 'line': 92, 'group': 40, ...} of the total line of a dashboard.txt"""
+    lines = read(path).splitlines()
     for i, line in enumerate(lines):
         if 'Total Coverage Summary' in line:
             rows = [l.split() for l in lines[i + 1:i + 4] if l.strip()]
@@ -911,8 +919,57 @@ def urg_dashboard(inv_dir, name, target):
                         out[k.lower()] = int(round(float(v)))
                     except ValueError:
                         pass
-                return (out, os.path.dirname(best)) if out else None
-    return None
+                return out
+    return {}
+
+
+def urg_trend(invs, name):
+    """Line and functional coverage of the finished VCS -cm runs of a module, oldest first: {'line': [[when, %], ...], 'group': ...}"""
+    out = {'line': [], 'group': []}
+    for inv in [i for i in invs if i['flow'] == 'VCS' and i['state'] == 'finished'][-40:]:
+        d = urg_scores(os.path.join(inv['dir'], 'cov_%s' % name, 'urgReport', 'dashboard.txt'))
+        for k in out:
+            if k in d:
+                out[k].append([stamp(inv['end']), d[k]])
+    return {k: v[-12:] for k, v in out.items()}
+
+
+def open_groups(report, name, whole, cache, used):
+    """Covergroups of a urg report below their goal, lowest first, and how many reach it. whole: the report covers the system, not only the module"""
+    paths = urg_groups.files(report)
+    if not paths:
+        return [], 0
+    key = 'g1|%s|%d|%d' % (rel(report), int(max(mtime(p) for p in paths)), sum(os.path.getsize(p) for p in paths))
+    if key not in cache:
+        cache[key] = urg_groups.load(report)
+    used[key] = 1
+    mine = [g for g in cache[key] if not whole or re.search(r'(^|::)%s_' % re.escape(name), g['name'])]
+    low = sorted((g for g in mine if g['score'] < g['goal']), key=lambda g: g['score'])
+    return low[:12], len(mine) - len(low)
+
+
+def group_source(group, pages, texts):
+    """[page, line] of `covergroup <x>` of <package>::<class>::<x> in the sources of the module"""
+    parts = re.sub(r'#\(.*?\)|\{.*', '', group).split('::')
+    for q, text in sorted(texts.items()):
+        m = re.search(r'\bcovergroup\s+%s\b' % re.escape(parts[-1].strip()), text)
+        if m and (len(parts) < 3 or re.search(r'\bclass\s+%s\b' % re.escape(parts[-2]), text)):
+            return [page_path(pages[q]), text.count('\n', 0, m.start()) + 1]
+    return []
+
+
+def struct_sources(envs, units, pages):
+    """Source line of every structure entry: envs['src'] = {module or level: {entry: [page, line]}}"""
+    envs['src'] = {}
+    for n, c in envs['by'].items():
+        entries = [x for k in PARTS for x in c[k]]
+        if not entries:
+            continue
+        u = next((u for u in units if u['name'] == n), None)
+        roots = ['uvc/%s/' % m for m in (u.get('members') or [n])] if u else ['uvc/']
+        src = struct_links.Sources({q: read(os.path.join(VERIFY, *q.split('/'))) for q in pages if q.startswith(tuple(roots) + ('env/', 'test/'))})
+        hits = {x: struct_links.locate(x, src, n) for x in entries}
+        envs['src'][n] = {x: [page_path(pages[h[0]]), h[1]] for x, h in hits.items() if h}
 
 
 def lint(name):
@@ -1167,11 +1224,15 @@ def collect(active_min=15):
             cov['nholes'] = c['nholes'] + c['nstuck']
             cov['src'] = rel(inv['dir'])
         cov['vcs'], cov['vcs_src'] = None, '-'
+        cov['vcs_trend'], cov['groups'], cov['groups_full'] = urg_trend(mine, name), [], 0
         for inv in reversed([i for i in mine if i['flow'] == 'VCS']):
             u_cov = urg_dashboard(inv['dir'], name, inv['target'])
             if u_cov:
                 cov['vcs'], cov['vcs_src'] = u_cov[0], rel(inv['dir'])
                 cov['vcs_html'] = [[t, rel(os.path.join(u_cov[1], f + '.html'))] for t, f in URG_PAGES if os.path.isfile(os.path.join(u_cov[1], f + '.html'))]
+                cov['groups'], cov['groups_full'] = open_groups(u_cov[1], name, os.sep + 'cov_top' + os.sep in u_cov[1], cache, used)
+                texts = {q: read(os.path.join(VERIFY, *q.split('/'))) for q in pages if q.startswith(tuple('uvc/%s/' % x for x in u.get('members') or [name]) + ('env/',))} if cov['groups'] else {}
+                cov['groups'] = [dict(g, at=group_source(g['name'], pages, texts)) for g in cov['groups']]
                 break
 
         # ---- self-reported: gaps, blockers, bugs, events
@@ -1191,7 +1252,8 @@ def collect(active_min=15):
         for n, b in enumerate(parse_memory(dbgm), 1):
             fix, bst = b['f'].get('fix', ''), b['f'].get('status', '').lower()
             is_open = bst.startswith('open') or (not bst.startswith('fixed') and (not fix or re.match(r'^(open|pending|tbd|todo|none|-|\?|<)', fix, re.I)))
-            bugs.append({'id': 'B%d' % n, 'state': 'open' if is_open else 'fixed', 'title': b['title'], 'cause': b['f'].get('root cause', '-') or '-', 'date': b['date']})
+            bugs.append({'id': 'B%d' % n, 'state': 'open' if is_open else 'fixed', 'title': b['title'], 'cause': b['f'].get('root cause', '-') or '-', 'date': b['date'], 'cases': b['f'].get('cases', '-') or '-',
+                         'days': max(0, int((now - parse_date(b['date'])) // 86400)) if is_open and parse_date(b['date']) else None})
         bugs.reverse()
         ev = [(d, 'dev', t) for d, t in checkpoints(prog_path)] + [(d, 'debug', t) for d, t in checkpoints(dbgm)]
         ev += [(x['date'], 'dev', x['title']) for x in parse_memory(devm)] + [(x['date'], 'debug', 'bug: ' + x['title']) for x in parse_memory(dbgm)]
@@ -1340,6 +1402,7 @@ def collect(active_min=15):
             ft.append(stamp(h['t']))
             fv.append(pct(sum(v[0] for v in h['m'].values()), tot))
     envs = env_structure([u['name'] for u in units], now)
+    struct_sources(envs, units, pages)
     if envs['error']:
         alerts.append({'level': 'warning', 'mod': 'structure', 'text': ['the structure check failed, the Structure page is older: %s', envs['error']]})
     for x in envs['notes']:
@@ -1357,7 +1420,7 @@ def collect(active_min=15):
     rows_of = {x['name']: x for m in modules for x in m['cases']}
     for x in rows_of.values():
         x['differs'] = case_history.disagree(x)
-        x['points'] = []
+        x['points'], x['bugs'] = [], []
     for m in modules:
         weak = {'serious': [], 'warning': []}
         for f in m['feature_list']:
@@ -1370,6 +1433,14 @@ def collect(active_min=15):
         for level, text in (('serious', 'done, but a case that checks it fails: %s'), ('warning', 'done, but a case that checks it has no result or does not exist: %s')):
             if weak[level]:
                 alerts.append({'level': level, 'mod': m['name'], 'text': ['%d feature point(s) ' + text, len(weak[level]), ', '.join(weak[level][:8])], 'sec': 'feat'})
+        for b in m['bugs']:
+            b['known'], b['unknown'] = case_history.named_cases(b['cases'], m['name'], rows_of)
+            got = [rows_of[c][k] for c in b['known'] for k in ('oeda', 'vcs') if rows_of[c][k] != '-']
+            old = any(i.get('stale') for c in b['known'] for i in rows_of[c]['info'].values())
+            b['note'] = 'its cases pass now: close it?' if b['state'] == 'open' and got and set(got) == {'pass'} and not old else \
+                'a case of it fails' if b['state'] == 'fixed' and any(case_history.kind(s) == 'fail' for s in got) else ''
+            for c in b['known'] if b['state'] == 'open' else []:
+                rows_of[c]['bugs'].append(b['id'] if case_mod.get(c) == m['name'] else m['name'] + ' ' + b['id'])
         m['weak'] = len(weak['serious']) + len(weak['warning'])
     compared = case_history.compare(invs, set(u['name'] for u in units), case_mod)
     for x in compared:
@@ -2037,13 +2108,20 @@ def short_fact(x):
     return e(re.sub(r'\b\w+_env_h\.(?:\w+_agent_h\.)?', '', re.sub(r'^(?:uvc \w+|\w+): ', '', x)))
 
 
-def diff_lists(c):
+def fact_line(x, text, src, outdir):
+    """One structure entry, linked to its source line when that was found"""
+    at = (src or {}).get(x)
+    code = '<code title="%s">%s</code>' % (e(x), text)
+    return '<li>%s</li>' % ('<a href="%s" target="_blank" rel="noopener">%s</a>' % (e(href('%s#L%d' % tuple(at), outdir)), code) if at else code)
+
+
+def diff_lists(c, src, outdir):
     return ''.join('<details%s><summary>%s <span class="mute">%d</span></summary><ul class="plain facts">%s</ul></details>'
-                   % (' open' if k in ('gone', 'unplanned') else '', e(l), len(c[k]), ''.join('<li><code title="%s">%s</code></li>' % (e(x), short_fact(x)) for x in c[k]))
+                   % (' open' if k in ('gone', 'unplanned') else '', e(l), len(c[k]), ''.join(fact_line(x, short_fact(x), src, outdir) for x in c[k]))
                    for k, l in PART if c[k]) or '<p class="mute">no difference and no open item</p>'
 
 
-def structure_view(d, pics):
+def structure_view(d, pics, outdir):
     st = d['structure']
     if not any(k.startswith('cur/') for k in pics):
         why = st['error'] or ('no picture: Graphviz dot is not installed (PATH or ENVDIAG_DOT)' if st['read'] != '-' else 'no environment generated yet')
@@ -2069,9 +2147,9 @@ def structure_view(d, pics):
     out.append(card('UVM environment by level', viewer('s', [('l', [(k, label(k)) for k in lv]), ('p', [('', 'Components and data'), ('_ctrl', 'Stimulus, config, registers')]), ('v', ver)],
                                                        {'l': 'system' if 'system' in lv else lv[0], 'p': '', 'v': 'cur'}), 'extracted from the code by envdiag.py; green + as planned, red ! unplanned'))
     if st['state'] != 'na':
-        allc = {k: [('%s: ' % n if k in ('missing', 'manual') else '') + x for n, c in sorted(st['by'].items()) for x in c[k]] for k, _ in PART}
+        allc = {k: [(n, x) for n, c in sorted(st['by'].items()) for x in c[k]] for k, _ in PART}
         lists = ''.join('<details%s><summary>%s <span class="mute">%d</span></summary><ul class="plain facts">%s</ul></details>'
-                        % (' open' if k in ('gone', 'unplanned') else '', e(l), len(allc[k]), ''.join('<li><code>%s</code></li>' % e(x) for x in allc[k]))
+                        % (' open' if k in ('gone', 'unplanned') else '', e(l), len(allc[k]), ''.join(fact_line(x, e(('%s: ' % n if k in ('missing', 'manual') else '') + x), (st.get('src') or {}).get(n), outdir) for n, x in allc[k]))
                         for k, l in PART if allc[k])
         out.append('<div class="two">%s%s</div>' % (
             card('Against the baseline', table(['Module / level', 'State', 'Gone', 'Unplanned', 'Planned, missing', 'To confirm', 'As planned'], rows, 'nums')),
@@ -2079,7 +2157,7 @@ def structure_view(d, pics):
     return ''.join(out)
 
 
-def module_structure(m, d, pics):
+def module_structure(m, d, pics, outdir):
     """The structure card of one module page."""
     st, n = d.get('structure') or {}, m['name']
     c = st.get('by', {}).get(n)
@@ -2090,7 +2168,7 @@ def module_structure(m, d, pics):
     ver = [('cur', 'Now'), ('base', 'Baseline')] if st['baseline'] else [('cur', 'Now')]
     body = '<div class="srow">%s%s</div>' % (chip(*sstate(c)), counts(c)) if st['state'] != 'na' else ''
     body += viewer('m-' + n, [('l', kinds), ('v', ver)], {'l': kinds[0][0] if kinds else '', 'p': '', 'v': 'cur'})
-    return card('Structure', body + (diff_lists(c) if st['state'] != 'na' else ''), 'extracted from the code - read %s' % st['read'], 's-%s-struct' % n)
+    return card('Structure', body + (diff_lists(c, (st.get('src') or {}).get(n), outdir) if st['state'] != 'na' else ''), 'extracted from the code - read %s; an entry opens its source line' % st['read'], 's-%s-struct' % n)
 
 
 def href(path, outdir):
@@ -2148,7 +2226,7 @@ def hist_block(mod, x, outdir):
 def point_cases(f, rows, mod):
     """Cases column of a feature point: the text as written, the cases it stands for with their latest results"""
     if not f.get('known') and not f.get('unknown'):
-        return e(f['cases'])
+        return e(f.get('cases', '-'))
     mark = lambda s: '<i class="hm %s">%s</i>' % (('none', '\u2013') if s == '-' else {'pass': ('pass', '\u2713'), 'env': ('env', '?')}.get(case_history.kind(s), ('fail', '\u2715')))
     out = ['<span class="sim">%s <span class="sub inl nw">oEDA %s VCS %s</span></span>' % (jump(rows[c][0], 'tests', e(c), c), mark(rows[c][1]['oeda']), mark(rows[c][1]['vcs'])) for c in f['known'][:8]]
     out += ['<span class="sub">+ %d more</span>' % (len(f['known']) - 8)] if len(f['known']) > 8 else []
@@ -2235,6 +2313,22 @@ def run_block(mod, case, info, outdir):
         e(' - '.join(facts)), links, pre, cmds)
 
 
+def groups_block(c, outdir):
+    """Covergroups below their goal in the newest VCS report, with their uncovered bins"""
+    if not c.get('groups') and not c.get('groups_full'):
+        return ''
+    def points(g):
+        low = sorted((p for p in g['points'] if p['missing']), key=lambda p: p['pct'])
+        return ''.join('<span class="sim"><code>%s</code> <span class="sub inl">%s</span>%s</span>' % (
+            e(p['name']), e('%s, %d of %d bins missing' % ('cross' if p['cross'] else 'coverpoint', p['missing'], p['bins'])),
+            '<span class="sub"><code>%s</code>%s</span>' % (e(', '.join(p['holes'])), ' ...' if p['missing'] > p['named'] else '') if p['holes'] else '') for p in low[:6]) + (
+                '<span class="sub">+ %d more</span>' % (len(low) - 6) if len(low) > 6 else '') or '<span class="mute">see the report</span>'
+    rows = [[file_link('%s#L%d' % tuple(g['at']), g['name'].split('::', 1)[-1], outdir) if g.get('at') else '<code>%s</code>' % e(g['name']),
+             '%s<span class="sub">goal %g%%</span>' % (meter(int(g['score'])), g['goal']), points(g)] for g in c.get('groups') or []]
+    return '<h4>Covergroups below their goal (VCS)</h4>' + (table(['Covergroup', 'Score', 'Not covered'], rows) if rows else '<p class="mute">none</p>') + (
+        '<p class="sub">%d covergroup(s) reach the goal</p>' % c['groups_full'] if c.get('groups_full') else '')
+
+
 def detail(m, d, pics, outdir):
     a, c = m['agent'], m['coverage']
 
@@ -2242,15 +2336,16 @@ def detail(m, d, pics, outdir):
         return 's-%s-%s' % (m['name'], k)
     tags = [case_tags(x) for x in m['cases']]
     cmp_rows = compared_rows(d, m['name'], outdir)
+    all_rows = {x['name']: (y['name'], x) for y in d['modules'] for x in y['cases']}
     out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s%s<p>%s <span class="sub inl">%s</span></p>%s</div>'
            % (e(m['name']), e(m['level']), agent_chip(a), '<p>task: %s</p>' % e(a['task']) if a.get('task') else '', e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])), also_line(a))]
     out.append(card('Stage pipeline', stepper(m['stages'], m['name'], big=True)))
-    out.append(module_structure(m, d, pics))
+    out.append(module_structure(m, d, pics, outdir))
     fmap = {'done': 'done', 'partial': 'warning', 'in-dev': 'active'}
     out.append(card('Feature points', featbar(m['features'], legend=True) + table(
         ['ID', 'Feature point', 'Method', 'Status', 'Cases', 'Evidence / what is missing'],
         [[e(f['id']), e(f['desc']), e(f['method']), chip(fmap.get(f['status'], 'pending'), f['status']) + ''.join('<span class="sub%s">%s</span>' % ('' if lv == 'note' else ' warn', e(t)) for lv, t in f.get('against') or []),
-          point_cases(f, {x['name']: (y['name'], x) for y in d['modules'] for x in y['cases']} if f.get('known') else {}, m['name']), e(f['evidence'])]
+          point_cases(f, all_rows if f.get('known') else {}, m['name']), e(f['evidence'])]
          for f in m['feature_list']]), 'status and evidence are self-reported, case results measured; partial is never counted as verified', sec('feat')))
     rm = m['ref_model']
     cstate = {'pending': 'untouched', 'active': 'being edited', 'done': 'changed', 'na': 'unknown'}
@@ -2270,7 +2365,7 @@ def detail(m, d, pics, outdir):
         command_row('Rerun failed, %s (%d)' % (fl, len(bad)), rerun_all(bad), True) for fl, bad in ((fl, [x['info'][fl] for x in m['cases'] if x['info'].get(fl, {}).get('result', 'pass') != 'pass'])
                                                                                                  for fl in ('oEDA', 'VCS')) if bad) + table(
         ['Case', 'Sequence body', 'oEDA', 'VCS', 'Last results', 'First error, log and waveform of the last run'],
-        [['<code>%s</code>%s' % (e(x['name']), '<span class="sub">%s</span>' % e(', '.join(x['points'][:8])) if x.get('points') else ''),
+        [['<code>%s</code>%s' % (e(x['name']), '<span class="sub">%s</span>' % e(', '.join(x['points'][:8])) if x.get('points') else '') + ('<span class="sub">open bug %s</span>' % e(', '.join(x['bugs'])) if x.get('bugs') else ''),
           seq_cell(x, outdir),
           result_cell(x['oeda'], x['info'].get('oEDA'), outdir), result_cell(x['vcs'], x['info'].get('VCS'), outdir),
           strip(x, outdir), ''.join(run_block(m['name'], x['name'], x['info'][k], outdir) for k in ('oEDA', 'VCS') if k in x['info']) + hist_block(m['name'], x, outdir)]
@@ -2284,8 +2379,12 @@ def detail(m, d, pics, outdir):
               % (e(r['dir']), ''.join('<span class="%s" style="flex:%d"></span>' % (k, n) for k, n in
                                       (('p', r['pass']), ('x', r['fail']), ('r', r['total'] - r['pass'] - r['fail'])) if n > 0),
                  e('%d pass / %d fail / %d' % (r['pass'], r['fail'], r['total']))), '%d' % r['min']] for r in m['runs']]), 'click a target to open its result list', sec('runs')),
-        card('Bugs (debug log)', table(['ID', 'Date', 'State', 'Symptom', 'Root cause'],
-                                       [[e(b['id']), '<span class="nw">%s</span>' % e(b['date']), chip(b['state']), e(b['title']), e(b['cause'])] for b in m['bugs']]), 'self-reported', sec('bugs'))))
+        card('Bugs (debug log)', table(['ID', 'Date', 'State', 'Symptom', 'Cases'],
+                                       [[e(b['id']), '<span class="nw">%s</span>' % e(b['date']),
+                                         chip(b['state']) + ('<span class="sub nw">for %s</span>' % e('%d day%s' % (b['days'], '' if b['days'] == 1 else 's') if b['days'] else 'less than a day') if b.get('days') is not None else '') +
+                                         ('<span class="sub warn">%s</span>' % e(b['note']) if b.get('note') else ''),
+                                         e(b['title']) + ('<span class="sub">cause: %s</span>' % e(b['cause']) if b['cause'] != '-' else ''), point_cases(b, all_rows if b.get('known') else {}, m['name'])] for b in m['bugs']]),
+             'self-reported, case results measured', sec('bugs'))))
     if cmp_rows:
         out.append(card('Regression comparison', table(CMP_HEAD, cmp_rows), 'the last finished regression against the one before; only the cases of this module are named', sec('cmp')))
     cov = '<dl class="kv"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>' % (
@@ -2298,10 +2397,14 @@ def detail(m, d, pics, outdir):
             ''.join(file_link(p, t, outdir) for t, p in c.get('vcs_html') or []) or '<span class="mute">text report only</span>', file_link(c['vcs_src'], c['vcs_src'], outdir))
     if len(c['trend']) > 1:
         cov += linechart(c['trend_t'], 'line cov', c['trend'], 'line coverage per run')
+    for k, t in (('line', 'VCS line'), ('group', 'VCS functional')):
+        v = (c.get('vcs_trend') or {}).get(k) or []
+        if len(v) > 1:
+            cov += '<h4>%s coverage per -cm regression</h4>' % t + linechart([x[0] for x in v], t, [x[1] for x in v], t + ' coverage per -cm regression')
     out.append('<div class="two">%s%s</div>' % (
         card('Coverage', cov, 'newest oEDA -covrpt run, DUT sources only', sec('cov')),
-        card('Coverage holes', table(['Where', 'Kind', 'Not hit'], [['<code>%s</code>' % e(h[0]), e(M(h[1])), e(M(h[2]))] for h in c['holes']]) +
-             ('<p class="sub">%s</p>' % e('%d holes in total - full list: cov_gaps.py -t %s' % (c['nholes'], m['name'])) if c['nholes'] else ''), 'first entries', sec('holes'))))
+        card('Coverage holes', table(['Where', 'Kind', 'Not hit'], [['<code>%s</code>' % e(h[0]), e(M(h[1])), e(M(h[2]))] for h in c['holes']]) * bool(c['holes'] or not c.get('groups')) +
+             ('<p class="sub">%s</p>' % e('%d holes in total - full list: cov_gaps.py -t %s' % (c['nholes'], m['name'])) if c['nholes'] else '') + groups_block(c, outdir), 'first entries', sec('holes'))))
     out.append('<div class="two">%s%s</div>' % (
         card('Open gaps', ('<ul class="plain">%s</ul>' % ''.join('<li>%s</li>' % e(g) for g in m['gaps'])) if m['gaps'] else '<p class="mute">%s</p>' % 'none recorded',
              'self-reported, from PROGRESS.md', sec('gaps')),
@@ -2505,7 +2608,7 @@ def page(d, outdir):
         k, k, ' title="%s"' % e(flags[k][1]) if flags.get(k) else '', e(l), '<i class="dot %s">%s</i>' % (flags[k][0], {'red': '\u25cf', 'yellow': '\u25b2'}[flags[k][0]]) if flags.get(k) else '') for k, l in tabs) + (
         '<input id="find" type="search" placeholder="find module" aria-label="show the tabs whose name contains this" title="show the tabs whose name contains this; Enter opens the first one">' if len(d['modules']) > 4 else '')
     views = '<div class="view" id="v-overview">%s</div>' % overview(d, outdir) + \
-        ('<div class="view" id="v-structure">%s</div>' % structure_view(d, pics) if d.get('structure') else '') + \
+        ('<div class="view" id="v-structure">%s</div>' % structure_view(d, pics, outdir) if d.get('structure') else '') + \
         ''.join('<div class="view" id="v-%s">%s</div>' % (m['name'], detail(m, d, pics, outdir)) for m in d['modules'])
     note = '<p class="demo">%s</p>' % 'Sample data - this page shows the layout only; no value comes from a real run.' if d.get('demo') else ''
     return ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
