@@ -39,6 +39,8 @@ env_tools/ - keep the files together: they import and call each other
                       used by progress.py
     src_view.py       source pages with the changes marked (against the generated file and the
                       last commit); used by progress.py
+    run_state.py      state and remaining time of every run of an unfinished wsim / wsim_oeda
+                      invocation; used by progress.py
 
 sflow/
     wsim              VCS flow                          (deployed to sim/)

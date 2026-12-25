@@ -517,6 +517,16 @@ Q_CASE=(); Q_ITER=(); Q_SEED=(); Q_DIR=(); Q_SIMV=(); Q_TEST=(); Q_ARGS=()
 [ -d "$INV_DIR" ] && rm -rf "$INV_DIR"
 mkdir -p "$INV_DIR" || die "cannot create invocation dir $INV_DIR"
 : > "$INV_DIR/result.txt"
+# what this invocation is going to run ("<case> <runs>" per line): progress.py shows the cases not started yet
+{
+    echo "# jobs=$OPTS_JOBS wave=$OPTS_DUMPWAVE cov=$OPTS_COVRPT"
+    for line in "${CASE_LINES[@]}"; do
+        [[ "$line" =~ ^testname=([^ ]+) ]] || continue
+        listed="${BASH_REMATCH[1]}"; iters=1
+        [[ -z "$OPTS_SEED_VALUE" && "$line" =~ \ iter=([1-9][0-9]*)\  ]] && iters="${BASH_REMATCH[1]}"
+        echo "$listed $iters"
+    done
+} > "$INV_DIR/case_list.txt"
 
 for line in "${CASE_LINES[@]}"; do
     parse_case_line "$line"
