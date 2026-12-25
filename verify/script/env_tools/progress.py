@@ -76,6 +76,7 @@ sys.path.insert(0, HERE)
 import cov_gaps      # noqa: E402  (coverage.dat parser, DUT/TB source filter)
 import ops_watch     # noqa: E402  (process list)
 import agent_log     # noqa: E402  (the sub-agents and what they do)
+import case_history  # noqa: E402  (results of the cases over time)
 import run_state     # noqa: E402  (states and remaining time of unfinished runs)
 import src_view      # noqa: E402  (source pages with the changes marked)
 import wave_cfg      # noqa: E402  (viewer files that open a waveform at the error)
@@ -203,6 +204,11 @@ def clean(cell):
     return re.sub(r'[`*]', '', cell).strip()
 
 
+def case_cell(cell):
+    """Cases column: a * is a wildcard there unless it is markdown (**bold**, *italic*)"""
+    return re.sub(r'(?<![\w*])(\*{1,2})([^\s*][^*]*?)\1(?![\w*])', r'\2', cell.replace('`', '')).strip() or '-'
+
+
 def md_tables(text):
     """every markdown table as (header cells lower-case, rows of cells)"""
     out, cur = [], None
@@ -297,7 +303,7 @@ def parse_features(name):
                 key = 'in-dev'
             extra = raw[len(key):].strip(' -:;,') if key else raw
             ev = g(cev)
-            feats.append({'id': g(cid), 'desc': g(cdesc), 'method': g(cmeth), 'status': key or 'other', 'cases': g(ccase),
+            feats.append({'id': g(cid), 'desc': g(cdesc), 'method': g(cmeth), 'status': key or 'other', 'cases': case_cell(r[ccase]) if ccase is not None and ccase < len(r) else '-',
                           'evidence': ' - '.join(x for x in (extra, ev if ev != '-' else '') if x) or '-',
                           'raw': raw, 'missing': extra if key else '', 'ev': ev})
     if not feats:        # no table: list items carrying a status word
@@ -925,7 +931,11 @@ def lint(name):
             if col(feats['cols'], want) is None:
                 out.append('%s: column "%s" is missing' % (fn, want))
     gaps = section_items(prog, r'open gaps?')
+    every = [c for u in load_config()[1] for c, _, _ in load_cases(u['name'])]
     for f in feats['list']:
+        unknown = case_history.named_cases(f['cases'], name, every)[1] if f['status'] in ('done', 'partial') else []
+        if unknown:
+            out.append('%s: %s names a case that json/case/ does not have: %s' % (fn, f['id'], ', '.join(unknown[:4])))
         if f['status'] == 'other':
             out.append('%s: %s has the status "%s" - it must start with proposed, confirmed, in-dev, partial or done' % (fn, f['id'], f.get('raw', '?')))
         elif f['status'] == 'done' and f.get('ev', '-') in ('-', ''):
@@ -1022,6 +1032,7 @@ def collect(active_min=15):
     for inv in invs:
         times.learn(inv, which, case_mod)
     times.save(set(os.path.basename(i['dir']) for i in invs), write_atomic)
+    seed_cache = {}
     selected = {(c, u['name']): it for u in units for c, _, it in cases[u['name']]}
 
     def durations(target, flow):
@@ -1059,10 +1070,13 @@ def collect(active_min=15):
                 row['streak'] = 0 if worst == 'pass' else row['streak'] + 1
                 row.setdefault('last', {})[inv['flow']] = (inv, worst)
             row['info'] = {}
+            src = newest_code(u, [code['seq'][c][0] for c in seqs] + ([code['test'][test][0]] if test in code['test'] else []))
+            row['hist'], row['unstable'] = case_history.history(case, mine, src[0], seed_cache)
+            for h in [x for v in row['hist'].values() for x in v]:
+                h['t'], h['dir'] = stamp(h['t']), rel(h['dir'])
             for inv, worst in sorted(row.pop('last', {}).values(), key=lambda x: -x[0]['end']):
                 info = run_info(inv, case, worst, case_mod)
                 info['open'] = wave_command(info)
-                src = newest_code(u, [code['seq'][c][0] for c in seqs] + ([code['test'][test][0]] if test in code['test'] else []))
                 info['at'] = source_at(info['err'], pages, names)
                 info['stale'] = rel(src[1]) if src[0] > (inv['start'] or inv['end']) else ''
                 view = view_file(info, u.get('members') or [name])
@@ -1090,10 +1104,12 @@ def collect(active_min=15):
         for inv in reversed(mine[-12:]):
             st = [s for c, s in inv['runs'] if case_mod.get(c) == name]
             dur = inv['end'] - inv['start'] if inv['start'] and inv['end'] > inv['start'] else 0
-            expect = sum(it for _, _, it in my_cases) if inv['target'] == name else len(st)
-            if inv['plan']:
-                once = run_state.one_run(inv, inv['plan'], which)
-                expect = sum(1 if once else it for c, it in inv['plan'].items() if case_mod.get(c) == name)
+            plan = inv['plan'] or run_state.plan_of(inv['dir'], inv['flow'] == 'oEDA')[0]
+            if plan:
+                once = run_state.one_run(inv, plan, which)
+                expect = sum(1 if once else it for c, it in plan.items() if case_mod.get(c) == name)
+            else:                                   # an older wsim_oeda leaves no list
+                expect = sum(it for _, _, it in my_cases) if inv['target'] == name and inv['state'] != 'finished' else len(st)
             expect = max(expect, len([s for s in inv['simdirs'] if case_mod.get(sim_case(s, case_mod)) == name]))
             runs.append({'when': stamp(inv['start'] or inv['end']), 'flow': inv['flow'], 'target': inv['target'], 'state': inv['state'],
                          'pass': st.count('PASS'), 'fail': len(st) - st.count('PASS'), 'total': max(expect, len(st)),
@@ -1337,6 +1353,32 @@ def collect(active_min=15):
     if envs['pending']:
         needs.append({'mod': 'structure', 'kind': 'Structure check', 'text': ['checkpoint "%s" waits for a decision', envs['pending']],
                       'wait': age_txt(now - (parse_date(envs['pending']) or now)), 'where': 'verify/docs/structure/CHANGELOG.md'})
+    # ---- results over time: needs the rows of every module (a point may name a case of its subsystem)
+    rows_of = {x['name']: x for m in modules for x in m['cases']}
+    for x in rows_of.values():
+        x['differs'] = case_history.disagree(x)
+        x['points'] = []
+    for m in modules:
+        weak = {'serious': [], 'warning': []}
+        for f in m['feature_list']:
+            f['known'], f['unknown'], f['against'] = case_history.check_point(f, m['name'], rows_of)
+            for c in f['known']:
+                rows_of[c]['points'].append(f['id'] if case_mod.get(c) == m['name'] else m['name'] + ' ' + f['id'])
+            level = next((lv for lv in ('serious', 'warning') if any(a[0] == lv for a in f['against'])), None)
+            if level:
+                weak[level].append(f['id'])
+        for level, text in (('serious', 'done, but a case that checks it fails: %s'), ('warning', 'done, but a case that checks it has no result or does not exist: %s')):
+            if weak[level]:
+                alerts.append({'level': level, 'mod': m['name'], 'text': ['%d feature point(s) ' + text, len(weak[level]), ', '.join(weak[level][:8])], 'sec': 'feat'})
+        m['weak'] = len(weak['serious']) + len(weak['warning'])
+    compared = case_history.compare(invs, set(u['name'] for u in units), case_mod)
+    for x in compared:
+        x['t'], x['dirs'] = [stamp(t) for t in x['t']], [rel(p) for p in x['dirs']]
+        x['open'] = [c for c in x['broke'] if rows_of[c]['oeda' if x['flow'] == 'oEDA' else 'vcs'] != 'pass']      # not fixed by a later run
+        for mod in sorted(set(case_mod[c] for c in x['open'])):
+            cs = [c for c in x['open'] if case_mod[c] == mod]
+            alerts.append({'level': 'serious', 'mod': mod, 'text': ['%d case(s) passed in the %s regression %s before the last one and fail now: %s', len(cs), x['flow'], x['target'], ', '.join(cs[:4])],
+                           'sec': 'cmp'})
     for m in modules:
         m['flag'] = module_flag(m, alerts, needs)
     return {'project': project, 'generated': stamp(now, '%Y-%m-%d %H:%M:%S'), 'demo': False, 'refresh_s': 60,
@@ -1344,7 +1386,7 @@ def collect(active_min=15):
             'trend': {'t': tt[-12:], 'oeda': tv[-12:], 'ft': ft[-12:], 'feat': fv[-12:]},
             'hook': hook, 't': int(now), 'agents': working if hook else
             [{'type': m['agent']['type'], 'mod': m['name'], 'activity': m['agent']['activity'], 'age_min': m['agent']['age_min'], 'since': m['agent']['since']}
-             for m in modules if m['agent']['state'] == 'running' and not m['agent'].get('label')], 'ended': over[:10], 'modules': modules}
+             for m in modules if m['agent']['state'] == 'running' and not m['agent'].get('label')], 'ended': over[:10], 'compared': compared, 'modules': modules}
 
 
 # ------------------------------------------------------------------ sample data (layout reference)
@@ -1922,7 +1964,7 @@ def overview(d, outdir):
         return ('%d%%' % pct(p['pass'], p['total'])) if p['run'] else ('not run' if p['total'] else '-')
     tiles = [('Agents active', ('' if d.get('hook') else '~') + str(len(ag)),
               '%d waiting for you' % sum(1 for m in ms if m['agent']['state'] == 'waiting') + ('' if d.get('hook') else ' - estimated from file times'), 'c-agents'),
-             ('Feature points verified', '%d / %d' % (f['done'], sum(f.values())), '%d partial are not counted' % f['partial'], 'c-modules'),
+             ('Feature points verified', '%d / %d' % (f['done'], sum(f.values())), '%d partial are not counted' % f['partial'] + (' - %d done without passing cases' % sum(m.get('weak', 0) for m in ms) if any(m.get('weak') for m in ms) else ''), 'c-modules'),
              ('oEDA pass rate', rate(op), ' - '.join(['%d / %d cases, latest run each' % (op['pass'], op['total'])] + pass_notes(op)), 'c-modules'),
              ('VCS pass rate', rate(vp), ' - '.join(['sign-off flow, %d / %d cases' % (vp['pass'], vp['total'])] + (pass_notes(vp) if vp['run'] else [])), 'c-modules'),
              ('Simulations running', str(sims), 'in %d wsim / wsim_oeda command%s%s' % (len(live), '' if len(live) == 1 else 's', ' - building or between runs' if live and not sims else ''), 'c-running')]
@@ -1953,6 +1995,8 @@ def overview(d, outdir):
          ('<span class="sub">+ %d more</span>' % (len(g['cases']) - 8) if len(g['cases']) > 8 else ''),
          file_link('%s#L%d' % tuple(g['at']), '%s:%d' % (os.path.basename(g['at'][0])[:-5], g['at'][1]), outdir) if g['at'] else '<span class="mute">-</span>'] for g in fails]),
         'latest result of each case and flow; errors that differ only in numbers are one line', 'c-fails'))
+    out.append(card('Regression comparison', table(CMP_HEAD, compared_rows(d, '', outdir)), 'the last finished regression of each module or group against the one before', 'c-cmp'))
+    out.append(differ_card(ms, outdir))
     out.append(agents_card(d, outdir))
     out.append(card('Running now', '<div data-n="%d">' % len(live) + (''.join(live_block(r, outdir) for r in live) or '<p class="mute">nothing is running</p>') + idle_block(ms, live) + '</div>',
                     'state of every selected case; the remaining time comes from earlier passed runs of the same case', 'c-running'))
@@ -2071,13 +2115,81 @@ def doc_link(where, outdir):
 def case_tags(x):
     """What the filter of the case table can ask for"""
     return ' '.join([t for t, yes in (('fail', any(x[k] not in ('-', 'pass') for k in ('oeda', 'vcs'))), ('nooeda', x['oeda'] == '-'), ('novcs', x['vcs'] == '-'),
-                                      ('nostim', x['body'] in ('stub', 'empty', 'none')), ('old', any(i.get('stale') for i in x['info'].values()))) if yes])
+                                      ('nostim', x['body'] in ('stub', 'empty', 'none')), ('old', any(i.get('stale') for i in x['info'].values())), ('differs', x.get('differs')), ('unstable', x.get('unstable'))) if yes])
 
 
 def case_filter(mod, tags):
-    opts = [('', 'All'), ('fail', 'Failed'), ('nooeda', 'Not run on oEDA'), ('novcs', 'Not run on VCS'), ('nostim', 'No stimulus'), ('old', 'Older than the code')]
+    opts = [('', 'All'), ('fail', 'Failed'), ('nooeda', 'Not run on oEDA'), ('novcs', 'Not run on VCS'), ('nostim', 'No stimulus'), ('old', 'Older than the code'), ('differs', 'Flows differ'), ('unstable', 'Unstable')]
     return '<div class="bar filter" data-m="%s"><div class="seg">%s</div><input type="search" placeholder="Case name" aria-label="Case name"><span class="sub inl"></span></div>' % (
         e(mod), ''.join('<button data-x="%s">%s %d</button>' % (k, l, sum(1 for t in tags if not k or k in t.split())) for k, l in opts))
+
+
+def strip(x, outdir):
+    """The last results of a case as squares per flow, newest on the right; each opens the result list of its regression"""
+    out = []
+    for flow, rows in sorted((x.get('hist') or {}).items(), reverse=True, key=lambda k: k[0] == 'oEDA'):
+        out.append('<span class="hist"><i>%s</i>%s</span>' % (e(flow), ''.join('<a class="%s%s" href="%s" target="_blank" rel="noopener" title="%s">%s</a>' % (
+            case_history.kind(h['state']), ' old' if h['old'] else '', e(href(h['dir'] + '/result.txt', outdir)),
+            e('%s %s: %s, %d of %d passed%s%s' % (h['t'], h['target'], h['state'], h['ok'], h['n'], ', failing seed ' + ', '.join(h['seeds']) if h['seeds'] else '', ' - older than the code' if h['old'] else '')),
+            {'pass': '\u2713', 'env': '?'}.get(case_history.kind(h['state']), '\u2715')) for h in reversed(rows))))
+    return ''.join(out) + ''.join('<span class="sub warn" title="%s">unstable on %s</span>' % (e(t), e(f)) for f, t in sorted((x.get('unstable') or {}).items())) or '<span class="mute">-</span>'
+
+
+def hist_block(mod, x, outdir):
+    rows = [(f, h) for f, v in sorted((x.get('hist') or {}).items(), key=lambda k: k[0] != 'oEDA') for h in v]
+    if len(rows) < 2:
+        return ''
+    return '<details class="hist" data-k="hist/%s/%s"><summary><b>History</b> <span class="mute">%s</span></summary>%s</details>' % (e(mod), e(x['name']), e('last %d results' % len(rows)) + ''.join(
+        e('; %s: %s' % k) for k in sorted((x.get('unstable') or {}).items())), table(['When', 'Flow', 'Regression', 'Result', 'Passed', 'Failing seeds'], [
+            ['<span class="nw">%s</span>' % e(h['t']), e(f), file_link(h['dir'], h['target'], outdir), chip(h['state'] if h['state'] in ICON else 'fail', h['state']) + ('<span class="sub">older than the code</span>' if h['old'] else ''),
+             '%d / %d' % (h['ok'], h['n']), e(', '.join(h['seeds'])) or '-'] for f, h in rows], 'mini'))
+
+
+def point_cases(f, rows, mod):
+    """Cases column of a feature point: the text as written, the cases it stands for with their latest results"""
+    if not f.get('known') and not f.get('unknown'):
+        return e(f['cases'])
+    mark = lambda s: '<i class="hm %s">%s</i>' % (('none', '\u2013') if s == '-' else {'pass': ('pass', '\u2713'), 'env': ('env', '?')}.get(case_history.kind(s), ('fail', '\u2715')))
+    out = ['<span class="sim">%s <span class="sub inl nw">oEDA %s VCS %s</span></span>' % (jump(rows[c][0], 'tests', e(c), c), mark(rows[c][1]['oeda']), mark(rows[c][1]['vcs'])) for c in f['known'][:8]]
+    out += ['<span class="sub">+ %d more</span>' % (len(f['known']) - 8)] if len(f['known']) > 8 else []
+    return ''.join(out + ['<span class="sim">%s <b class="sub inl warn">no such case</b></span>' % e(n) for n in f['unknown']])
+
+
+def compared_rows(d, mod, outdir):
+    """Table rows: the last regression of each target against the one before; mod: only the cases of one module"""
+    owner = {x['name']: m['name'] for m in d['modules'] for x in m['cases']}
+    rows = []
+    for x in d.get('compared') or []:
+        def names(key):
+            cs = [c for c in x[key] if not mod or owner.get(c) == mod]
+            return ''.join('<span class="sim">%s%s</span>' % (jump(owner[c], 'tests', e(c), c + '/' + x['flow']) if c in owner else e(c),
+                                                              ' <span class="sub inl">passed since</span>' if key == 'broke' and c not in x['open'] else '') for c in cs[:6]) + (
+                '<span class="sub">+ %d more</span>' % (len(cs) - 6) if len(cs) > 6 else '') or '<span class="mute">-</span>'
+        if mod and x['target'] != mod and not any(owner.get(c) == mod for k in ('broke', 'fixed', 'still') for c in x[k]):
+            continue
+        rest = [('%d %s' % (len([c for c in x[k] if not mod or owner.get(c) == mod]), t)) for k, t in (('added', 'only in the newer'), ('gone', 'only in the older'), ('env', 'without a test result'))
+                if any(not mod or owner.get(c) == mod for c in x[k])]
+        side = lambda i: '<span class="sim nw">%s <span class="sub inl">%d / %d pass</span></span>' % (file_link(x['dirs'][i], x['t'][i], outdir), x['pass'][i][0], x['pass'][i][1])
+        rows.append(['<b>%s</b> <span class="sub inl">%s</span>' % (e(x['target']), e(x['flow'])), side(1) + side(0), names('broke'), names('fixed'), names('still') + ''.join('<span class="sub">%s</span>' % e(t) for t in rest)])
+    return rows
+
+
+CMP_HEAD = ['Regression', 'Newer / older', 'New failures', 'Fixed', 'Still failing']
+
+
+def differ_card(ms, outdir):
+    rows = []
+    for m in ms:
+        for x in m['cases']:
+            if not x.get('differs'):
+                continue
+            bad = next(i for i in x['info'].values() if i['result'] != 'pass')
+            old = [f for f in ('oEDA', 'VCS') if x['info'][f].get('stale')]
+            rows.append([jump(m['name'], 'tests', '<code>%s</code>' % e(x['name']), x['name']), result_cell(x['oeda'], x['info']['oEDA'], outdir), result_cell(x['vcs'], x['info']['VCS'], outdir),
+                         ('<b class="warn">%s</b> ' % e('rerun first: %s is older than the code.' % ' and '.join(old)) if old else '') +
+                         ('<code>%s</code>' % e(bad['err']['sig']) if bad['err'] else '<span class="mute">no error line in the log</span>') +
+                         command_row('Rerun %s' % bad['flow'], bad['rerun'], True)])
+    return card('oEDA and VCS disagree', table(['Case', 'oEDA', 'VCS', 'First error of the failing side'], rows), 'latest result of each flow; the same seed gives another stimulus on the other simulator', 'c-differ')
 
 
 def result_cell(state, info, outdir):
@@ -2129,6 +2241,7 @@ def detail(m, d, pics, outdir):
     def sec(k):
         return 's-%s-%s' % (m['name'], k)
     tags = [case_tags(x) for x in m['cases']]
+    cmp_rows = compared_rows(d, m['name'], outdir)
     out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s%s<p>%s <span class="sub inl">%s</span></p>%s</div>'
            % (e(m['name']), e(m['level']), agent_chip(a), '<p>task: %s</p>' % e(a['task']) if a.get('task') else '', e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])), also_line(a))]
     out.append(card('Stage pipeline', stepper(m['stages'], m['name'], big=True)))
@@ -2136,8 +2249,9 @@ def detail(m, d, pics, outdir):
     fmap = {'done': 'done', 'partial': 'warning', 'in-dev': 'active'}
     out.append(card('Feature points', featbar(m['features'], legend=True) + table(
         ['ID', 'Feature point', 'Method', 'Status', 'Cases', 'Evidence / what is missing'],
-        [[e(f['id']), e(f['desc']), e(f['method']), chip(fmap.get(f['status'], 'pending'), f['status']), e(f['cases']), e(f['evidence'])]
-         for f in m['feature_list']]), 'self-reported; partial is never counted as verified', sec('feat')))
+        [[e(f['id']), e(f['desc']), e(f['method']), chip(fmap.get(f['status'], 'pending'), f['status']) + ''.join('<span class="sub%s">%s</span>' % ('' if lv == 'note' else ' warn', e(t)) for lv, t in f.get('against') or []),
+          point_cases(f, {x['name']: (y['name'], x) for y in d['modules'] for x in y['cases']} if f.get('known') else {}, m['name']), e(f['evidence'])]
+         for f in m['feature_list']]), 'status and evidence are self-reported, case results measured; partial is never counted as verified', sec('feat')))
     rm = m['ref_model']
     cstate = {'pending': 'untouched', 'active': 'being edited', 'done': 'changed', 'na': 'unknown'}
     out.append('<div class="two">%s%s</div>' % (
@@ -2155,12 +2269,12 @@ def detail(m, d, pics, outdir):
     out.append(card('Test cases / sequences', (case_filter(m['name'], tags) if tags else '') + ''.join(
         command_row('Rerun failed, %s (%d)' % (fl, len(bad)), rerun_all(bad), True) for fl, bad in ((fl, [x['info'][fl] for x in m['cases'] if x['info'].get(fl, {}).get('result', 'pass') != 'pass'])
                                                                                                  for fl in ('oEDA', 'VCS')) if bad) + table(
-        ['Case', 'Sequence body', 'oEDA', 'VCS', 'Runs', 'First error, log and waveform of the last run'],
-        [['<code>%s</code>' % e(x['name']),
+        ['Case', 'Sequence body', 'oEDA', 'VCS', 'Last results', 'First error, log and waveform of the last run'],
+        [['<code>%s</code>%s' % (e(x['name']), '<span class="sub">%s</span>' % e(', '.join(x['points'][:8])) if x.get('points') else ''),
           seq_cell(x, outdir),
           result_cell(x['oeda'], x['info'].get('oEDA'), outdir), result_cell(x['vcs'], x['info'].get('VCS'), outdir),
-          '%d' % x['rounds'], ''.join(run_block(m['name'], x['name'], x['info'][k], outdir) for k in ('oEDA', 'VCS') if k in x['info'])]
-         for x in m['cases']], 'cases', tags), 'runs = invocations that ran the case; click a result to open its log', sec('tests')))
+          strip(x, outdir), ''.join(run_block(m['name'], x['name'], x['info'][k], outdir) for k in ('oEDA', 'VCS') if k in x['info']) + hist_block(m['name'], x, outdir)]
+         for x in m['cases']], 'cases', tags), 'last results: newest on the right; click a result to open its log', sec('tests')))
     out.append('<div class="two">%s%s</div>' % (
         card('Simulation runs (newest first)', table(
             ['Started', 'Flow', 'Target', 'State', 'Result', 'Minutes'],
@@ -2172,6 +2286,8 @@ def detail(m, d, pics, outdir):
                  e('%d pass / %d fail / %d' % (r['pass'], r['fail'], r['total']))), '%d' % r['min']] for r in m['runs']]), 'click a target to open its result list', sec('runs')),
         card('Bugs (debug log)', table(['ID', 'Date', 'State', 'Symptom', 'Root cause'],
                                        [[e(b['id']), '<span class="nw">%s</span>' % e(b['date']), chip(b['state']), e(b['title']), e(b['cause'])] for b in m['bugs']]), 'self-reported', sec('bugs'))))
+    if cmp_rows:
+        out.append(card('Regression comparison', table(CMP_HEAD, cmp_rows), 'the last finished regression against the one before; only the cases of this module are named', sec('cmp')))
     cov = '<dl class="kv"><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd><dt>%s</dt><dd>%s</dd></dl>' % (
         'DUT line', meter(c['line'], 'no data'), 'DUT toggle', meter(c['toggle'], 'no data'), 'DUT branch', meter(c.get('branch'), 'no data'),
         'Functional', meter(c['func'], 'not collected on oEDA - see the VCS group coverage'), 'Run', '-' if c['src'] == '-' else file_link(c['src'], c['src'], outdir))
@@ -2273,6 +2389,9 @@ a.lg{text-decoration:none}a.lg:hover .chip{border-color:var(--series-1)}table.ca
 .secs{position:sticky;top:var(--nav,50px);z-index:2;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;margin:-14px 0 10px;padding:6px 0;background:var(--page);border-bottom:1px solid var(--grid)}
 .secs::-webkit-scrollbar{display:none}.secs button{font:inherit;font-size:12px;white-space:nowrap;color:var(--ink2);background:none;border:0;border-radius:6px;padding:3px 8px;cursor:pointer}.secs button:hover{background:var(--wash)}.secs button.on{color:var(--ink);font-weight:600;background:var(--wash)}
 table.agents td{vertical-align:top}table.agents td:nth-child(4){min-width:320px}table.agents details{margin-top:4px}
+.hist{display:block;white-space:nowrap;line-height:18px}.hist i,.hm{font-style:normal}span.hist>i{display:inline-block;width:38px;font-size:11px;color:var(--ink2)}
+span.hist a,.hm{display:inline-block;width:15px;height:15px;line-height:15px;margin-right:2px;border-radius:3px;text-align:center;font-size:10px;text-decoration:none;color:#fff;background:var(--critical)}
+span.hist a.pass,.hm.pass{background:var(--good)}span.hist a.env,.hm.env,.hm.none{background:var(--neutral);color:var(--ink)}span.hist a.old{opacity:.45}details.hist{white-space:normal}table.mini th,table.mini td{padding:3px 8px;font-size:12px}
 .foldbar{display:flex;gap:8px;justify-content:flex-end;margin:0 0 10px}.foldbar button{font:inherit;font-size:12px;color:var(--ink2);background:var(--surface);border:1px solid var(--ring);border-radius:6px;padding:3px 10px;cursor:pointer}
 .cmd button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:6px;padding:1px 8px;cursor:pointer;flex:none}
 @media (max-width:640px){header,nav,main{padding-left:16px;padding-right:16px}.demo{margin:0 16px 8px}}
@@ -2326,7 +2445,7 @@ function save(){try{localStorage.setItem(K,JSON.stringify(st))}catch(x){}apply()
 function apply(){for(var i=0;i<cs.length;i++){var x=!!st[cs[i].fkey],b=cs[i].querySelector('.fold');cs[i].classList.toggle('shut',x);
 b.textContent=x?'\\u25b8':'\\u25be';b.setAttribute('aria-expanded',x?'false':'true')}}
 function init(v,c){var h=c.firstChild,title=h.firstChild.textContent,msgs=c.querySelectorAll('.msgs>li').length,
-dn=c.querySelector('[data-n]'),n=msgs||(dn?+dn.getAttribute('data-n'):c.querySelector('svg,.viewer')?0:c.querySelectorAll('table tr').length-1),b=document.createElement('button');
+dn=c.querySelector('[data-n]'),n=msgs||(dn?+dn.getAttribute('data-n'):c.querySelector('svg,.viewer')?0:(c.querySelector('table')||{rows:[0]}).rows.length-1),b=document.createElement('button');
 c.fkey=(v.id=='v-overview'||v.id=='v-structure'?v.id:'module')+'/'+title;b.className='fold';b.title='Collapse / expand';h.insertBefore(b,h.childNodes[1]||null);
 if(n>0){var s=document.createElement('span');s.className='n'+(msgs?' hot':'');s.textContent=n;h.insertBefore(s,b.nextSibling)}
 h.addEventListener('click',function(ev){if(ev.target.tagName!='A'){st[c.fkey]=c.classList.contains('shut')?0:1;save()}})}
@@ -2336,7 +2455,7 @@ v.insertBefore(d,v.firstChild)})(vs[i]);apply()})();
 // links to the sections of a module page; the one on screen is marked
 (function(){var vs=document.querySelectorAll('.view'),i,tick=0;for(i=0;i<vs.length;i++)(function(v){if(v.id=='v-overview'||v.id=='v-structure')return;
 var cs=v.querySelectorAll('.card'),d=document.createElement('div');d.className='secs';for(var j=0;j<cs.length;j++)(function(c){var b=document.createElement('button');
-b.textContent=c.querySelector('h3').firstChild.textContent.replace(/ [(\\/].*/,'');b.onclick=function(){if(c.classList.contains('shut'))c.querySelector('h3').click();c.scrollIntoView()};b.card=c;d.appendChild(b)})(cs[j]);
+b.textContent=c.querySelector('h3').firstChild.textContent.replace(/ [(\\/].*/,'').replace('Regression c','C');b.onclick=function(){if(c.classList.contains('shut'))c.querySelector('h3').click();c.scrollIntoView()};b.card=c;d.appendChild(b)})(cs[j]);
 v.insertBefore(d,v.firstChild)})(vs[i]);
 function mark(){tick=0;var bs=document.querySelectorAll('.view.on .secs button'),top=bars()+20,on=0,i,y=-1e9;for(i=0;i<bs.length;i++){var t=bs[i].card.getBoundingClientRect().top;if(t<=top&&t>y){on=i;y=t}}
 for(i=0;i<bs.length;i++)bs[i].className=i==on?'on':''

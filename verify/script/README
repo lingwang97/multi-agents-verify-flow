@@ -43,6 +43,9 @@ env_tools/ - keep the files together: they import and call each other
                       invocation; used by progress.py
     agent_log.py      the sub-agents, their tasks and actions from the activity log of the
                       hook .claude/hooks/activity_log.py; used by progress.py
+    case_history.py   results of the cases over time: history, unstable cases, regression
+                      comparison, oEDA / VCS mismatches, feature points against their cases;
+                      used by progress.py
 
 sflow/
     wsim              VCS flow                          (deployed to sim/)
