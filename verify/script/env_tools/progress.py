@@ -25,7 +25,7 @@ docs/features/<mod>/ (feature list, PROGRESS.md), docs/memory/dev|debug/<mod>.md
 docs/memory/leader_taskboard.md, docs/review/, uvc/<mod>/, seq/, test/ and the
 wsim / wsim_oeda invocation dirs under sim/ (result.txt, sim.log, coverage.dat;
 the urg text report `cov_<design>/urgReport/dashboard.txt` of a VCS -cm regression),
-sim/progress/activity.jsonl (what each sub-agent does now - written by the
+sim/progress/activity.jsonl (what each sub-agent does now, read by agent_log.py - written by the
 .claude/hooks/activity_log.py hook when it is registered) and
 sim/progress/history.jsonl (one line per changed snapshot, for the trends);
 for the structure pictures and differences the generated SV files, docs/structure/ and
@@ -39,7 +39,7 @@ How the numbers on the overview are counted:
                        without a stimulus and older than the code (a UVC, test or sequence file changed
                        after the run) are named next to it
   agents active        sub-agents with a logged action and no end within --active minutes, or longer while
-                       a simulation of their module runs; without the hook estimated from file times (~)
+                       a call of theirs or a simulation of their module runs; without the hook estimated from file times (~)
   simulations running  runs with a sim.log and no result inside the wsim / wsim_oeda commands that are not
                        finished; such a command counts as running while it writes (20 min) or has a process here
 
@@ -75,6 +75,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_t
 sys.path.insert(0, HERE)
 import cov_gaps      # noqa: E402  (coverage.dat parser, DUT/TB source filter)
 import ops_watch     # noqa: E402  (process list)
+import agent_log     # noqa: E402  (the sub-agents and what they do)
 import run_state     # noqa: E402  (states and remaining time of unfinished runs)
 import src_view      # noqa: E402  (source pages with the changes marked)
 import wave_cfg      # noqa: E402  (viewer files that open a waveform at the error)
@@ -843,72 +844,29 @@ def cov_of(inv, cases, cache):
     return res
 
 
-def load_activity(now, names, case_mod):
-    """sim/progress/activity.jsonl of the last 48 h -> {module: [records]} (oldest first), [records of each sub-agent]"""
-    path = os.path.join(SIM, 'progress', 'activity.jsonl')
-    recs = []
-    try:
-        with open(path, 'rb') as f:
-            f.seek(0, 2)
-            cut = max(0, f.tell() - 600000)
-            f.seek(cut)
-            raw = f.read().decode('utf-8', 'replace').splitlines()[1 if cut else 0:]
-    except (OSError, IOError):
-        return {}, []
-    for line in raw:
-        try:
-            r = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(r, dict) and isinstance(r.get('t'), (int, float)) and now - r['t'] <= 48 * 3600:
-            recs.append(r)
-    order = sorted(names, key=len, reverse=True)
-
-    def mod_of(what):
-        w = what or ''
-        m = re.search(r'(?:^|\s)-c\s+(\S+)', w)
-        if m and m.group(1) in case_mod:
-            return case_mod[m.group(1)]
-        for n in order:
-            q = re.escape(n)
-            if re.search(r'(/uvc/%s/|features/%s/|/(dev|debug|deliver)/%s\.md|(^|/)%s[_.][^/]*$|\s(-m|-t|--module)\s+%s(\s|$)|uvm_scratch_(oeda_)?%s_|(^|[^\w])%s([^\w]|$))'
-                         % (q, q, q, q, q, q, q), w):
-                return n
+def last_checkpoint(a):
+    """Newest checkpoint of the sub-agent's module in the file its type writes: [when, text, written since it started] or None"""
+    path = {'dev_agent': ('docs', 'features', a['mod'], 'PROGRESS.md'), 'debug_agent': ('docs', 'memory', 'debug', a['mod'] + '.md')}.get(a['type'])
+    rows = checkpoints(os.path.join(VERIFY, *path)) if path and a['mod'] else []
+    if not rows:
         return None
-    votes = {}
-    for r in recs:
-        r['mod'] = mod_of(r.get('what'))
-        if r.get('aid') and r['mod']:
-            votes.setdefault(r['aid'], {}).setdefault(r['mod'], 0)
-            votes[r['aid']][r['mod']] += 1
-    owner = {aid: max(v, key=v.get) for aid, v in votes.items()}
-    out, by_aid = {}, {}
-    for r in recs:
-        mod = owner.get(r.get('aid')) if r.get('aid') else r['mod']
-        if mod:
-            out.setdefault(mod, []).append(r)
-        if r.get('aid'):
-            by_aid.setdefault(r['aid'], []).append(dict(r, mod=mod))
-    return out, list(by_aid.values())
+    when, text = max(rows, key=lambda x: parse_date(x[0]))
+    return [when, text[:160], parse_date(when) >= a['t0'] - 60]
 
 
-def agents_now(groups, invs, now, active_s):
-    """The sub-agents at work, newest sign first. One that said nothing for a while still counts while a
-    simulation of its module, started after it, is running: a tool call is logged when it ends."""
-    out = []
-    for recs in groups:
-        last, mod = recs[-1], recs[-1]['mod']
-        if last.get('ev') == 'stop':
-            continue
-        waits = [i for i in invs if i['state'] == 'running' and mod in i['mods'] and i['start'] >= recs[0]['t'] - 60]
-        if now - last['t'] > active_s and not waits:
-            continue
-        act = ['%s %s', last.get('tool') or 'started', last.get('what') or '']
-        if now - last['t'] > active_s:
-            act = ['waiting for the simulation %s %s', waits[-1]['flow'], waits[-1]['target']]
-        out.append({'aid': last['aid'], 'type': next((r['atype'] for r in reversed(recs) if r.get('atype')), 'agent'), 'mod': mod or '',
-                    'activity': act, 'age_min': int((now - last['t']) // 60), 'since': stamp(recs[0]['t']), 't': last['t']})
-    return sorted(out, key=lambda a: -a['t'])
+def agent_rows(found, now, pages):
+    """The sub-agents of agent_log in the form of the snapshot: times as text, files with their source page"""
+    for a in found:
+        a['age_min'], a['since'] = int((now - a['t']) // 60), stamp(a['t0'])
+        a['last'], a['min'] = stamp(a['t'], '%m-%d %H:%M'), int((a['t'] - a['t0']) // 60)
+        a['busy_min'] = int((now - a.pop('busy')) // 60) if 'busy' in a else None
+        a['ckpt'] = last_checkpoint(a)
+        a['files'] = [[f, page_path(pages[f[7:]]) if f.startswith('verify/') and f[7:] in pages else ''] for f in a['files']]
+        for x in a['acts']:
+            x['t'] = stamp(x['t'], '%H:%M:%S')
+        for x in a['sims']:
+            x['dir'] = rel(x['dir'])
+    return found
 
 
 def newest_code(unit, own):
@@ -1050,9 +1008,9 @@ def collect(active_min=15):
     procs = ops_watch.processes()
     invs = scan_invocations(case_mod, now, max(active_s, 1200), procs)
     board = taskboard()
-    activity, groups = load_activity(now, [u['name'] for u in units], case_mod)
+    activity, found = agent_log.load(os.path.join(SIM, 'progress', 'activity.jsonl'), now, [u['name'] for u in units], case_mod)
     hook = os.path.isfile(os.path.join(SIM, 'progress', 'activity.jsonl'))
-    working = agents_now(groups, invs, now, active_s)
+    working, over = [agent_rows(x, now, pages) for x in agent_log.split(found, invs, now, active_s)]
     cache_path = os.path.join(SIM, 'progress', 'cov_cache.json')
     cache = load_json(cache_path, {})
     used = {}
@@ -1268,7 +1226,7 @@ def collect(active_min=15):
         mine_act = [r for r in acts if r.get('ev') != 'dispatch']
         here = [a for a in working if a['mod'] == name]
         if here:
-            agent.update(type=here[0]['type'], since=here[0]['since'], source='activity hook', age_min=here[0]['age_min'], state='running')
+            agent.update(type=here[0]['type'], since=here[0]['since'], source='activity hook', age_min=here[0]['age_min'], state='running', task=here[0]['task'])
             if not running_inv:
                 agent['activity'] = here[0]['activity']
         else:
@@ -1379,12 +1337,14 @@ def collect(active_min=15):
     if envs['pending']:
         needs.append({'mod': 'structure', 'kind': 'Structure check', 'text': ['checkpoint "%s" waits for a decision', envs['pending']],
                       'wait': age_txt(now - (parse_date(envs['pending']) or now)), 'where': 'verify/docs/structure/CHANGELOG.md'})
+    for m in modules:
+        m['flag'] = module_flag(m, alerts, needs)
     return {'project': project, 'generated': stamp(now, '%Y-%m-%d %H:%M:%S'), 'demo': False, 'refresh_s': 60,
             'needs_user': needs, 'alerts': alerts, 'structure': envs, 'runs_live': live,
             'trend': {'t': tt[-12:], 'oeda': tv[-12:], 'ft': ft[-12:], 'feat': fv[-12:]},
             'hook': hook, 't': int(now), 'agents': working if hook else
             [{'type': m['agent']['type'], 'mod': m['name'], 'activity': m['agent']['activity'], 'age_min': m['agent']['age_min'], 'since': m['agent']['since']}
-             for m in modules if m['agent']['state'] == 'running' and not m['agent'].get('label')], 'modules': modules}
+             for m in modules if m['agent']['state'] == 'running' and not m['agent'].get('label')], 'ended': over[:10], 'modules': modules}
 
 
 # ------------------------------------------------------------------ sample data (layout reference)
@@ -1613,8 +1573,13 @@ def demo():
         return dict({'case': name, 'mod': 'mod_a', 'state': state, 'runs': 1, 'done': 0, 'bad': 0, 'active': [], 'left': None, 'min': 0, 'usual': None, 'log': ''}, **more)
     return {
         'project': 'chip', 'generated': '2026-12-23 15:37:00', 'demo': True, 'refresh_s': 60, 't': 0,
-        'agents': [{'type': 'debug_agent', 'mod': 'mod_a', 'activity': ['%s %s', 'Bash', 'wsim_oeda -m mod_a'], 'age_min': 2, 'since': '12-23 13:58'},
-                   {'type': 'dev_agent', 'mod': 'mod_b', 'activity': ['%s %s', 'Edit', 'verify/uvc/mod_b/src/mod_b_driver.sv'], 'age_min': 1, 'since': '12-23 14:40'}],
+        'agents': [{'aid': 'a1', 'type': 'debug_agent', 'mod': 'mod_a', 'task': 'debug mod_a fifo tests', 'activity': ['%s %s', 'Bash', 'wsim_oeda -m mod_a'], 'busy_min': 4, 'age_min': 4, 'since': '12-23 13:58',
+                    'ckpt': ['2026-12-23 15:20', '[oeda] fix round 2: 4 of 6 cases pass', True], 'calls': 41, 'nfiles': 1, 'files': [['verify/uvc/mod_a/src/mod_a_scoreboard.sv', '']],
+                    'sims': [{'flow': 'oEDA', 'target': 'mod_a', 'state': 'running', 'dir': inv}],
+                    'acts': [{'t': '15:33:02', 'tool': 'Bash', 'what': 'wsim_oeda -m mod_a', 'sec': None, 'state': 'running'},
+                             {'t': '15:32:10', 'tool': 'Edit', 'what': 'verify/uvc/mod_a/src/mod_a_scoreboard.sv', 'sec': 0.1, 'state': ''},
+                             {'t': '15:30:44', 'tool': 'Bash', 'what': 'wsim_oeda -c mod_a_reg_rw_block_test', 'sec': 71, 'state': 'failed'}]},
+                   {'aid': 'a2', 'type': 'dev_agent', 'mod': 'mod_b', 'task': 'develop mod_b driver and monitor', 'activity': ['%s %s', 'Edit', 'verify/uvc/mod_b/src/mod_b_driver.sv'], 'age_min': 1, 'since': '12-23 14:40'}],
         'needs_user': [{'mod': 'mod_c', 'kind': 'Feature list', 'text': ['%d proposed feature points wait for your confirmation', 9], 'wait': '47 min', 'where': 'verify/docs/features/mod_c/mod_c_features.md'},
                        {'mod': 'mod_b', 'kind': 'Reference model', 'text': ['development plan %s - approve it before the model is written', 'submitted 2026-12-23'], 'wait': '1 h 09 min', 'where': 'verify/docs/features/mod_b/PROGRESS.md'}],
         'alerts': [{'level': 'serious', 'mod': 'mod_a', 'text': ['%s failed %d runs in a row - the debug loop is not converging', 'mod_a_fifo_stress_block_test', 3], 'sec': 'tests', 'case': 'mod_a_fifo_stress_block_test'},
@@ -1706,6 +1671,9 @@ def text_view(d):
             'line cov', '%d%%' % c['line'] if c['line'] is not None else '-'))
         out.append('  %-14s  %s' % ('', M(m['agent']['activity'])))
         out += ['  %-14s  + %s: %s' % ('', x['type'], M(x['activity'])) for x in m['agent'].get('also', [])]
+    for a in d.get('agents') or []:
+        if a.get('task'):
+            out.append('  [%s] %s %s: %s - now: %s' % ('AGENT', a['type'], a['mod'] or 'whole project', a['task'], M(a['activity'])))
     for r in d['runs_live']:
         out.append('  [%s] %s %s %s: %d min, %d / %d runs finished%s - %s' % ('RUNNING', r['mod'], r['flow'], r['target'], r['elapsed'], r['done'], r['total'],
                                                                                    left_txt(r), state_words(r['cases'])))
@@ -1874,6 +1842,58 @@ def rerun_all(infos):
     return '; '.join(dict.fromkeys(i['rerun'] for i in infos if i['result'] != 'pass' and i.get('rerun')))
 
 
+def module_flag(m, alerts, needs):
+    """Mark of the module's tab: ['red' | 'yellow', why] or None"""
+    bad = len(set(x['name'] for x in m['cases'] for i in x['info'].values() if i['result'] != 'pass'))
+    mine = [a for a in alerts if a['mod'] == m['name']]
+    red = (['%d failing case%s' % (bad, '' if bad == 1 else 's')] if bad else []) + [M(a['text']) for a in mine if a['level'] in ('critical', 'serious')]
+    yellow = ['waits for you: %s' % n['kind'] for n in needs if n['mod'] == m['name']] + [M(a['text']) for a in mine if a['level'] not in ('critical', 'serious')]
+    why = red + yellow
+    return ['red' if red else 'yellow', '; '.join(why[:4]) + ('; ...' if len(why) > 4 else '')] if why else None
+
+
+def agent_more(a, outdir):
+    """Last actions, edited files and simulations of a sub-agent, folded"""
+    if not a.get('calls'):
+        return ''
+    count = lambda n, w: '%d %s%s' % (n, w, '' if n == 1 else 's')
+    acts = table(['Started', 'Action', 'Took'], [[e(x['t']), '%s <code>%s</code>' % (e(x['tool']), e(x['what'])),
+                                                  '<b>%s</b>' % e(x['state']) if x['state'] else '-' if x['sec'] is None else e('%g s' % x['sec'] if x['sec'] < 100 else dur_txt(x['sec']))] for x in a['acts']], 'live')
+    files = ''.join('<li><code>%s</code></li>' % (file_link(pg, f, outdir) if pg else e(f)) for f, pg in a['files'])
+    sims = ''.join('<li>%s <a href="%s" target="_blank" rel="noopener">%s</a> %s</li>' % (e(x['flow']), e(href(x['dir'] + '/result.txt', outdir)), e(x['target']), chip(x['state'])) for x in a['sims'])
+    return '<details data-k="agent/%s"><summary>%s</summary>%s%s%s</details>' % (
+        e(a['aid']), e(', '.join([count(a['calls'], 'action')] + ([count(a['nfiles'], 'file') + ' edited'] if files else []) + ([count(len(a['sims']), 'simulation')] if sims else []))), acts,
+        '<p class="sub">Edited files%s</p><ul class="plain">%s</ul>' % (e(' (newest %d of %d)' % (len(a['files']), a['nfiles']) if a['nfiles'] > len(a['files']) else ''), files) if files else '',
+        '<p class="sub">Simulations it started</p><ul class="plain">%s</ul>' % sims if sims else '')
+
+
+def agents_card(d, outdir):
+    def who(a, sub):
+        return '<b>%s</b><span class="sub nw">%s</span>' % (e(a['type']), e(sub))
+
+    def mod(a):
+        return '<a href="#%s" onclick="return show(\'%s\')">%s</a>' % (a['mod'], a['mod'], e(a['mod'])) if a['mod'] else '<span class="mute">whole project</span>'
+
+    def ckpt(a):
+        c = a.get('ckpt')
+        return '%s<span class="sub">%s</span>' % (e(c[1]), e(c[0] + ('' if c[2] else ' - before this agent started'))) if c else '<span class="mute">-</span>'
+    task = lambda a: e(a.get('task') or '') or '<span class="mute">-</span>'
+    rows = []
+    for a in d.get('agents') or []:
+        busy = a.get('busy_min')
+        now = '%s min' % busy if busy else 'less than 1 min'
+        sign = 'running for %s' % now if busy is not None else 'last action %s ago' % dur_txt((a['age_min'] or 0) * 60)
+        rows.append([who(a, 'since %s' % a['since']), mod(a), task(a), '%s<span class="sub">%s</span>%s' % (e(M(a['activity'])), e(sign), agent_more(a, outdir)), ckpt(a)])
+    out = '<div data-n="%d">%s' % (len(rows), table(['Agent', 'Module', 'Task', 'Doing now', 'Latest checkpoint'], rows, 'agents'))
+    if d.get('ended'):
+        out += '<details data-k="agents/ended"><summary>Ended in the last 12 hours <span class="mute">%d</span></summary>%s</details>' % (len(d['ended']), table(
+            ['Agent', 'Module', 'Task', 'What it did', 'Latest checkpoint'],
+            [[who(a, '%s, %s' % (a['last'], 'took %s' % dur_txt(a['min'] * 60))), mod(a), task(a),
+              ('' if a['ended'] == 'ended' else '<b>%s</b>' % e(a['ended'])) + (agent_more(a, outdir) or '<span class="mute">-</span>'), ckpt(a)] for a in d['ended']], 'agents'))
+    return card('Agents at work', out + '</div>', 'sub-agents that started and did not end; the leader is not listed' if d.get('hook') else
+                'estimated from file times: the activity hook is not registered', 'c-agents')
+
+
 def failures(ms):
     """[{text, at, cases: [(module, case, flow)]}] of the latest failed results, the same error together, most cases first"""
     out = {}
@@ -1933,11 +1953,8 @@ def overview(d, outdir):
          ('<span class="sub">+ %d more</span>' % (len(g['cases']) - 8) if len(g['cases']) > 8 else ''),
          file_link('%s#L%d' % tuple(g['at']), '%s:%d' % (os.path.basename(g['at'][0])[:-5], g['at'][1]), outdir) if g['at'] else '<span class="mute">-</span>'] for g in fails]),
         'latest result of each case and flow; errors that differ only in numbers are one line', 'c-fails'))
-    out.append(card('Agents at work', table(['Agent', 'Module', 'Doing', 'Last sign', 'Since'], [
-        ['<b>%s</b>' % e(a['type']), '<a href="#%s" onclick="return show(\'%s\')">%s</a>' % (a['mod'], a['mod'], e(a['mod'])) if a['mod'] else '<span class="mute">whole project</span>',
-         e(M(a['activity'])), '%d min ago' % (a['age_min'] or 0), '<span class="nw">%s</span>' % e(a['since'])] for a in ag]),
-        'sub-agents that started and did not end; the leader is not listed' if d.get('hook') else 'estimated from file times: the activity hook is not registered', 'c-agents'))
-    out.append(card('Running now', (''.join(live_block(r, outdir) for r in live) or '<p class="mute">nothing is running</p>') + idle_block(ms, live),
+    out.append(agents_card(d, outdir))
+    out.append(card('Running now', '<div data-n="%d">' % len(live) + (''.join(live_block(r, outdir) for r in live) or '<p class="mute">nothing is running</p>') + idle_block(ms, live) + '</div>',
                     'state of every selected case; the remaining time comes from earlier passed runs of the same case', 'c-running'))
     t = d['trend']
     covs = ''.join('<div><h4>%s</h4>%s</div>' % (e(m['name']), linechart(m['coverage']['trend_t'], 'line cov', m['coverage']['trend'], m['name']))
@@ -2112,8 +2129,8 @@ def detail(m, d, pics, outdir):
     def sec(k):
         return 's-%s-%s' % (m['name'], k)
     tags = [case_tags(x) for x in m['cases']]
-    out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s<p>%s <span class="sub inl">%s</span></p>%s</div>'
-           % (e(m['name']), e(m['level']), agent_chip(a), e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])), also_line(a))]
+    out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s%s<p>%s <span class="sub inl">%s</span></p>%s</div>'
+           % (e(m['name']), e(m['level']), agent_chip(a), '<p>task: %s</p>' % e(a['task']) if a.get('task') else '', e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])), also_line(a))]
     out.append(card('Stage pipeline', stepper(m['stages'], m['name'], big=True)))
     out.append(module_structure(m, d, pics))
     fmap = {'done': 'done', 'partial': 'warning', 'in-dev': 'active'}
@@ -2187,7 +2204,7 @@ CSS = """
 header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;padding:16px 20px 8px}
 header h1{font-size:20px;margin:0}header span{color:var(--ink2)}
 .demo{margin:0 20px 8px;padding:8px 12px;border:1px dashed var(--axis);border-radius:8px;color:var(--ink2)}
-nav{position:sticky;top:0;z-index:2;display:flex;gap:6px;flex-wrap:wrap;padding:8px 20px;background:var(--page);border-bottom:1px solid var(--ring)}
+nav{position:sticky;top:0;z-index:3;display:flex;gap:10px;align-items:flex-start;padding:8px 20px;background:var(--page);border-bottom:1px solid var(--ring)}
 nav button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--ring);border-radius:8px;padding:6px 12px;cursor:pointer}
 nav button.on{border-color:var(--series-1);box-shadow:inset 0 -2px 0 var(--series-1);font-weight:600}
 main{padding:14px 20px 40px;max-width:1500px;margin:0 auto}.view{display:none}.view.on{display:block}
@@ -2199,7 +2216,7 @@ main{padding:14px 20px 40px;max-width:1500px;margin:0 auto}.view{display:none}.v
 .tile{background:var(--surface);border:1px solid var(--ring);border-radius:10px;padding:12px 16px}
 a.jp{text-decoration:none}a.jp:hover{text-decoration:underline}.steps a{color:inherit;display:flex;align-items:center}.steps.big li:hover{border-color:var(--series-1)}.steps.big a{flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-decoration:none}
 .filter input{font:inherit;font-size:13px;color:var(--ink);background:var(--surface);border:1px solid var(--ring);border-radius:8px;padding:4px 10px;width:200px}.links a{margin-right:12px}tr[hidden]{display:none}
-a.tile{text-decoration:none;display:block}a.tile:hover{border-color:var(--series-1)}.card{scroll-margin-top:64px}#old{border-color:var(--warning);color:var(--ink)}#old[hidden]{display:none}.sim{display:block}.pf .s{background:var(--series-1)}.pf .b{background:var(--warning)}.pf .q{background:var(--axis)}.pf.wide{display:inline-flex;width:220px;vertical-align:middle;margin:0 8px}td .pf.wide{display:flex;margin:4px 0}
+a.tile{text-decoration:none;display:block}a.tile:hover{border-color:var(--series-1)}.card{scroll-margin-top:var(--bars,64px)}#old{border-color:var(--warning);color:var(--ink)}#old[hidden]{display:none}.sim{display:block}.pf .s{background:var(--series-1)}.pf .b{background:var(--warning)}.pf .q{background:var(--axis)}.pf.wide{display:inline-flex;width:220px;vertical-align:middle;margin:0 8px}td .pf.wide{display:flex;margin:4px 0}
 .inv{border-top:1px solid var(--grid);padding:10px 0 4px}.inv:first-of-type{border-top:0;padding-top:0}.inv>p{margin:0 0 4px}.warn{color:var(--ink);font-weight:600}table.live td:nth-child(4){min-width:300px}
 .cmd.short code{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
 .tile span{color:var(--ink2);font-size:12px}.tile b{display:block;font-size:28px;line-height:1.2;margin:2px 0}.tile em{font-style:normal;color:var(--ink2);font-size:12px}
@@ -2251,6 +2268,11 @@ a.lg{text-decoration:none}a.lg:hover .chip{border-color:var(--series-1)}table.ca
 .two{align-items:start}.card>h3{cursor:pointer}.card.shut>:not(h3){display:none}.card.shut>h3{margin:0}.card.shut{padding-top:10px;padding-bottom:10px}
 .fold{font:inherit;color:var(--ink2);background:none;border:0;border-radius:6px;padding:0 6px;margin-left:-6px;cursor:pointer}
 .card>h3 .n{font-weight:600;color:var(--ink);background:var(--wash);border-radius:999px;padding:0 8px}.card>h3 .n.hot{background:var(--critical);color:#fff}
+.tabs{position:relative;display:flex;gap:6px;flex-wrap:wrap;flex:1;max-height:84px;overflow-y:auto}nav button[hidden]{display:none}nav input{font:inherit;width:130px;padding:6px 10px;color:var(--ink);background:var(--surface);border:1px solid var(--ring);border-radius:8px}
+.dot{font-style:normal;font-size:10px;margin-left:6px;vertical-align:1px}.dot.red{color:var(--critical)}.dot.yellow{color:var(--warning)}
+.secs{position:sticky;top:var(--nav,50px);z-index:2;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;margin:-14px 0 10px;padding:6px 0;background:var(--page);border-bottom:1px solid var(--grid)}
+.secs::-webkit-scrollbar{display:none}.secs button{font:inherit;font-size:12px;white-space:nowrap;color:var(--ink2);background:none;border:0;border-radius:6px;padding:3px 8px;cursor:pointer}.secs button:hover{background:var(--wash)}.secs button.on{color:var(--ink);font-weight:600;background:var(--wash)}
+table.agents td{vertical-align:top}table.agents td:nth-child(4){min-width:320px}table.agents details{margin-top:4px}
 .foldbar{display:flex;gap:8px;justify-content:flex-end;margin:0 0 10px}.foldbar button{font:inherit;font-size:12px;color:var(--ink2);background:var(--surface);border:1px solid var(--ring);border-radius:6px;padding:3px 10px;cursor:pointer}
 .cmd button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:6px;padding:1px 8px;cursor:pointer;flex:none}
 @media (max-width:640px){header,nav,main{padding-left:16px;padding-right:16px}.demo{margin:0 16px 8px}}
@@ -2260,12 +2282,16 @@ JS = """
 // the page reloads by itself even when nobody runs progress.py any more: say so
 (function old(){var s=Date.now()/1000-MADE,o=document.getElementById('old');o.hidden=!MADE||s<Math.max(180,EVERY*3);
 o.textContent='This data is '+(s<7200?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' days')+' old: progress.py is not running. From verify/: python3 script/env_tools/progress.py --watch 60';setTimeout(old,20000)})();
+// height of what sticks to the top: the tabs and, on a module page, its section links
+function bars(){var n=document.querySelector('nav'),s=document.querySelector('.view.on .secs');return n.offsetHeight+(s?s.offsetHeight:0)}
+function fit(){var r=document.documentElement.style;r.setProperty('--nav',document.querySelector('nav').offsetHeight+'px');r.setProperty('--bars',bars()+8+'px')}
+window.addEventListener('resize',fit);
 function go(id){var c=document.getElementById(id);if(c.classList.contains('shut'))c.querySelector('h3').click();c.scrollIntoView();return false}
 // a stage, an alert or a decision -> module tab, section, and the lines of one case (or case/flow)
 function jump(mod,sec,k){if(!document.getElementById('v-'+mod))return false;show(mod);if(!sec)return false;var id='s-'+mod+'-'+sec;if(!document.getElementById(id))return false;
 var f=document.querySelector('#'+id+' .filter');if(k&&f)filter(f,'','');go(id);if(!k)return false;
 var ds=document.querySelectorAll('#'+id+' details.run'),first,i;for(i=0;i<ds.length;i++)if((ds[i].getAttribute('data-k')+'/').indexOf('run/'+mod+'/'+k+'/')==0){ds[i].open=true;first=first||ds[i]}
-if(first){first.scrollIntoView();window.scrollBy(0,-70)}return false}
+if(first){first.scrollIntoView();window.scrollBy(0,-12-bars())}return false}
 function filter(f,x,q){var rows=f.parentNode.querySelectorAll('table.cases tr[data-f]'),n=0,b=f.querySelectorAll('button'),i,on,t;
 for(i=0;i<b.length;i++)b[i].className=b[i].getAttribute('data-x')==x?'on':'';f.querySelector('input').value=q;
 for(i=0;i<rows.length;i++){t=rows[i];on=(!x||(' '+t.getAttribute('data-f')+' ').indexOf(' '+x+' ')>=0)&&t.cells[0].textContent.toLowerCase().indexOf(q.trim().toLowerCase())>=0;t.hidden=!on;n+=on?1:0}
@@ -2276,7 +2302,8 @@ f.querySelector('input').addEventListener('input',function(){filter(f,f.x,this.v
 function show(id){var v=document.querySelectorAll('.view'),b=document.querySelectorAll('nav button');
 for(var i=0;i<v.length;i++)v[i].className='view'+(v[i].id=='v-'+id?' on':'');
 for(i=0;i<b.length;i++)b[i].className=(b[i].getAttribute('data-v')==id?'on':'');
-try{history.replaceState(null,'','#'+id)}catch(x){}mem('pg-tab',id);window.scrollTo(0,0);return false}
+try{history.replaceState(null,'','#'+id)}catch(x){}mem('pg-tab',id);b=document.querySelector('nav button.on');if(b&&b.hidden)b.hidden=false;if(b){v=b.parentNode;if(b.offsetTop<v.scrollTop||b.offsetTop+b.offsetHeight>v.scrollTop+v.clientHeight)v.scrollTop=b.offsetTop-6}
+fit();window.scrollTo(0,0);return false}
 function key(o){var k=o.v+'/'+o.l+o.p;return PICS[k]?k:(PICS[o.v+'/'+o.l]?o.v+'/'+o.l:'')}
 function mem(k,v){try{if(v===undefined)return sessionStorage.getItem(k);sessionStorage.setItem(k,v)}catch(x){return null}}
 function draw(w){var o=w.st,k=key(o),s=PICS[k]||'',im=w.querySelector('img');if(s.charAt(0)=='@')s=PICS[s.slice(1)];
@@ -2299,13 +2326,26 @@ function save(){try{localStorage.setItem(K,JSON.stringify(st))}catch(x){}apply()
 function apply(){for(var i=0;i<cs.length;i++){var x=!!st[cs[i].fkey],b=cs[i].querySelector('.fold');cs[i].classList.toggle('shut',x);
 b.textContent=x?'\\u25b8':'\\u25be';b.setAttribute('aria-expanded',x?'false':'true')}}
 function init(v,c){var h=c.firstChild,title=h.firstChild.textContent,msgs=c.querySelectorAll('.msgs>li').length,
-n=msgs||(c.id=='c-running'?c.querySelectorAll('.inv').length:c.querySelector('svg,.viewer')?0:c.querySelectorAll('table tr').length-1),b=document.createElement('button');
+dn=c.querySelector('[data-n]'),n=msgs||(dn?+dn.getAttribute('data-n'):c.querySelector('svg,.viewer')?0:c.querySelectorAll('table tr').length-1),b=document.createElement('button');
 c.fkey=(v.id=='v-overview'||v.id=='v-structure'?v.id:'module')+'/'+title;b.className='fold';b.title='Collapse / expand';h.insertBefore(b,h.childNodes[1]||null);
 if(n>0){var s=document.createElement('span');s.className='n'+(msgs?' hot':'');s.textContent=n;h.insertBefore(s,b.nextSibling)}
 h.addEventListener('click',function(ev){if(ev.target.tagName!='A'){st[c.fkey]=c.classList.contains('shut')?0:1;save()}})}
 for(i=0;i<vs.length;i++)(function(v){var c=v.querySelectorAll('.card'),d=document.createElement('div'),j;for(j=0;j<c.length;j++)init(v,c[j]);d.className='foldbar';
 [['Collapse all',1],['Expand all',0]].forEach(function(o){var b=document.createElement('button');b.textContent=o[0];b.onclick=function(){for(var j=0;j<c.length;j++)st[c[j].fkey]=o[1];save()};d.appendChild(b)});
 v.insertBefore(d,v.firstChild)})(vs[i]);apply()})();
+// links to the sections of a module page; the one on screen is marked
+(function(){var vs=document.querySelectorAll('.view'),i,tick=0;for(i=0;i<vs.length;i++)(function(v){if(v.id=='v-overview'||v.id=='v-structure')return;
+var cs=v.querySelectorAll('.card'),d=document.createElement('div');d.className='secs';for(var j=0;j<cs.length;j++)(function(c){var b=document.createElement('button');
+b.textContent=c.querySelector('h3').firstChild.textContent.replace(/ [(\\/].*/,'');b.onclick=function(){if(c.classList.contains('shut'))c.querySelector('h3').click();c.scrollIntoView()};b.card=c;d.appendChild(b)})(cs[j]);
+v.insertBefore(d,v.firstChild)})(vs[i]);
+function mark(){tick=0;var bs=document.querySelectorAll('.view.on .secs button'),top=bars()+20,on=0,i,y=-1e9;for(i=0;i<bs.length;i++){var t=bs[i].card.getBoundingClientRect().top;if(t<=top&&t>y){on=i;y=t}}
+for(i=0;i<bs.length;i++)bs[i].className=i==on?'on':''
+if(bs[on]){var p=bs[on].parentNode,l=bs[on].offsetLeft-p.offsetLeft;if(l<p.scrollLeft||l+bs[on].offsetWidth>p.scrollLeft+p.clientWidth)p.scrollLeft=l-20}}
+window.addEventListener('scroll',function(){if(!tick){tick=1;setTimeout(mark,80)}});
+var f=document.getElementById('find');if(!f)return;
+function tabs(go){var q=f.value.trim().toLowerCase(),b=document.querySelectorAll('nav button[data-v]'),first='',i;mem('pg-find',f.value);for(i=0;i<b.length;i++){var k=b[i].getAttribute('data-v'),own=k=='overview'||k=='structure',hit=k.toLowerCase().indexOf(q)>=0;
+b[i].hidden=!!q&&!own&&!hit&&b[i].className!='on';if(q&&!own&&hit&&!first)first=k}if(go&&first)show(first);fit()}
+f.value=mem('pg-find')||'';f.addEventListener('input',function(){tabs()});f.addEventListener('keydown',function(ev){if(ev.key=='Enter')tabs(1);if(ev.key=='Escape'){f.value='';tabs()}});tabs()})();
 // a reload comes back to the same place: tab (address, else storage), opened details, picture size, scroll position
 var y=mem('pg-y'),h=location.hash.replace('#','');if(!document.getElementById('v-'+h))h=mem('pg-tab')||'';show(document.getElementById('v-'+h)?h:'overview');
 (function(){var ds=document.querySelectorAll('details'),seen={},st={},i;try{st=JSON.parse(mem('pg-open')||'{}')||{}}catch(x){}
@@ -2333,7 +2373,7 @@ x.onload=x.onerror=function(){if(!done){gone();reload(0)}};x.src='stamp.js?'+Dat
 def digests(d):
     """(digest of the content, digest that also sees the ages in it) of a snapshot"""
     full = json.dumps({k: v for k, v in d.items() if k not in ('t', 'generated', 'watch')}, sort_keys=True)
-    calm = re.sub(r'\b\d+ (min|h|days?)\b|"(age|age_min|elapsed)": \d+|"read": "[^"]*"', '', full)
+    calm = re.sub(r'\b\d+ (min|h|days?)\b|"(age|age_min|elapsed|busy_min)": \d+|"read": "[^"]*"', '', full)
     code = str(mtime(os.path.abspath(__file__)))
     return [hashlib.sha256((x + code).encode('utf-8')).hexdigest()[:16] for x in (calm, full)]
 
@@ -2341,7 +2381,10 @@ def digests(d):
 def page(d, outdir):
     pics = pictures(d)
     tabs = [('overview', 'Overview')] + ([('structure', 'Structure')] if d.get('structure') else []) + [(m['name'], m['name']) for m in d['modules']]
-    nav = ''.join('<button data-v="%s" onclick="show(\'%s\')">%s</button>' % (k, k, e(l)) for k, l in tabs)
+    flags = {m['name']: m.get('flag') for m in d['modules']}
+    nav = '<div class="tabs">%s</div>' % ''.join('<button data-v="%s" onclick="show(\'%s\')"%s>%s%s</button>' % (
+        k, k, ' title="%s"' % e(flags[k][1]) if flags.get(k) else '', e(l), '<i class="dot %s">%s</i>' % (flags[k][0], {'red': '\u25cf', 'yellow': '\u25b2'}[flags[k][0]]) if flags.get(k) else '') for k, l in tabs) + (
+        '<input id="find" type="search" placeholder="find module" aria-label="show the tabs whose name contains this" title="show the tabs whose name contains this; Enter opens the first one">' if len(d['modules']) > 4 else '')
     views = '<div class="view" id="v-overview">%s</div>' % overview(d, outdir) + \
         ('<div class="view" id="v-structure">%s</div>' % structure_view(d, pics) if d.get('structure') else '') + \
         ''.join('<div class="view" id="v-%s">%s</div>' % (m['name'], detail(m, d, pics, outdir)) for m in d['modules'])

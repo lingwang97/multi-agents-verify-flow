@@ -41,6 +41,8 @@ env_tools/ - keep the files together: they import and call each other
                       last commit); used by progress.py
     run_state.py      state and remaining time of every run of an unfinished wsim / wsim_oeda
                       invocation; used by progress.py
+    agent_log.py      the sub-agents, their tasks and actions from the activity log of the
+                      hook .claude/hooks/activity_log.py; used by progress.py
 
 sflow/
     wsim              VCS flow                          (deployed to sim/)

@@ -40,17 +40,63 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|Bash|Read|Grep|Glob|Skill|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity_log.py\"",
+            "async": true
+          }
+        ]
       }
     ],
     "PostToolUse": [
-      { "matcher": "Write|Edit|MultiEdit|Bash|Read|Grep|Glob|Skill|Agent",
-        "hooks": [ { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity_log.py\"", "async": true } ] }
+      {
+        "matcher": "Write|Edit|MultiEdit|Bash|Read|Grep|Glob|Skill|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity_log.py\"",
+            "async": true
+          }
+        ]
+      }
     ],
     "SubagentStart": [
-      { "hooks": [ { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity_log.py\"", "async": true } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity_log.py\"",
+            "async": true
+          }
+        ]
+      }
     ],
     "SubagentStop": [
-      { "hooks": [ { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity_log.py\"", "async": true } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity_log.py\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Write|Edit|MultiEdit|Bash|Read|Grep|Glob|Skill|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity_log.py\"",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }

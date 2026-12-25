@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Activity log for the progress view (docs/ops/multi_agent_ops.md §2 "Progress view").
 
-Registered for PostToolUse, SubagentStart and SubagentStop. Appends one JSON line
-per event to <repo>/sim/progress/activity.jsonl (untracked, local only), which
+Registered for PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart and
+SubagentStop (all `async`). Appends one JSON line per event to
+<repo>/sim/progress/activity.jsonl (untracked, local only), which
 script/env_tools/progress.py reads to show what each sub-agent is doing now.
+Without PreToolUse only finished actions are known, without PostToolUseFailure a
+failed command counts as running until the next action.
 
 What is recorded - and nothing else:
   tool      a sub-agent's tool call (the input carries `agent_id`): tool name and
@@ -12,7 +15,10 @@ What is recorded - and nothing else:
             Bash: only a wsim / wsim_oeda command line or a script/ or skill
             script with its arguments (cut at 140 characters); any other command
             is reduced to its program name
-  dispatch  the leader's Agent call: sub-agent type and the short description
+            with the call id, the run time and whether it failed (not the error)
+  begin     the same call when it starts (PreToolUse)
+  dispatch  the leader's Agent call: sub-agent type, the short description and,
+            once known, the id of the sub-agent
   start / stop   a sub-agent started / ended
 Never recorded: file contents, tool output, prompts, search patterns, the
 sub-agent's messages, the leader's own tool calls.
@@ -71,7 +77,14 @@ def record(data, root):
         rec["ev"] = "start"
     elif event == "SubagentStop":
         rec["ev"] = "stop"
-    elif event == "PostToolUse":
+    elif event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+        ev = "begin" if event == "PreToolUse" else "tool"
+        if data.get("tool_use_id"):
+            rec["id"] = str(data["tool_use_id"])[-12:]
+        if isinstance(data.get("duration_ms"), (int, float)):
+            rec["ms"] = int(data["duration_ms"])
+        if event == "PostToolUseFailure":
+            rec["fail"] = 1
         tool = data.get("tool_name") or ""
         ti = data.get("tool_input") or {}
         if not isinstance(ti, dict):
@@ -80,16 +93,19 @@ def record(data, root):
             if aid:
                 return None
             rec.update(ev="dispatch", atype=str(ti.get("subagent_type") or ""), what=str(ti.get("description") or "")[:80])
+            resp = data.get("tool_response")
+            if isinstance(resp, dict) and resp.get("agentId"):
+                rec["agent"] = str(resp["agentId"])[:80]
         elif not aid:
             return None                     # the leader's own tool calls are not logged
         elif tool.lower() in FILE_TOOLS:
-            rec.update(ev="tool", tool=tool, what=rel_path(ti.get("file_path") or ti.get("notebook_path") or ti.get("path") or "", root))
+            rec.update(ev=ev, tool=tool, what=rel_path(ti.get("file_path") or ti.get("notebook_path") or ti.get("path") or "", root))
         elif tool == "Bash":
-            rec.update(ev="tool", tool=tool, what=command_summary(ti.get("command")))
+            rec.update(ev=ev, tool=tool, what=command_summary(ti.get("command")))
         elif tool == "Skill":
-            rec.update(ev="tool", tool=tool, what=str(ti.get("skill") or "")[:60])
+            rec.update(ev=ev, tool=tool, what=str(ti.get("skill") or "")[:60])
         else:
-            rec.update(ev="tool", tool=tool, what="")
+            rec.update(ev=ev, tool=tool, what="")
     else:
         return None
     return rec
