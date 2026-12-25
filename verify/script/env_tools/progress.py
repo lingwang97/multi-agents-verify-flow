@@ -8,12 +8,15 @@ snapshot plus its views under sim/progress/:
                    points, UVC files, reference model, cases, runs, bugs,
                    coverage, open gaps; on top: decisions waiting for the user,
                    alerts, simulations running now, trends, env structure)
-  index.html       the dashboard, self-contained (no external resource); reloads itself and
+  index.html       the dashboard, self-contained (no external resource); reloads itself when something changed and
                    comes back to the same tab, scroll position and opened details. Every
                    section can be collapsed (remembered by the browser). Links to the logs
                    work where the browser reaches sim/
   waves/           one viewer file per failed run with a waveform (GTKWave .gtkw, Verdi .rc):
                    interface signals of the module loaded, cursor at the first error
+  src/             source pages of the UVC, sequence, test and env files with line numbers and the
+                   changes against the generated file / the last commit (src_view.py)
+  stamp.js         what the open page looks at to see whether there is something new
   structure/       envdiag.py output: the env structure as it is in the code now, compared
                    with docs/structure/baseline (made again only when a source changed)
 
@@ -52,7 +55,6 @@ Read-only outside sim/progress/. Python 3.6+, standard library only.
 """
 import argparse
 import base64
-import difflib
 import glob
 import hashlib
 import html
@@ -72,6 +74,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_t
 sys.path.insert(0, HERE)
 import cov_gaps      # noqa: E402  (coverage.dat parser, DUT/TB source filter)
 import ops_watch     # noqa: E402  (process list)
+import src_view      # noqa: E402  (source pages with the changes marked)
 import wave_cfg      # noqa: E402  (viewer files that open a waveform at the error)
 
 REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
@@ -394,6 +397,30 @@ def uvc_baseline(unit):
     return base
 
 
+def base_of(unit):
+    if 'base' not in unit:
+        unit['base'] = uvc_baseline(unit)
+    return unit['base']
+
+
+def source_files(units):
+    """{path below verify/: generated counterpart or None} of the files that get a source page"""
+    out = {}
+    for u in units:
+        root = os.path.join(VERIFY, 'uvc', u['name'])
+        if u['kind'] == 'module' and os.path.isdir(root):
+            base = base_of(u)
+            for d, _, fs in os.walk(root):
+                for f in fs:
+                    if f.endswith(('.sv', '.svh')):
+                        q = os.path.join(d, f)
+                        ref = os.path.join(base, os.path.relpath(q, root)) if base else None
+                        out[os.path.relpath(q, VERIFY).replace(os.sep, '/')] = ref if ref and os.path.isfile(ref) else None
+    for k in ('seq', 'test', 'env'):
+        out.update((k + '/' + os.path.basename(q), None) for q in glob.glob(os.path.join(VERIFY, k, '*.sv*')) if q.endswith(('.sv', '.svh')))
+    return out
+
+
 def own_writes(unit, paths):
     """The files among paths (files or trees) that somebody edited after the generator wrote them.
 
@@ -401,7 +428,7 @@ def own_writes(unit, paths):
     files there is no such reference: one written within a minute of json/module.json (rewritten by every
     generator run, last by it) or of an unchanged file of this UVC came from the generator (or the checkout)."""
     root = os.path.join(VERIFY, 'uvc', unit['name'])
-    base = uvc_baseline(unit) if unit['kind'] == 'module' and os.path.isdir(root) else None
+    base = base_of(unit) if unit['kind'] == 'module' and os.path.isdir(root) else None
     born, out, rest = [mtime(os.path.join(VERIFY, 'json', 'module.json'))], [], []
     for p in paths:
         for f in [os.path.join(d, x) for d, _, fs in os.walk(p) for x in fs] if os.path.isdir(p) else [p]:
@@ -419,11 +446,11 @@ def norm_lines(path):
     return [l.rstrip() for l in read(path).splitlines()]
 
 
-def uvc_files(unit, now, active_s):
+def uvc_files(unit, now, active_s, pages):
     src = os.path.join(VERIFY, 'uvc', unit['name'], 'src')
     if unit['kind'] != 'module' or not os.path.isdir(src):
         return []
-    base = uvc_baseline(unit)
+    base = base_of(unit)
     out = []
     for f in sorted(os.listdir(src)):
         p = os.path.join(src, f)
@@ -431,12 +458,10 @@ def uvc_files(unit, now, active_s):
             continue
         cur = norm_lines(p)
         ref = os.path.join(base, 'src', f) if base else None
+        shown = pages.get('uvc/%s/src/%s' % (unit['name'], f)) or {}
         if ref and os.path.isfile(ref):
-            add = rem = 0
-            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, norm_lines(ref), cur, autojunk=False).get_opcodes():
-                if tag != 'equal':
-                    rem += i2 - i1
-                    add += j2 - j1
+            add, rem = shown['gen'] if shown.get('gen') else src_view.compare(norm_lines(ref), cur)[0::2]
+            add = add if isinstance(add, int) else len(add)
             changed, state = '+%d / -%d' % (add, rem), ('pending' if add + rem == 0 else 'done')
         elif base:
             changed, state = '+%d' % len(cur), 'done'
@@ -455,9 +480,13 @@ def uvc_files(unit, now, active_s):
         if 'TODO' in text:
             facts.append('%d TODO' % text.count('TODO'))
         note = ['added by hand'] if (base and not (ref and os.path.isfile(ref))) else (['generated stub'] if state == 'pending' else [])
-        out.append({'name': f, 'state': state, 'changed': changed, 'last': stamp(m) if state != 'pending' else '-',
+        out.append({'name': f, 'page': page_path(shown), 'git': shown.get('git'), 'state': state, 'changed': changed, 'last': stamp(m) if state != 'pending' else '-',
                     'note': note[0] if note else '', 'facts': ', '.join(facts)})
     return out
+
+
+def page_path(shown):
+    return 'sim/progress/src/' + shown['page'] if shown else ''
 
 
 def ref_model(unit, texts, kv=None):
@@ -540,6 +569,23 @@ def known_error(log, after=4):
     if key not in LOGS['new']:
         LOGS['new'][key] = LOGS['old'][key] if key in LOGS['old'] else first_error(log, after=after)
     return LOGS['new'][key]
+
+
+AT_RE = re.compile(r'([\w./\\:~-]+\.svh?)(?:\((\d+)\)|"?,\s*(\d+)|:(\d+))')
+
+
+def source_at(err, pages, names):
+    """[source page, line] of the first place below verify/ that an error names, [] without one"""
+    for n, text in err['text'] if err else []:
+        if n < err['line']:
+            continue
+        for m in AT_RE.finditer(text):
+            path = os.path.normpath(m.group(1)).replace('\\', '/')
+            path = path.rsplit('verify/', 1)[-1]
+            path = path if path in pages else names.get(os.path.basename(path), '')
+            if path:
+                return [page_path(pages[path]), int(m.group(2) or m.group(3) or m.group(4))]
+    return []
 
 
 def tail_lines(log, count=10):
@@ -861,13 +907,12 @@ def agents_now(groups, invs, now, active_s):
     return sorted(out, key=lambda a: -a['t'])
 
 
-def newest_code(unit, seqtest, test):
-    """(mtime, path) of the newest source a case depends on: UVC(s), its test and sequence, the block/subsystem bases"""
+def newest_code(unit, own):
+    """(mtime, path) of the newest source a case depends on: UVC(s), its test and sequences (own), the block/subsystem bases"""
     mods = unit.get('members') or [unit['name']]
     if 'code' not in unit:
         unit['code'] = max([(mtime(f), f) for m in mods for f in glob.glob(os.path.join(VERIFY, 'uvc', m, '**', '*.sv'), recursive=True)] +
                            [(mtime(f), f) for k in ('seq', 'test') for f in glob.glob(os.path.join(VERIFY, k, '%s_*base*.sv' % unit['name']))] + [(0, '')])
-    own = [seqtest[c] for c in (test, re.sub(r'_test$', '_seq', test)) if c in seqtest]
     return max([unit['code']] + [(mtime(f), f) for f in own])
 
 
@@ -975,8 +1020,27 @@ def collect(active_min=15):
     project, units = load_config()
     cases = {u['name']: load_cases(u['name']) for u in units}
     case_mod = {c: n for n, cl in cases.items() for c, _, _ in cl}
-    code = {k: {c: p for p in glob.glob(os.path.join(VERIFY, k, '*.sv')) for c in re.findall(r'^\s*class\s+(\w+)', read(p), re.M)} for k in ('seq', 'test')}
-    classes, seqtest = set(code['test']), dict(code['seq'], **code['test'])
+    code = {'seq': {}, 'test': {}}               # class -> (path, line, text)
+    for k in code:
+        for p in glob.glob(os.path.join(VERIFY, k, '*.sv')):
+            text = read(p)
+            for c in re.finditer(r'^[ \t]*class\s+(\w+).*?(?=^\s*endclass|\Z)', text, re.S | re.M):
+                code[k][c.group(1)] = (p, text.count('\n', 0, c.start()) + 1, c.group(0))
+    pages = src_view.Pages(VERIFY, os.path.join(SIM, 'progress', 'src')).update(source_files(units))
+    names = {}
+    for q in pages:                              # a log that names a file without its directory
+        names[os.path.basename(q)] = '' if os.path.basename(q) in names else q
+
+    def class_page(k, c):
+        q, line, _ = code[k][c]
+        shown = pages.get(k + '/' + os.path.basename(q))
+        return ['%s#L%d' % (page_path(shown), line), c] if shown else []
+
+    def seqs_of(test):
+        """Sequence classes of a test: <case>_seq by the naming rule, then the ones its class names"""
+        rule = re.sub(r'_test$', '_seq', test)
+        used = set(re.findall(r'\w+', code['test'][test][2])) if test in code['test'] else set()
+        return ([rule] if rule in code['seq'] else []) + sorted(c for c in used if c in code['seq'] and c != rule and 'base' not in c)
     log_cache = os.path.join(SIM, 'progress', 'log_cache.json')
     LOGS['old'], LOGS['new'] = LOGS['new'] or load_json(log_cache, {}), {}
     procs = ops_watch.processes()
@@ -1005,14 +1069,16 @@ def collect(active_min=15):
         prog_path = os.path.join(fdir, 'PROGRESS.md')
         devm, dbgm = [os.path.join(VERIFY, 'docs', 'memory', k, name + '.md') for k in ('dev', 'debug')]
         prog_text = read(prog_path)
-        comps = uvc_files(u, now, active_s)
+        comps = uvc_files(u, now, active_s, pages)
         rm = ref_model(u, [prog_text, read(devm)], section_kv(prog_text, r'reference model'))
         bodies = seq_bodies(name)
 
         # ---- cases: latest result per flow, rounds, failure streak
         crow, latest = [], {'oEDA': {}, 'VCS': {}}
         for case, test, _ in my_cases:
-            row = {'name': case, 'body': bodies.get(re.sub(r'_test$', '_seq', test), '-') if test in classes else 'none', 'oeda': '-', 'vcs': '-', 'rounds': 0, 'sig': '', 'streak': 0}
+            seqs = seqs_of(test)
+            row = {'name': case, 'seqs': [x for x in (class_page('seq', c) for c in seqs[:4]) if x], 'test': class_page('test', test) if test in code['test'] else [],
+                   'body': (bodies.get(seqs[0], '-') if seqs else '-') if test in code['test'] else 'none', 'oeda': '-', 'vcs': '-', 'rounds': 0, 'sig': '', 'streak': 0}
             for inv in mine:
                 st = [s for c, s in inv['runs'] if c == case]
                 if not st:
@@ -1027,7 +1093,8 @@ def collect(active_min=15):
             for inv, worst in sorted(row.pop('last', {}).values(), key=lambda x: -x[0]['end']):
                 info = run_info(inv, case, worst, case_mod)
                 info['open'] = wave_command(info)
-                src = newest_code(u, seqtest, test)
+                src = newest_code(u, [code['seq'][c][0] for c in seqs] + ([code['test'][test][0]] if test in code['test'] else []))
+                info['at'] = source_at(info['err'], pages, names)
                 info['stale'] = rel(src[1]) if src[0] > (inv['start'] or inv['end']) else ''
                 view = view_file(info, u.get('members') or [name])
                 views.add(view)
@@ -1438,7 +1505,7 @@ def demo():
                 'wave': run + '/wave.fst' if oeda == 'pass' else '', 'err': err, 'tail': [], 'iters': 1,
                 'rerun': './wsim_oeda -c %s%s' % (n, ' -seed 271828' if built else '')}
         info['open'] = 'gtkwave %s/wave.fst' % run[4:] if info['wave'] else ''
-        info.update(view='', stale='')
+        info.update(view='', stale='', at=[])
         return {'name': n, 'body': body, 'oeda': oeda, 'vcs': '-', 'rounds': rounds, 'sig': err['sig'] if err else '', 'info': {'oEDA': info}}
     mod_a = {
         'name': 'mod_a', 'level': 'block',
@@ -1675,6 +1742,22 @@ def also_line(a):
     return ''.join('<span class="sub act">+ %s: %s</span>' % (e(x['type']), e(M(x['activity']))) for x in a.get('also', []))
 
 
+def failures(ms):
+    """[{text, at, cases: [(module, case, flow)]}] of the latest failed results, the same error together, most cases first"""
+    out = {}
+    for m in ms:
+        for x in m['cases']:
+            for flow, i in sorted(x['info'].items()):
+                if i['result'] == 'pass':
+                    continue
+                sig = re.sub(r'^(UVM_\w+)\s+@\s*[^:]*:\s*\S+\s*', r'\1 ', i['err']['sig']) if i['err'] else '%s - no error line in the log' % i['result']
+                key = re.sub(r"\d*'?h[0-9a-fA-F_xz]+\b|0x[0-9a-fA-F]+|\b[0-9a-f]*\d[0-9a-f]*\b", '#', sig)
+                g = out.setdefault(key, {'text': sig, 'at': [], 'cases': []})
+                g['at'] = g['at'] or i.get('at') or []
+                g['cases'].append((m['name'], x['name'], flow))
+    return sorted(out.values(), key=lambda g: (-len(g['cases']), g['text']))
+
+
 def overview(d, outdir):
     ms = d['modules']
     f = {k: sum(m['features'].get(k, 0) for m in ms) for k in FEAT_KEYS}
@@ -1710,6 +1793,13 @@ def overview(d, outdir):
         ' &nbsp;|&nbsp; ' + ''.join('<span><i class="st s-%s">%s</i>%s</span>' % (s, ICON[s], s) for s in ('done', 'active', 'blocked', 'pending', 'na')) + '</div>'
     body = table(['Module', 'Agent / current activity', 'Stages 1-8', 'Feature points', 'oEDA pass', 'VCS pass', 'DUT line cov', 'Open bugs', 'Open gaps'], rows, 'mods')
     out.append(card('Modules', (body + legend) if rows else '<p class="mute">%s</p>' % 'no modules in the config yet', 'click a module for details', 'c-modules'))
+    fails = failures(ms)
+    out.append(card('Failing cases', table(['First error (without time and component)', 'Results', 'Cases', 'Source'], [
+        ['<code>%s</code>' % e(g['text']), '%d' % len(g['cases']),
+         ''.join('<span class="sim">%s <span class="sub inl">%s</span></span>' % (jump(m, 'tests', e(c), c + '/' + fl), e(fl)) for m, c, fl in g['cases'][:8]) +
+         ('<span class="sub">+ %d more</span>' % (len(g['cases']) - 8) if len(g['cases']) > 8 else ''),
+         file_link('%s#L%d' % tuple(g['at']), '%s:%d' % (os.path.basename(g['at'][0])[:-5], g['at'][1]), outdir) if g['at'] else '<span class="mute">-</span>'] for g in fails]),
+        'latest result of each case and flow; errors that differ only in numbers are one line', 'c-fails'))
     out.append(card('Agents at work', table(['Agent', 'Module', 'Doing', 'Last sign', 'Since'], [
         ['<b>%s</b>' % e(a['type']), '<a href="#%s" onclick="return show(\'%s\')">%s</a>' % (a['mod'], a['mod'], e(a['mod'])) if a['mod'] else '<span class="mute">whole project</span>',
          e(M(a['activity'])), '%d min ago' % (a['age_min'] or 0), '<span class="nw">%s</span>' % e(a['since'])] for a in ag]),
@@ -1818,9 +1908,9 @@ def module_structure(m, d, pics):
 def href(path, outdir):
     """Link from the page to a file of the repo"""
     try:
-        return quote(os.path.relpath(os.path.join(REPO, path), outdir).replace('\\', '/'))
+        return quote(os.path.relpath(os.path.join(REPO, path), outdir).replace('\\', '/'), safe='/#')
     except ValueError:                           # another drive (Windows)
-        return 'file:///' + quote(os.path.join(REPO, path).replace('\\', '/'), safe='/:')
+        return 'file:///' + quote(os.path.join(REPO, path).replace('\\', '/'), safe='/:#')
 
 
 def file_link(path, text, outdir):
@@ -1860,6 +1950,12 @@ def command_row(label, cmd):
         e(label), e('cd %s && %s' % (shlex.quote(SIM.replace('\\', '/')), cmd)))
 
 
+def seq_cell(x, outdir):
+    body = chip('done', 'filled') if x['body'] == 'filled' else chip('pending', {'stub': 'TODO stub', 'empty': 'empty', 'none': 'no test class'}[x['body']]) if x['body'] != '-' else ''
+    links = [('sequence' if len(x.get('seqs') or []) == 1 else c, p, c) for p, c in x.get('seqs') or []] + ([('test',) + tuple(x['test'])] if x.get('test') else [])
+    return (body or ('' if links else '<span class="mute">-</span>')) + ''.join('<span class="sub nw" title="%s">%s</span>' % (e(c), file_link(p, t, outdir)) for t, p, c in links)
+
+
 def run_block(mod, case, info, outdir):
     """Expandable line of one case and flow: first error in its log context, waveform and rerun commands"""
     err, bad = info['err'], info['result'] != 'pass'
@@ -1868,8 +1964,9 @@ def run_block(mod, case, info, outdir):
     facts = [x for x in (('seed ' + info['seed']) if info['seed'] else '', 'first failed of %d iterations' % info['iters'] if bad and info['iters'] > 1 else '',
                          ('time ' + err['time']) if err and err['time'] else '', err['comp'] if err else '', err['src'] if err else '',
                          ('log line %d' % err['line']) if err else '') if x]
+    at = info.get('at')
     links = ''.join('<a href="%s" target="_blank" rel="noopener">%s</a>' % (e(href(p, outdir)), e(t)) for p, t in
-                    ((info['log'], os.path.basename(info['log'])), (info['dir'], 'run directory')) if p)
+                    (('%s#L%d' % tuple(at) if at else '', 'source line' + (' (file changed after the run)' if info.get('stale') else '')), (info['log'], os.path.basename(info['log'])), (info['dir'], 'run directory')) if p)
     lines = err['text'] if err else info['tail']
     pre = '<pre>%s</pre>' % ''.join('<span%s><i>%s</i>%s</span>' % (' class="hit-line"' if err and n == err['line'] else '', n, e(t)) for n, t in lines) if lines else ''
     if info.get('open'):
@@ -1900,8 +1997,9 @@ def detail(m, d, pics, outdir):
     rm = m['ref_model']
     cstate = {'pending': 'untouched', 'active': 'being edited', 'done': 'changed', 'na': 'unknown'}
     out.append('<div class="two">%s%s</div>' % (
-        card('UVC components', table(['File', 'State', 'Lines vs generated', 'Last edit', 'Found in the file'],
-                                     [['<code>%s</code>' % e(x['name']), chip(x['state'], cstate[x['state']]), e(x['changed']),
+        card('UVC components', table(['File (opens source)', 'State', 'Lines vs generated', 'Last edit', 'Found in the file'],
+                                     [['<code>%s</code>' % (file_link(x['page'], x['name'], outdir) if x.get('page') else e(x['name'])), chip(x['state'], cstate[x['state']]),
+                                       e(x['changed']) + ('<span class="sub nw">%s</span>' % e('uncommitted +%d / -%d' % tuple(x['git'])) if isinstance(x.get('git'), list) and any(x['git']) else ''),
                                        '<span class="nw">%s</span>' % e(x['last']), e(', '.join(y for y in (x['note'], x['facts']) if y))]
                                       for x in m['components']]), 'measured from the files', sec('uvc')),
         card('Reference model', '<dl class="kv">%s</dl>' % ''.join('<dt>%s</dt><dd>%s</dd>' % kv for kv in (
@@ -1913,8 +2011,7 @@ def detail(m, d, pics, outdir):
     out.append(card('Test cases / sequences', (case_filter(m['name'], tags) if tags else '') + table(
         ['Case', 'Sequence body', 'oEDA', 'VCS', 'Runs', 'First error, log and waveform of the last run'],
         [['<code>%s</code>' % e(x['name']),
-          chip('done', 'filled') if x['body'] == 'filled' else
-          (chip('pending', {'stub': 'TODO stub', 'empty': 'empty', 'none': 'no test class'}[x['body']]) if x['body'] != '-' else '<span class="mute">-</span>'),
+          seq_cell(x, outdir),
           result_cell(x['oeda'], x['info'].get('oEDA'), outdir), result_cell(x['vcs'], x['info'].get('VCS'), outdir),
           '%d' % x['rounds'], ''.join(run_block(m['name'], x['name'], x['info'][k], outdir) for k in ('oEDA', 'VCS') if k in x['info'])]
          for x in m['cases']], 'cases', tags), 'runs = invocations that ran the case; click a result to open its log', sec('tests')))
@@ -2091,8 +2188,23 @@ if(y){window.scrollTo(0,+y);window.addEventListener('load',function(){window.scr
 window.addEventListener('pagehide',function(){mem('pg-y',String(window.pageYOffset))});
 // not a meta refresh: that one goes back to the address the page was opened with, and does nothing when it has a #part.
 // Selected text (a command being copied) or a name being typed holds the reload back for up to a minute.
-(function next(held){setTimeout(function(){if(held<6&&(String(window.getSelection?getSelection():'')||(document.activeElement||{}).tagName=='INPUT'))next(held+1);else location.reload()},held?10000:REFRESH*1000)})(0);
+// Every REFRESH s stamp.js says whether the snapshot differs from the one shown: other content reloads at once, only older
+// ages ("12 min ago") after 5 min; without a readable stamp.js the page reloads each time.
+(function(){var born=Date.now();
+function reload(held){if(held<6&&(String(window.getSelection?getSelection():'')||(document.activeElement||{}).tagName=='INPUT'))setTimeout(function(){reload(held+1)},10000);else location.reload()}
+function look(){setTimeout(function(){var x=document.createElement('script'),done=0;function gone(){if(x.parentNode)x.parentNode.removeChild(x)}
+window.STAMP=function(dg,made,every,when){done=1;gone();if(dg[0]!=DIGEST[0]||(dg[1]!=DIGEST[1]&&Date.now()-born>300000)){reload(0);return}
+MADE=made;EVERY=every;document.getElementById('snap').textContent=when;look()};
+x.onload=x.onerror=function(){if(!done){gone();reload(0)}};x.src='stamp.js?'+Date.now();document.body.appendChild(x)},REFRESH*1000)}look()})();
 """
+
+
+def digests(d):
+    """(digest of the content, digest that also sees the ages in it) of a snapshot"""
+    full = json.dumps({k: v for k, v in d.items() if k not in ('t', 'generated', 'watch')}, sort_keys=True)
+    calm = re.sub(r'\b\d+ (min|h|days?)\b|"(age|age_min|elapsed)": \d+|"read": "[^"]*"', '', full)
+    code = str(mtime(os.path.abspath(__file__)))
+    return [hashlib.sha256((x + code).encode('utf-8')).hexdigest()[:16] for x in (calm, full)]
 
 
 def page(d, outdir):
@@ -2108,14 +2220,15 @@ def page(d, outdir):
             '<header><h1>%s - %s</h1><span>%s</span></header><p class="demo" id="old" hidden></p>%s<nav>%s</nav><main>%s</main>'
             '<script>%s</script></body></html>'
             % ('en', d['refresh_s'], 'Verification progress', CSS, 'Verification progress', e(d['project']),
-               e('snapshot %s - the page reloads every %d s; the data is as new as the last progress.py run - agent activity: %s'
-                 % (d['generated'], d['refresh_s'], 'from the activity hook' if d.get('hook') else 'inferred from file times (activity hook not registered)')),
-               note, nav, views, 'var PICS=%s,REFRESH=%d,MADE=%d,EVERY=%d;' % (json.dumps(pics), d['refresh_s'], d.get('t', 0), d.get('watch') or 0) + JS))
+               'snapshot <span id="snap">%s</span> - %s' % (e(d['generated']), e('the page looks every %d s and reloads when something changed; the data is as new as the last progress.py run - agent activity: %s'
+                 % (d['refresh_s'], 'from the activity hook' if d.get('hook') else 'inferred from file times (activity hook not registered)'))),
+               note, nav, views, 'var PICS=%s,REFRESH=%d,MADE=%d,EVERY=%d,DIGEST=%s;' % (json.dumps(pics), d['refresh_s'], d.get('t', 0), d.get('watch') or 0, json.dumps(digests(d))) + JS))
 
 
 def write_all(d, outdir):
     write_atomic(os.path.join(outdir, 'status.json'), json.dumps(d, indent=1))
     write_atomic(os.path.join(outdir, 'index.html'), page(d, os.path.abspath(outdir)))
+    write_atomic(os.path.join(outdir, 'stamp.js'), 'if(window.STAMP)STAMP(%s);\n' % json.dumps([digests(d), d.get('t', 0), d.get('watch') or 0, d['generated']])[1:-1])
 
 
 def main():
