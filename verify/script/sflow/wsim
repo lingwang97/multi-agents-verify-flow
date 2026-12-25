@@ -241,7 +241,12 @@ function print_result()
     else
         caseseed=$(grep -oP '\+ntb_random_seed\=\K[0-9]+' sim.log)
         if ! grep  -q "$casename[[:space:]]\+" ${sim_dir}/fail_wave.txt;then
-            echo "./wsim -c $casename -fsdb -seed $caseseed${OPTS_CMD_PLUSARGS//+/ +}"  >>${sim_dir}/fail_wave.txt
+            # a gate/post failure is rerun at its level, corner and mtm, not at RTL
+            local level_opts=""
+            if [[ $OPTS_LEVEL == "gate" || $OPTS_LEVEL == "post" ]]; then
+                level_opts=" -l $OPTS_LEVEL${OPTS_CORNER:+ -corner $OPTS_CORNER}${OPTS_MTM:+ -mtm $OPTS_MTM}"
+            fi
+            echo "./wsim -c $casename$level_opts -fsdb -seed $caseseed${OPTS_CMD_PLUSARGS//+/ +}"  >>${sim_dir}/fail_wave.txt
         fi
         cm_post -dir $sim_dir$comp_dir/simv.vdb -test_status "fail"
 

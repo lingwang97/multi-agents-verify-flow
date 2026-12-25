@@ -131,7 +131,7 @@ def check_point(f, mod, rows):
     known, unknown = named_cases(f['cases'], mod, rows)
     if f['status'] != 'done':
         return known, unknown, []
-    states = {c: [rows[c][k] for k in ('oeda', 'vcs')] for c in known}
+    states = {c: [rows[c][k] for k in (('oeda', 'vcs') if rows[c].get('pre', True) else ('gate', 'post'))] for c in known}      # RTL results; the netlist ones of a gate_only case
     fails = [c for c in known if any(s != '-' and kind(s) == 'fail' for s in states[c])]
     never = [c for c in known if c not in fails and 'pass' not in states[c]]
     old = [c for c in known if c not in fails and c not in never and all(i.get('stale') for i in rows[c]['info'].values() if i['result'] == 'pass')]

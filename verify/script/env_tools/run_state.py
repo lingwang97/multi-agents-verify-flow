@@ -70,6 +70,39 @@ def median(vals):
     return vals[len(vals) // 2] if vals else None
 
 
+def selection(tests):
+    """{case: (pre-sim, post-sim)} of the "tests" of a json/case file, the way testjson2lst.py selects them for a module
+    or group: '#' in the name = disabled (left out), gate_only = never at RTL, gate_post_sim = at -l gate|post"""
+    on = lambda v, k: v.get(k) == 'true'
+    return {c: (not on(v, 'gate_only'), on(v, 'gate_post_sim')) for c, v in (tests or {}).items() if isinstance(v, dict) and '#' not in c}
+
+
+LEVEL = re.compile(r'^.*_(|min|max|typ)_(|typ|bst|wst)_(rtl|gate|post|prepost)(?:_[a-z]+)*$', re.I)
+
+
+def vcs_flow(inv_dir, simdirs):
+    """(flow name, wsim options) of a wsim invocation: ('VCS', '') at RTL, ('VCS post wst', ' -l post -corner wst') after it.
+    Every level and corner is a flow of its own. The level is in the dir name and the run dirs; a fixed name (-nopostfix -tag)
+    without run dirs shows it only in the defines of the compile log"""
+    m = LEVEL.match(os.path.basename(inv_dir))
+    ran = [r.group(1).lower() for r in (re.search(r'_iter\d+_([A-Za-z]+)$', os.path.basename(s)) for s in simdirs) if r]
+    level = ran[0] if ran else m.group(3).lower() if m else ''
+    corner, mtm = (m.group(2).lower(), m.group(1).lower()) if m else ('', '')
+    if not m and level in ('', 'gate', 'post'):
+        for log in sorted(glob.glob(os.path.join(inv_dir, 'comp_*', 'compile.log')))[:1]:
+            try:
+                with open(log, encoding='utf-8', errors='replace') as f:
+                    head = f.read(100000)
+            except (OSError, IOError):
+                head = ''
+            level = level or ('post' if '+define+POST_SIM' in head else 'gate' if '+define+GPL_SIM' in head else '')
+            corner = next((c for c, d in (('wst', 'MIN'), ('bst', 'MAX')) if '+define+CORNER_' + d in head), '')
+    if level not in ('gate', 'post'):
+        return 'VCS', ''
+    corner = corner or 'typ'                    # the Makefile default
+    return ' '.join(['VCS', level, corner] + ([mtm] if mtm else [])), ' -l %s -corner %s%s' % (level, corner, ' -mtm ' + mtm if mtm else '')
+
+
 def results(inv_dir):
     """{run name or case: status} of result.txt"""
     out = {}

@@ -165,7 +165,7 @@ Open `sim/progress/index.html` in a browser that reaches `sim/` (the links to lo
 
 | Where | What it shows |
 |---|---|
-| Overview: state | pass rate per flow over **all** defined cases, the eight stages per module, alerts, decisions waiting for you |
+| Overview: state | pass rate per flow over all RTL cases that a regression selects, gate / post-layout cases counted apart, the eight stages per module, alerts, decisions waiting for you |
 | Overview: failures | `Failing cases` of all modules grouped by first error, with one command that reruns the group; `Regression comparison` (new failures, fixed, still failing); `oEDA and VCS disagree` |
 | Overview: now | `Running now`: state of every selected case, progress and estimated remaining time; `Agents at work`: task, running call and latest checkpoint of each sub-agent |
 | Structure | env structure from the code, now and baseline, with the differences linked to their source lines |

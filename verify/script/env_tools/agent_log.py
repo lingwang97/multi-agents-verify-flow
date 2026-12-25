@@ -141,7 +141,7 @@ def sims_of(recs, invs, until):
             continue
         flow, target = 'oEDA' if m.group(1) == 'wsim_oeda' else 'VCS', t.group(1) or t.group(2)
         end = until if r.get('open') else r['t']
-        hit = [i for i in invs if i['flow'] == flow and i['target'] == target and r['t0'] - 10 <= i['start'] <= end + 10 and i not in out]
+        hit = [i for i in invs if i['flow'].split()[0] == flow and i['target'] == target and r['t0'] - 10 <= i['start'] <= end + 10 and i not in out]
         out += hit[:1]
     return out
 
