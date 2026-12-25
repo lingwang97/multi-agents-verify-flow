@@ -8,7 +8,10 @@ snapshot plus its views under sim/progress/:
                    points, UVC files, reference model, cases, runs, bugs,
                    coverage, open gaps; on top: decisions waiting for the user,
                    alerts, simulations running now, trends, env structure)
-  index.html       the dashboard, self-contained (no external resource), reloads itself
+  index.html       the dashboard, self-contained (no external resource); reloads itself and
+                   comes back to the same tab, scroll position and opened details. Every
+                   section can be collapsed (remembered by the browser). Links to the logs
+                   work where the browser reaches sim/
   structure/       envdiag.py output: the env structure as it is in the code now, compared
                    with docs/structure/baseline (made again only when a source changed)
 
@@ -46,10 +49,12 @@ import html
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_tools
 sys.path.insert(0, HERE)
@@ -474,16 +479,43 @@ def seq_bodies(name):
 
 
 # ------------------------------------------------------------------ simulation runs
-def first_error(log):
+UVM_AT_RE = re.compile(r'^(?:UVM_ERROR|UVM_FATAL)\s+(?:(\S+)\((\d+)\)\s+)?@\s*([\d.]+\s?\w*)\s*:\s*(\S+)')
+
+
+def first_error(log, before=4, after=4):
+    """The first error of a log: {sig, line, time, comp, src, text: [[line number, text]...]}, None without one"""
+    prev, hit = [], None
     try:
         with open(log, encoding='utf-8', errors='replace') as f:
-            for line in f:
+            for n, line in enumerate(f, 1):
+                line = line.rstrip()
+                if hit:
+                    hit['text'].append([n, line[:300]])
+                    if n >= hit['line'] + after:
+                        break
+                    continue
                 if re.match(r'^\s*(UVM_ERROR|UVM_FATAL)\s+(?!:)', line) or line.startswith('%Error') or line.startswith('Error-['):
-                    s = re.sub(r'^\s*(UVM_\w+)\s+\S+\(\d+\)\s+@', r'\1 @', line.strip())
-                    return s[:170]
+                    m = UVM_AT_RE.match(line.strip())
+                    hit = {'sig': re.sub(r'^\s*(UVM_\w+)\s+\S+\(\d+\)\s+@', r'\1 @', line.strip())[:170], 'line': n,
+                           'time': m.group(3) if m else '', 'comp': m.group(4) if m else '',
+                           'src': '%s:%s' % (os.path.basename(m.group(1)), m.group(2)) if m and m.group(1) else '',
+                           'text': prev + [[n, line[:300]]]}
+                    continue
+                prev = (prev + [[n, line[:300]]])[-before:] if before else []
     except (OSError, IOError):
-        pass
-    return ''
+        return None
+    return hit
+
+
+def tail_lines(log, count=10):
+    """Last lines of a log without line numbers (a failed run whose log names no error)"""
+    try:
+        with open(log, 'rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 8000))
+            return [['', l.rstrip()[:300]] for l in f.read().decode('utf-8', 'replace').splitlines() if l.strip()][-count:]
+    except (OSError, IOError):
+        return []
 
 
 def last_line(log):
@@ -564,20 +596,60 @@ def sim_case(path, case_mod):
     return case_of(re.sub(r'_iter\d+$', '', m.group(1)), case_mod) if m else ''
 
 
-def case_log(inv, case):
-    if inv['flow'] == 'oEDA':
-        logs = sorted(glob.glob(os.path.join(inv['dir'], 'sim_%s_iter*' % case, 'sim.log')))
-        for l in logs:
-            s = first_error(l)
-            if s:
-                return s
-        bd = read(os.path.join(inv['dir'], 'comp_' + case, 'build_dir')).strip()
-        return first_error(os.path.join(bd, 'compile.log')) if bd else ''
-    for l in glob.glob(os.path.join(inv['dir'], '**', '*sim_%s*' % case, 'sim.log'), recursive=True):
-        s = first_error(l)
-        if s:
-            return s
-    return ''
+def run_info(inv, case, result, case_mod):
+    """Where to look at the result of one case in one invocation: log, first error, seed, waveform, rerun command.
+    With several iterations it is the first failed one (the newest when all passed)."""
+    oeda = inv['flow'] == 'oEDA'
+    info = {'flow': inv['flow'], 'result': result, 'dir': rel(inv['dir']), 'log': '', 'seed': '', 'wave': '', 'err': None, 'tail': [], 'iters': 0}
+    dirs = sorted((s for s in inv['simdirs'] if sim_case(s, case_mod) == case), key=mtime)
+    info['iters'] = len(dirs)
+    pick = None
+    if oeda:
+        lines = {s: read(os.path.join(s, 'result.line')).split() for s in dirs}
+        pick = next((s for s in dirs if len(lines[s]) > 1 and lines[s][1] != 'PASS'), None)
+        m = re.search(r'seed=(\d+)', ' '.join(lines.get(pick or (dirs[-1] if dirs else ''), [])))
+        info['seed'] = m.group(1) if m else ''
+        if pick:
+            info['err'] = first_error(os.path.join(pick, 'sim.log'))
+    elif result != 'pass':
+        for s in dirs:
+            info['err'] = first_error(os.path.join(s, 'sim.log'))
+            if info['err']:
+                pick = s
+                break
+    pick = pick or (dirs[-1] if dirs else None)
+    if pick and os.path.isfile(os.path.join(pick, 'sim.log')):
+        info['log'], info['dir'] = rel(os.path.join(pick, 'sim.log')), rel(pick)
+        if not oeda:
+            with open(os.path.join(pick, 'sim.log'), encoding='utf-8', errors='replace') as f:
+                m = re.search(r'\+ntb_random_seed=(\d+)', f.read(200000))      # simv prints its command line first
+            info['seed'] = m.group(1) if m else ''
+        waves = [w for w in sorted(glob.glob(os.path.join(pick, 'wave.fst' if oeda else '*.fsdb'))) if os.path.getsize(w)]
+        info['wave'] = rel(waves[0]) if waves else ''
+    elif result != 'pass':                       # no simulation: the compile log
+        comp = os.path.join(inv['dir'], 'comp_' + case)
+        log = os.path.join(read(os.path.join(comp, 'build_dir')).strip() or comp, 'compile.log')
+        if os.path.isfile(log):
+            info['log'], info['err'] = rel(log), first_error(log, after=6)
+    if result != 'pass' and info['log'] and not info['err']:
+        info['tail'] = tail_lines(os.path.join(REPO, info['log']))
+    # the flow writes the rerun commands of a failed group with its plusargs; otherwise case + seed
+    cmds = [l.strip() for l in read(os.path.join(inv['dir'], 'fail_rerun.txt' if oeda else 'fail_wave.txt')).splitlines()
+            if re.search(r'\s-c\s+%s(\s|$)' % re.escape(case), l)] if result != 'pass' else []
+    own = [l for l in cmds if info['seed'] and re.search(r'-seed\s+%s(\s|$)' % info['seed'], l)]
+    info['rerun'] = (own or cmds or ['./%s -c %s%s%s' % ('wsim_oeda' if oeda else 'wsim', case, '' if oeda else ' -fsdb',
+                                                         ' -seed ' + info['seed'] if info['seed'] else '')])[0]
+    return info
+
+
+def wave_command(info):
+    """Shell command that opens the waveform of a run, relative to sim/"""
+    if not info['wave']:
+        return ''
+    path = shlex.quote(os.path.relpath(os.path.join(REPO, info['wave']), SIM).replace('\\', '/'))
+    if info['flow'] == 'oEDA':
+        return '%s %s' % (next((v for v in ('gtkwave', 'surfer') if shutil.which(v)), 'gtkwave'), path)
+    return 'verdi -ssf %s' % path
 
 
 def cov_of(inv, cases, cache):
@@ -640,8 +712,8 @@ def load_activity(now, names, case_mod):
             return case_mod[m.group(1)]
         for n in order:
             q = re.escape(n)
-            if re.search(r'(/uvc/%s/|features/%s/|/(dev|debug|deliver)/%s\.md|(^|/)%s[_.][^/]*$|\s(-m|-t|--module)\s+%s(\s|$)|(^|[^\w])%s([^\w]|$))'
-                         % (q, q, q, q, q, q), w):
+            if re.search(r'(/uvc/%s/|features/%s/|/(dev|debug|deliver)/%s\.md|(^|/)%s[_.][^/]*$|\s(-m|-t|--module)\s+%s(\s|$)|uvm_scratch_(oeda_)?%s_|(^|[^\w])%s([^\w]|$))'
+                         % (q, q, q, q, q, q, q), w):
                 return n
         return None
     votes = {}
@@ -801,9 +873,14 @@ def collect(active_min=15):
                 latest[inv['flow']][case] = worst
                 row['oeda' if inv['flow'] == 'oEDA' else 'vcs'] = worst
                 row['streak'] = 0 if worst == 'pass' else row['streak'] + 1
-                row.setdefault('sig_inv', {})[inv['flow']] = inv if worst != 'pass' else None
-            for sig_inv in sorted([i for i in row.pop('sig_inv', {}).values() if i], key=lambda i: -i['end']):
-                row['sig'] = row['sig'] or case_log(sig_inv, case)
+                row.setdefault('last', {})[inv['flow']] = (inv, worst)
+            row['info'] = {}
+            for inv, worst in sorted(row.pop('last', {}).values(), key=lambda x: -x[0]['end']):
+                info = run_info(inv, case, worst, case_mod)
+                info['open'] = wave_command(info)
+                row['info'][inv['flow']] = info
+                if worst != 'pass' and info['err']:
+                    row['sig'] = row['sig'] or info['err']['sig']
             if row['streak'] >= 3:
                 alerts.append({'level': 'serious', 'mod': name, 'text': ['%s failed %d runs in a row - the debug loop is not converging', case, row['streak']]})
             for flow, key in (('oEDA', 'oeda'), ('VCS', 'vcs')):
@@ -946,6 +1023,15 @@ def collect(active_min=15):
                 agent['state'] = 'running'
                 if not running_inv:
                     agent['activity'] = ['%s %s', lastr.get('tool') or 'started', lastr.get('what') or '']
+        # every sub-agent working on the module now (one writes, further debug instances may only analyze - ops section 2)
+        by_aid = {}
+        for r in mine_act:
+            if r.get('aid'):
+                by_aid[r['aid']] = r
+        agent['also'] = [{'type': r.get('atype') or 'agent', 'activity': ['%s %s', r.get('tool') or 'started', r.get('what') or ''],
+                          'age_min': int((now - r['t']) // 60)}
+                         for aid, r in sorted(by_aid.items(), key=lambda x: -x[1]['t'])
+                         if r.get('ev') != 'stop' and now - r['t'] <= active_s and aid != mine_act[-1].get('aid')]
         seen_act = []
         for r in mine_act + [r for r in acts if r.get('ev') == 'dispatch']:
             text = {'stop': 'agent ended', 'start': 'agent started', 'dispatch': 'dispatched: ' + (r.get('what') or '')}.get(
@@ -1176,8 +1262,14 @@ def demo():
     def comp(n, s, ch, last, note, facts=''):
         return {'name': n, 'state': s, 'changed': ch, 'last': last, 'note': note, 'facts': facts}
 
-    def case(n, body, oeda, rounds, sig=''):
-        return {'name': n, 'body': body, 'oeda': oeda, 'vcs': '-', 'rounds': rounds, 'sig': sig}
+    def case(n, body, oeda, rounds, err=None):
+        run = 'sim/uvm_scratch_oeda_mod_a_2026_12_23_14_10_05/sim_%s_iter0' % n
+        built = oeda != 'compile_error'
+        info = {'flow': 'oEDA', 'result': oeda, 'dir': run, 'log': run + '/sim.log' if built else 'sim/oeda_build/mod_a/compile.log', 'seed': '271828' if built else '',
+                'wave': run + '/wave.fst' if oeda == 'pass' else '', 'err': err, 'tail': [], 'iters': 1,
+                'rerun': './wsim_oeda -c %s%s' % (n, ' -seed 271828' if built else '')}
+        info['open'] = 'gtkwave %s/wave.fst' % run[4:] if info['wave'] else ''
+        return {'name': n, 'body': body, 'oeda': oeda, 'vcs': '-', 'rounds': rounds, 'sig': err['sig'] if err else '', 'info': {'oEDA': info}}
     mod_a = {
         'name': 'mod_a', 'level': 'block',
         'agent': {'type': 'debug_agent', 'state': 'running', 'age_min': 2, 'since': '2026-12-23',
@@ -1211,8 +1303,13 @@ def demo():
             {'id': 'FP13', 'desc': 'low-power entry / exit', 'method': 'directed', 'status': 'confirmed', 'cases': '-', 'evidence': '-'}],
         'cases': [case('mod_a_smoke_block_test', 'filled', 'pass', 4), case('mod_a_reset_block_test', 'filled', 'pass', 3),
                   case('mod_a_write_read_block_test', 'filled', 'pass', 3), case('mod_a_size_rand_block_test', 'filled', 'pass', 3),
-                  case('mod_a_fifo_stress_block_test', 'filled', 'fail', 3, 'UVM_ERROR @ 18450ns: mod_a_scoreboard [CMP] exp 0x3c got 0x00'),
-                  case('mod_a_err_resp_block_test', 'stub', 'compile_error', 1, '%Error: mod_a_seq.sv:120: syntax error')],
+                  case('mod_a_fifo_stress_block_test', 'filled', 'fail', 3, {
+                      'sig': 'UVM_ERROR @ 18450ns: mod_a_scoreboard [CMP] exp 0x3c got 0x00', 'line': 212, 'time': '18450ns', 'comp': 'mod_a_scoreboard',
+                      'src': 'mod_a_scoreboard.sv:88', 'text': [[211, 'UVM_INFO mod_a_monitor.sv(61) @ 18450ns: mod_a_monitor [MON] read addr 0x20 data 0x00'],
+                                                                [212, 'UVM_ERROR mod_a_scoreboard.sv(88) @ 18450ns: mod_a_scoreboard [CMP] exp 0x3c got 0x00'],
+                                                                [213, 'UVM_INFO mod_a_driver.sv(45) @ 18460ns: mod_a_driver [DRV] write addr 0x24 data 0x5a']]}),
+                  case('mod_a_err_resp_block_test', 'stub', 'compile_error', 1, {
+                      'sig': '%Error: mod_a_seq.sv:120: syntax error', 'line': 31, 'time': '', 'comp': '', 'src': '', 'text': [[31, '%Error: mod_a_seq.sv:120: syntax error']]})],
         'runs': [{'when': '12-23 15:33', 'flow': 'oEDA', 'target': 'mod_a', 'state': 'running', 'pass': 1, 'fail': 0, 'total': 6, 'min': 4, 'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_15_33_02'},
                  {'when': '12-23 14:10', 'flow': 'oEDA', 'target': 'mod_a', 'state': 'finished', 'pass': 4, 'fail': 2, 'total': 6, 'min': 21, 'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_14_10_05'},
                  {'when': '12-23 11:02', 'flow': 'oEDA', 'target': 'mod_a', 'state': 'finished', 'pass': 3, 'fail': 3, 'total': 6, 'min': 23, 'dir': 'sim/uvm_scratch_oeda_mod_a_2026_12_23_11_02_40'}],
@@ -1297,6 +1394,7 @@ def text_view(d):
             f['done'], sum(f.values()), '%d/%d' % tuple(o) if o[1] else '-', '%d/%d' % tuple(v) if v[1] else '-',
             'line cov', '%d%%' % c['line'] if c['line'] is not None else '-'))
         out.append('  %-14s  %s' % ('', M(m['agent']['activity'])))
+        out += ['  %-14s  + %s: %s' % ('', x['type'], M(x['activity'])) for x in m['agent'].get('also', [])]
     for r in d['runs_live']:
         out.append('  [%s] %s %s %s: %d min, %d / %d' % ('RUNNING', r['mod'], r['flow'], r['target'], r['elapsed'], r['done'], r['total']))
     out.append('  ' + 'stages: ' + ' '.join('%d %s' % (i + 1, l) for i, (_, l) in enumerate(STAGES)) + '   # ' + 'done' + '  > ' + 'active' + '  ! ' + 'blocked' + '  . ' + 'pending')
@@ -1386,12 +1484,16 @@ def agent_chip(a):
     return chip(a['state'], (a['type'] + ' ' + a['state']) if a['type'] != '-' else a['state'])
 
 
+def also_line(a):
+    return ''.join('<span class="sub act">+ %s: %s</span>' % (e(x['type']), e(M(x['activity']))) for x in a.get('also', []))
+
+
 def overview(d):
     ms = d['modules']
     f = {k: sum(m['features'].get(k, 0) for m in ms) for k in FEAT_KEYS}
     op = [sum(m['pass']['oeda'][i] for m in ms) for i in (0, 1)]
     vp = [sum(m['pass']['vcs'][i] for m in ms) for i in (0, 1)]
-    tiles = [('Agents active', str(sum(1 for m in ms if m['agent']['state'] == 'running')),
+    tiles = [('Agents active', str(sum((m['agent']['state'] == 'running') + len(m['agent'].get('also', [])) for m in ms)),
               '%d waiting for you' % sum(1 for m in ms if m['agent']['state'] == 'waiting')),
              ('Feature points verified', '%d / %d' % (f['done'], sum(f.values())), '%d partial are not counted' % f['partial']),
              ('oEDA pass rate', ('%d%%' % pct(*op)) if op[1] else '-', '%d / %d cases, latest run each' % tuple(op)),
@@ -1411,7 +1513,7 @@ def overview(d):
         a = m['agent']
         age = '' if a['age_min'] is None else '<span class="sub">%s</span>' % e('last write %s ago' % age_txt(a['age_min'] * 60))
         rows.append(['<a href="#%s" onclick="return show(\'%s\')"><b>%s</b></a><span class="sub">%s</span>' % (m['name'], m['name'], e(m['name']), e(m['level'])),
-                     agent_chip(a) + '<span class="sub act">%s</span>%s' % (e(M(a['activity'])), age),
+                     agent_chip(a) + '<span class="sub act">%s</span>%s' % (e(M(a['activity'])), age + also_line(a)),
                      stepper(m['stages']), featbar(m['features']), ratio(m['pass']['oeda']), ratio(m['pass']['vcs']),
                      meter(m['coverage']['line'], 'no data'), '%d' % sum(1 for b in m['bugs'] if b['state'] == 'open'), '%d' % len(m['gaps'])])
     legend = '<div class="legend">%s ' % 'Stages:' + ''.join('<span>%d %s</span>' % (i + 1, l) for i, (_, l) in enumerate(STAGES)) + \
@@ -1516,10 +1618,52 @@ def module_structure(m, d, pics):
     return card('Structure', body + (diff_lists(c) if st['state'] != 'na' else ''), 'extracted from the code - read %s' % st['read'])
 
 
-def detail(m, d, pics):
+def href(path, outdir):
+    """Link from the page to a file of the repo"""
+    try:
+        return quote(os.path.relpath(os.path.join(REPO, path), outdir).replace('\\', '/'))
+    except ValueError:                           # another drive (Windows)
+        return 'file:///' + quote(os.path.join(REPO, path).replace('\\', '/'), safe='/:')
+
+
+def result_cell(state, info, outdir):
+    if state == '-':
+        return '<span class="mute">not run</span>'
+    if not info or not info['log']:
+        return chip(state)
+    return '<a class="lg" href="%s" target="_blank" rel="noopener" title="open %s">%s</a>' % (e(href(info['log'], outdir)), e(info['log']), chip(state))
+
+
+def command_row(label, cmd):
+    return '<div class="cmd"><span>%s</span><code>%s</code><button onclick="copy(this)">Copy</button></div>' % (
+        e(label), e('cd %s && %s' % (shlex.quote(SIM.replace('\\', '/')), cmd)))
+
+
+def run_block(mod, case, info, outdir):
+    """Expandable line of one case and flow: first error in its log context, waveform and rerun commands"""
+    err, bad = info['err'], info['result'] != 'pass'
+    head = e(err['sig']) if err else (e('%s - no error line in the log' % info['result'] if info['log'] else '%s - no log found' % info['result']) if bad
+                                      else 'log, waveform, rerun')
+    facts = [x for x in (('seed ' + info['seed']) if info['seed'] else '', 'first failed of %d iterations' % info['iters'] if bad and info['iters'] > 1 else '',
+                         ('time ' + err['time']) if err and err['time'] else '', err['comp'] if err else '', err['src'] if err else '',
+                         ('log line %d' % err['line']) if err else '') if x]
+    links = ''.join('<a href="%s" target="_blank" rel="noopener">%s</a>' % (e(href(p, outdir)), e(t)) for p, t in
+                    ((info['log'], os.path.basename(info['log'])), (info['dir'], 'run directory')) if p)
+    lines = err['text'] if err else info['tail']
+    pre = '<pre>%s</pre>' % ''.join('<span%s><i>%s</i>%s</span>' % (' class="hit-line"' if err and n == err['line'] else '', n, e(t)) for n, t in lines) if lines else ''
+    if info.get('open'):
+        cmds = command_row('Open the waveform', info['open']) + (command_row('Rerun', info['rerun']) if bad else '')
+    else:
+        cmds = command_row('Rerun with waveform' if info['result'] not in ENV_STATUS else 'Rerun', info['rerun'])
+    return '<details class="run" data-k="%s"><summary><b>%s</b> %s</summary><p class="sub">%s %s</p>%s%s</details>' % (
+        e('/'.join(('run', mod, case, info['flow']))), e(info['flow']), '<code>%s</code>' % head if err else '<span class="mute">%s</span>' % head,
+        e(' - '.join(facts)), links, pre, cmds)
+
+
+def detail(m, d, pics, outdir):
     a, c = m['agent'], m['coverage']
-    out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s<p>%s <span class="sub inl">%s</span></p></div>'
-           % (e(m['name']), e(m['level']), agent_chip(a), e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])))]
+    out = ['<div class="mhead"><h2>%s <span>%s</span></h2>%s<p>%s <span class="sub inl">%s</span></p>%s</div>'
+           % (e(m['name']), e(m['level']), agent_chip(a), e(M(a['activity'])), e(('agent since %s - source: %s' % (a['since'], M(a['source']))) if a['since'] != '-' else 'source: %s' % M(a['source'])), also_line(a))]
     out.append(card('Stage pipeline', stepper(m['stages'], big=True)))
     out.append(module_structure(m, d, pics))
     fmap = {'done': 'done', 'partial': 'warning', 'in-dev': 'active'}
@@ -1541,17 +1685,18 @@ def detail(m, d, pics):
             ('Assessment', e(rm.get('assessment', '-'))), ('Plan', e(rm.get('plan', '-'))), ('Status', e(rm.get('rstatus', '-'))),
             ('Last mention in the logs', e(rm['said'])))), 'file facts measured; assessment, plan and status are self-reported')))
     out.append(card('Test cases / sequences', table(
-        ['Case', 'Sequence body', 'oEDA', 'VCS', 'Runs', 'First error of the last failure'],
+        ['Case', 'Sequence body', 'oEDA', 'VCS', 'Runs', 'First error, log and waveform of the last run'],
         [['<code>%s</code>' % e(x['name']),
           chip('done', 'filled') if x['body'] == 'filled' else
           (chip('pending', {'stub': 'TODO stub', 'empty': 'empty', 'none': 'no test class'}[x['body']]) if x['body'] != '-' else '<span class="mute">-</span>'),
-          chip(x['oeda']) if x['oeda'] != '-' else '<span class="mute">%s</span>' % 'not run',
-          chip(x['vcs']) if x['vcs'] != '-' else '<span class="mute">%s</span>' % 'not run',
-          '%d' % x['rounds'], '<code>%s</code>' % e(x['sig']) if x['sig'] else ''] for x in m['cases']]), 'runs = invocations that ran the case'))
+          result_cell(x['oeda'], x['info'].get('oEDA'), outdir), result_cell(x['vcs'], x['info'].get('VCS'), outdir),
+          '%d' % x['rounds'], ''.join(run_block(m['name'], x['name'], x['info'][k], outdir) for k in ('oEDA', 'VCS') if k in x['info'])]
+         for x in m['cases']], 'cases'), 'runs = invocations that ran the case; click a result to open its log'))
     out.append('<div class="two">%s%s</div>' % (
         card('Simulation runs (newest first)', table(
             ['Started', 'Flow', 'Target', 'State', 'Result', 'Minutes'],
-            [['<span class="nw">%s</span>' % e(r['when']), e(r['flow']), '<code title="%s">%s</code>' % (e(r['dir']), e(r['target'])), chip(r['state']),
+            [['<span class="nw">%s</span>' % e(r['when']), e(r['flow']), '<a href="%s" target="_blank" rel="noopener" title="open the result list of %s"><code>%s</code></a>'
+              % (e(href(r['dir'] + '/result.txt', outdir)), e(r['dir']), e(r['target'])), chip(r['state']),
               '<span class="pf" title="%s">%s</span><span class="sub">%s</span>'
               % (e(r['dir']), ''.join('<span class="%s" style="flex:%d"></span>' % (k, n) for k, n in
                                       (('p', r['pass']), ('x', r['fail']), ('r', r['total'] - r['pass'] - r['fail'])) if n > 0),
@@ -1638,6 +1783,17 @@ svg{width:100%;max-width:560px;height:auto;display:block}.grid{stroke:var(--grid
 .srow{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-bottom:10px}.cnt{color:var(--ink2);font-size:12px}.cnt b{color:var(--ink);font-size:14px;margin-right:4px}.cnt.z b{color:var(--ink2);font-weight:400}
 details{margin:8px 0 0}summary{cursor:pointer;font-size:13px}.facts{margin-top:4px}.facts li{margin:2px 0}.facts code{white-space:normal;overflow-wrap:anywhere}.two{grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))}.two>.card{overflow-x:auto}
 table.nums td:nth-child(n+3){font-variant-numeric:tabular-nums}
+a.lg{text-decoration:none}a.lg:hover .chip{border-color:var(--series-1)}table.cases td:last-child{width:55%;min-width:320px}
+.run{margin:0 0 4px}.run summary{overflow-wrap:anywhere}.run p a{margin-left:10px}
+.run pre{margin:6px 0;padding:8px;background:var(--wash);border-radius:6px;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.run pre span{display:block;padding-left:52px;text-indent:-52px}.run pre i{display:inline-block;width:44px;margin-right:8px;text-align:right;text-indent:0;color:var(--ink2);font-style:normal;user-select:none}
+.run pre .hit-line{background:var(--surface);box-shadow:inset 3px 0 0 var(--critical)}
+.cmd{display:flex;gap:8px;align-items:baseline;margin:4px 0;font-size:12px}.cmd span{color:var(--ink2);flex:none;width:130px}.cmd code{white-space:normal;overflow-wrap:anywhere;min-width:0}
+.two{align-items:start}.card>h3{cursor:pointer}.card.shut>:not(h3){display:none}.card.shut>h3{margin:0}.card.shut{padding-top:10px;padding-bottom:10px}
+.fold{font:inherit;color:var(--ink2);background:none;border:0;border-radius:6px;padding:0 6px;margin-left:-6px;cursor:pointer}
+.card>h3 .n{font-weight:600;color:var(--ink);background:var(--wash);border-radius:999px;padding:0 8px}.card>h3 .n.hot{background:var(--critical);color:#fff}
+.foldbar{display:flex;gap:8px;justify-content:flex-end;margin:0 0 10px}.foldbar button{font:inherit;font-size:12px;color:var(--ink2);background:var(--surface);border:1px solid var(--ring);border-radius:6px;padding:3px 10px;cursor:pointer}
+.cmd button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:6px;padding:1px 8px;cursor:pointer;flex:none}
 @media (max-width:640px){header,nav,main{padding-left:16px;padding-right:16px}.demo{margin:0 16px 8px}}
 """
 
@@ -1645,7 +1801,7 @@ JS = """
 function show(id){var v=document.querySelectorAll('.view'),b=document.querySelectorAll('nav button');
 for(var i=0;i<v.length;i++)v[i].className='view'+(v[i].id=='v-'+id?' on':'');
 for(i=0;i<b.length;i++)b[i].className=(b[i].getAttribute('data-v')==id?'on':'');
-try{history.replaceState(null,'','#'+id)}catch(x){}window.scrollTo(0,0);return false}
+try{history.replaceState(null,'','#'+id)}catch(x){}mem('pg-tab',id);window.scrollTo(0,0);return false}
 function key(o){var k=o.v+'/'+o.l+o.p;return PICS[k]?k:(PICS[o.v+'/'+o.l]?o.v+'/'+o.l:'')}
 function mem(k,v){try{if(v===undefined)return sessionStorage.getItem(k);sessionStorage.setItem(k,v)}catch(x){return null}}
 function draw(w){var o=w.st,k=key(o),s=PICS[k]||'',im=w.querySelector('img');if(s.charAt(0)=='@')s=PICS[s.slice(1)];
@@ -1654,35 +1810,65 @@ var b=w.querySelectorAll('.seg button');for(var i=0;i<b.length;i++){var g=b[i].g
 b[i].className=o[g]==x?'on':'';if(g=='p')b[i].disabled=!!x&&!PICS[o.v+'/'+o.l+x];if(g=='p'&&x&&b[i].disabled&&o.p==x){o.p='';draw(w);return}}
 mem('pg-'+w.id,JSON.stringify(o))}
 function pick(b){var w=document.getElementById('w-'+b.getAttribute('data-w'));w.st[b.getAttribute('data-g')]=b.getAttribute('data-x');draw(w)}
-function zoom(b){var c=b.parentNode.parentNode.querySelector('.canvas'),f=c.className.indexOf('full')<0;c.className='canvas'+(f?' full':'');b.textContent=f?'Fit width':'Full size'}
+function zoom(b){var c=b.parentNode.parentNode.querySelector('.canvas'),f=c.className.indexOf('full')<0;c.className='canvas'+(f?' full':'');b.textContent=f?'Fit width':'Full size';mem('pg-z-'+b.parentNode.parentNode.id,f?'1':'')}
 (function(){var w=document.querySelectorAll('.viewer');for(var i=0;i<w.length;i++){w[i].st=JSON.parse(w[i].getAttribute('data-first'));
 try{var o=JSON.parse(mem('pg-'+w[i].id)||'null');if(o&&key(o))w[i].st=o}catch(x){}draw(w[i])}})();
-var h=location.hash.replace('#','');show(document.getElementById('v-'+h)?h:'overview');
-var y=mem('pg-y');if(y)window.scrollTo(0,+y);window.addEventListener('pagehide',function(){mem('pg-y',String(window.pageYOffset))});
+function copy(b){var t=b.parentNode.querySelector('code').textContent;function ok(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)}
+function old(){var a=document.createElement('textarea');a.value=t;b.parentNode.appendChild(a);a.select();try{if(document.execCommand('copy'))ok()}catch(x){}a.parentNode.removeChild(a)}
+if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,old);else old()}
+// collapse switch of every section, kept in localStorage per page; the module pages share it by section title.
+// A collapsed section still shows how many entries it holds.
+(function(){var K='pg-fold:'+location.pathname,st={},cs=document.querySelectorAll('main .card'),vs=document.querySelectorAll('.view'),i;
+try{st=JSON.parse(localStorage.getItem(K)||'{}')||{}}catch(x){}
+function save(){try{localStorage.setItem(K,JSON.stringify(st))}catch(x){}apply()}
+function apply(){for(var i=0;i<cs.length;i++){var x=!!st[cs[i].fkey],b=cs[i].querySelector('.fold');cs[i].classList.toggle('shut',x);
+b.textContent=x?'\\u25b8':'\\u25be';b.setAttribute('aria-expanded',x?'false':'true')}}
+function init(v,c){var h=c.firstChild,title=h.firstChild.textContent,msgs=c.querySelectorAll('.msgs>li').length,
+n=msgs||(c.querySelector('svg,.viewer')?0:c.querySelectorAll('table tr').length-1),b=document.createElement('button');
+c.fkey=(v.id=='v-overview'||v.id=='v-structure'?v.id:'module')+'/'+title;b.className='fold';b.title='Collapse / expand';h.insertBefore(b,h.childNodes[1]||null);
+if(n>0){var s=document.createElement('span');s.className='n'+(msgs?' hot':'');s.textContent=n;h.insertBefore(s,b.nextSibling)}
+h.addEventListener('click',function(ev){if(ev.target.tagName!='A'){st[c.fkey]=c.classList.contains('shut')?0:1;save()}})}
+for(i=0;i<vs.length;i++)(function(v){var c=v.querySelectorAll('.card'),d=document.createElement('div'),j;for(j=0;j<c.length;j++)init(v,c[j]);d.className='foldbar';
+[['Collapse all',1],['Expand all',0]].forEach(function(o){var b=document.createElement('button');b.textContent=o[0];b.onclick=function(){for(var j=0;j<c.length;j++)st[c[j].fkey]=o[1];save()};d.appendChild(b)});
+v.insertBefore(d,v.firstChild)})(vs[i]);apply()})();
+// a reload comes back to the same place: tab (address, else storage), opened details, picture size, scroll position
+var y=mem('pg-y'),h=location.hash.replace('#','');if(!document.getElementById('v-'+h))h=mem('pg-tab')||'';show(document.getElementById('v-'+h)?h:'overview');
+(function(){var ds=document.querySelectorAll('details'),seen={},st={},i;try{st=JSON.parse(mem('pg-open')||'{}')||{}}catch(x){}
+function near(n,c){while(n&&!(n.className&&(' '+n.className+' ').indexOf(' '+c+' ')>=0))n=n.parentNode;return n}
+for(i=0;i<ds.length;i++){(function(d){var k=d.getAttribute('data-k');if(!k){var v=near(d,'view'),c=near(d,'card'),t=c&&c.querySelector('h3'),s=d.querySelector('summary');
+k=[v?v.id:'',t&&t.firstChild?t.firstChild.textContent:'',s&&s.firstChild?s.firstChild.textContent:''].join('/')}
+seen[k]=(seen[k]||0)+1;k+='#'+seen[k];if(k in st)d.open=!!st[k];d.addEventListener('toggle',function(){st[k]=d.open?1:0;mem('pg-open',JSON.stringify(st))})})(ds[i])}
+var z=document.querySelectorAll('.viewer .zoom');for(i=0;i<z.length;i++)if(mem('pg-z-'+z[i].parentNode.parentNode.id))zoom(z[i])})();
+try{history.scrollRestoration='manual'}catch(x){}
+if(y){window.scrollTo(0,+y);window.addEventListener('load',function(){window.scrollTo(0,+y)})}
+window.addEventListener('pagehide',function(){mem('pg-y',String(window.pageYOffset))});
+// not a meta refresh: that one goes back to the address the page was opened with, and does nothing when it has a #part.
+// Selected text (a command being copied) holds the reload back for up to a minute.
+(function next(held){setTimeout(function(){if(held<6&&String(window.getSelection?getSelection():''))next(held+1);else location.reload()},held?10000:REFRESH*1000)})(0);
 """
 
 
-def page(d):
+def page(d, outdir):
     pics = pictures(d)
     tabs = [('overview', 'Overview')] + ([('structure', 'Structure')] if d.get('structure') else []) + [(m['name'], m['name']) for m in d['modules']]
     nav = ''.join('<button data-v="%s" onclick="show(\'%s\')">%s</button>' % (k, k, e(l)) for k, l in tabs)
     views = '<div class="view" id="v-overview">%s</div>' % overview(d) + \
         ('<div class="view" id="v-structure">%s</div>' % structure_view(d, pics) if d.get('structure') else '') + \
-        ''.join('<div class="view" id="v-%s">%s</div>' % (m['name'], detail(m, d, pics)) for m in d['modules'])
+        ''.join('<div class="view" id="v-%s">%s</div>' % (m['name'], detail(m, d, pics, outdir)) for m in d['modules'])
     note = '<p class="demo">%s</p>' % 'Sample data - this page shows the layout only; no value comes from a real run.' if d.get('demo') else ''
     return ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta http-equiv="refresh" content="%d"><title>%s</title><style>%s</style></head><body>'
+            '<noscript><meta http-equiv="refresh" content="%d"></noscript><title>%s</title><style>%s</style></head><body>'
             '<header><h1>%s - %s</h1><span>%s</span></header>%s<nav>%s</nav><main>%s</main>'
             '<script>%s</script></body></html>'
             % ('en', d['refresh_s'], 'Verification progress', CSS, 'Verification progress', e(d['project']),
                e('snapshot %s - the page reloads every %d s; the data is as new as the last progress.py run - agent activity: %s'
                  % (d['generated'], d['refresh_s'], 'from the activity hook' if d.get('hook') else 'inferred from file times (activity hook not registered)')),
-               note, nav, views, 'var PICS=%s;' % json.dumps(pics) + JS))
+               note, nav, views, 'var PICS=%s,REFRESH=%d;' % (json.dumps(pics), d['refresh_s']) + JS))
 
 
 def write_all(d, outdir):
     write_atomic(os.path.join(outdir, 'status.json'), json.dumps(d, indent=1))
-    write_atomic(os.path.join(outdir, 'index.html'), page(d))
+    write_atomic(os.path.join(outdir, 'index.html'), page(d, os.path.abspath(outdir)))
 
 
 def main():
