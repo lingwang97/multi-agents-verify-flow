@@ -234,8 +234,6 @@ if __name__=="__main__":
   parser.add_option('-l', action='store', type="string", dest="level", help="decide whether need to run in gate/post level simulation")
   ## dpo status
   parser.add_option('--dpo', action='store', type="string", dest="dpo_status", help="decide what dpo status is")
-  ## parse project
-  parser.add_option('--project', action='store', type="string", dest="project", help="store project name")
   option, args = parser.parse_args(sys.argv)
 
   if (option.filename is not None):
@@ -266,7 +264,6 @@ if __name__=="__main__":
     globalMacroOpt+=load_dict[JsonHighLevelStruct.realCoreOpt]
   modules = load_dict[JsonHighLevelStruct.modules]
   #print("modules:",modules)
-  project_name=option.project
 
   GLS_mode = False
   if (option.level == "gate" or option.level == "post"):
@@ -353,7 +350,7 @@ if __name__=="__main__":
   # for key in modules:
   #   if "#" in key:
   #     continue
-  #   f_yml.write(" - '"+project_name+"/verify/uvm/test/.gitlab-ci-case-"+key+".yml'\n")
+  #   f_yml.write(" - 'verify/uvm/test/.gitlab-ci-case-"+key+".yml'\n")
   #   module_file=filepath+modules[key]
   #   module_yml=open(os.path.dirname(os.path.abspath(__file__))+"/.gitlab-ci-case-"+key+".yml","w")
   #   writeYml(module_file, module_yml, key)

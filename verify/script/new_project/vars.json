@@ -34,7 +34,7 @@
       "file": "script/uvm_env_config_template.json",
       "key": "project_name",
       "type": "str",
-      "prompt": "Chip/project name (lower-case identifier). Names the system top tb_top_<name>.sv and its filelist, so it must differ from every module and subsystem name (a block top is tb_top_<module>.sv). Also the project id: written as `define PID <name> into script/sflow/project_name (deployed as sim/project_name; compiled by both flows).",
+      "prompt": "Chip/project name (lower-case identifier). Names the system top tb_top_<name>.sv and its filelist, so it must differ from every module and subsystem name (a block top is tb_top_<module>.sv).",
       "validate": "^[a-z][a-z0-9_]*$",
       "rewrites": [
         {
@@ -54,12 +54,6 @@
             "CLAUDE.md"
           ],
           "pattern": "for the design `{v}`"
-        },
-        {
-          "files": [
-            "script/sflow/project_name"
-          ],
-          "pattern": "`define PID {v}"
         }
       ]
     },

@@ -69,7 +69,6 @@ cd <new-repo> && git init && cd verify && claude          # start Claude Code he
 ```
 
 - Every value is **proposed from what the tools detect, then confirmed by you** — nothing is written before you approve the summary. Answers are recorded in `script/new_project/answers.json` (commit it).
-- `project_name` is also the project id (`` `define PID <name> `` in `script/sflow/project_name`, compiled by both flows).
 - P2 checks the toolchain against the recommended versions; P3 sets the server values in `script/sflow/flow_env.sh` (LSF, python, DPO, and `agent_vcs_max_jobs`, the agents' concurrent VCS runs, default 3).
 
 **Later framework updates** — in the project, run `/new-project sync <framework-repo>`: each carried file is compared three ways (the framework version the project last took, the framework's latest commit, the project's file) with the project's own values applied first. Untouched files take the update, edits on both sides are merged, a real conflict leaves the framework version in `<file>.fw-new` for you to resolve, and every file the framework deleted is confirmed one by one. Generated files and chip state are never touched — after a sync that changed the generators or flow scripts, redeploy (`bash script/file_manage.sh`) and let json2env rerun `--guvc`; module-private files (block tops, `if_conn`, monitors) keep their old form and are updated by hand.
@@ -253,7 +252,6 @@ flowchart LR
 | `WARNING: <dir> is not UVM-1.2` / UVM parse errors on Verilator | point `UVM_HOME` at an Accellera UVM-1.2 tree, not a simulator-bundled one |
 | Verilator syntax error at `uvm_config_db #(<pkg>::<type>)::get/set`, or a function without a return type | an older module generated before the fix: isolate it like the current templates do (class-scope `typedef` / `function void` under `` `ifdef OPEN_EDA ``) |
 | oEDA keeps running old code after an edit | redeploy (`file_manage.sh`) — the current `wsim_oeda` rebuilds on source changes; to force a rebuild delete `sim/oeda_build/` |
-| `` no `define PID in sim/project_name ... `` | run `bash script/file_manage.sh` (deploys `project_name`) |
 | `./wsim` fails under csh, or `bash\r: bad interpreter` | redeploy the current scripts (shebang on line 1, LF); a CRLF copy: re-checkout or `sed -i 's/\r$//' <file>` |
 | `simv: Command not found` | old Makefile that relied on `.` in `PATH` — sync, redeploy |
 | `block-level filelist not found for <MOD>_BLOCK_TEST'` | old Makefile that kept the quote — sync, redeploy; check `tb_top/filelist/uvm_blk_<mod>.f` exists |

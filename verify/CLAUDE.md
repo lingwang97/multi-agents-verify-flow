@@ -9,7 +9,7 @@ UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly g
 
 ## Commands
 
-VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a license - machine setup: `docs/ops/eda_setup.md`; LSF dispatch optional). Run from the repo-root `sim/` (sibling of `verify/`; `wsim` and `project_name` are deployed there by `file_manage.sh`):
+VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a license - machine setup: `docs/ops/eda_setup.md`; LSF dispatch optional). Run from the repo-root `sim/` (sibling of `verify/`; `wsim` is deployed there by `file_manage.sh`):
 
 ```bash
 ./wsim -c <case>                         # run one test case

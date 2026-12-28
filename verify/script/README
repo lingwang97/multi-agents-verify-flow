@@ -52,7 +52,6 @@ env_tools/ - keep the files together: they import and call each other
 sflow/
     wsim              VCS flow                          (deployed to sim/)
     wsim_oeda         Verilator flow                    (deployed to sim/)
-    project_name      project id macro                  (deployed to sim/)
     flow_env.sh       project-level flow settings       (sourced in place, not deployed)
     Makefile*         VCS compile / run / debug rules   (deployed to tb_top/scripts/)
     testjson2lst.py   case JSON -> run list             (deployed to tb_top/scripts/)

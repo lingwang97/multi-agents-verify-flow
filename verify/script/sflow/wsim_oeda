@@ -171,20 +171,6 @@ if ! { grep -qs '^`define UVM_MAJOR_REV 1' "$uvm_ver_file" && grep -qs '^`define
 fi
 command -v flock >/dev/null || echo "****$me****: WARNING: flock not found - concurrent wsim_oeda runs sharing a build are not serialized"
 
-# Project id: the `define PID line of the deployed sim/project_name (the file the
-# VCS flow compiles), else of its source verify/script/sflow/project_name.
-function project_pid() {
-    local f
-    for f in "$database_path/sim/project_name" "$database_path/verify/script/sflow/project_name"; do
-        if [ -f "$f" ]; then
-            tr -d '\r' < "$f" | sed -n 's/^`define[[:space:]]\{1,\}PID[[:space:]]\{1,\}\([A-Za-z0-9_]\{1,\}\).*/\1/p' | head -1
-            return
-        fi
-    done
-}
-PID_VALUE="$(project_pid)"
-[ -n "$PID_VALUE" ] || die "no \`define PID in sim/project_name or verify/script/sflow/project_name - run file_manage.sh (the value is set by /new-project)"
-
 ################################################################################
 # RalGen - mirrors wsim's RalGen: (re)generate verify/ral/ral_reg_model.sv from
 # the register table $WSIM_REG_TABLE (flow_env.sh) when missing or inputs are newer.
@@ -233,7 +219,7 @@ function gen_case_list() {
     [ -f "$script" ] || die "testjson2lst.py not found: $script (run file_manage.sh)"
     python3 "$script" -f "$database_path/verify/json/module.json" \
         "${LIST_OPT[@]}" -o "$1" \
-        --project "$(cat "$wsim_dir_path/project_name")" --dpo null >/dev/null 2>&1 \
+        --dpo null >/dev/null 2>&1 \
         || die "testjson2lst.py failed for '${LIST_OPT[*]}'"
 }
 
@@ -341,12 +327,12 @@ function src_stamp() {
 
 ################################################################################
 # Compile with Verilator in $BUILD_DIR. --coverage only for -covrpt runs.
-# obj_dir is reused while the build key (tool, project id, defines, flags,
+# obj_dir is reused while the build key (tool, defines, flags,
 # filelist and source fingerprint) is unchanged - any source edit rebuilds.
 ################################################################################
 function compile() {
     local trace_opts="" cov_opts="" build_key
-    build_key="$(verilator --version)|UVM=$UVM_HOME|PID=$PID_VALUE|$WL_DEFINES|$OPTS_DUMPWAVE|$OPTS_COVRPT|CXXF=$WSIM_OEDA_CXXFLAGS|LDF=$WSIM_OEDA_LDFLAGS|$(cksum "$BUILD_DIR/uvm_oeda.f" 2>/dev/null)|$(src_stamp)"
+    build_key="$(verilator --version)|UVM=$UVM_HOME|$WL_DEFINES|$OPTS_DUMPWAVE|$OPTS_COVRPT|CXXF=$WSIM_OEDA_CXXFLAGS|LDF=$WSIM_OEDA_LDFLAGS|$(cksum "$BUILD_DIR/uvm_oeda.f" 2>/dev/null)|$(src_stamp)"
     if [ -x "$BUILD_DIR/obj_dir/simv" ] && [ "$(cat "$BUILD_DIR/.build_key" 2>/dev/null)" == "$build_key" ]; then
         echo "****$me****: [$BUILD_TAG] build inputs unchanged, reusing obj_dir"
         return 0
@@ -361,7 +347,6 @@ function compile() {
         -Wno-fatal \
         +define+OPEN_EDA \
         +define+UVM_NO_DPI \
-        +define+PID="$PID_VALUE" \
         $WL_DEFINES \
         +incdir+"$UVM_HOME/src" \
         "$UVM_HOME/src/uvm_pkg.sv" \

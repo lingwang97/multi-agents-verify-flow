@@ -17,10 +17,8 @@
 #######################################################################################################
 
 #######################################################################################################
-# Step 0: Getting project name and setting common variables
+# Step 0: Setting common variables
 #######################################################################################################
-project = `cat project_name`
-
 ifndef dataBasePath
   dataBasePath=../../..
 endif
@@ -34,7 +32,6 @@ filelist_path=$(dataBasePath)/verify/tb_top/filelist
 
 gate_file =  $(filelist_path)/gate_file_lst.f
 gpls_lib_lst = $(filelist_path)/gpls_lib_lst.f
-UART_VIP_HOME="/project/SG/public/uart_vip/"
 # Site settings come from verify/script/sflow/flow_env.sh (the single definition point);
 # wsim passes WSIM_PYTHON and DPO_DATABASE_DIR on the make command line. No defaults here
 # on purpose - a second copy of the values would drift. Run through wsim.
@@ -480,8 +477,7 @@ endif
 # Step 2: Merging define_para , filelist_para and vcs options
 #######################################################################################################
 ifeq ($(block_env),)
-	list_para = $(dataBasePath)/sim/project_name \
-		-f $(dataBasePath)/verify/tb_top/macro/rtl_define.f \
+	list_para = -f $(dataBasePath)/verify/tb_top/macro/rtl_define.f \
 		$(dataBasePath)/verify/tb_top/macro/tb_define.sv \
 		$(ip_list) \
 		-f $(dataBasePath)/verify/tb_top/filelist/include.f \
@@ -492,8 +488,7 @@ ifeq ($(block_env),)
 		$(dataBasePath)/verify/utils/dpi_func.c
 else
 	#block setting
-	list_para = $(dataBasePath)/sim/project_name \
-		-f $(dataBasePath)/verify/tb_top/macro/rtl_define.f \
+	list_para = -f $(dataBasePath)/verify/tb_top/macro/rtl_define.f \
 		$(dataBasePath)/verify/tb_top/macro/tb_define.sv \
 		$(ip_list) \
 		-f $(dataBasePath)/verify/tb_top/filelist/include.f \

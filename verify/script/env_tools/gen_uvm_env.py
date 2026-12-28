@@ -466,7 +466,6 @@ class {name}_test extends uvm_test;
     // ******************************************************************* 
     // *******User's Function and Task Declarations: *********************
     // *******************************************************************
-    extern function void print_project();
 
 
     // automation macro
@@ -544,7 +543,6 @@ class {name}_test extends uvm_test;
         //setting your rst operation here
         begin
             phase.raise_objection(this);
-            //print_project();                      //need to be updated
             //uvm_hdl_deposit("tb_top.RST",1);
             `uvm_info(get_type_name(),"tb reset triggered...",UVM_MEDIUM);
             phase.drop_objection(this);
@@ -829,28 +827,6 @@ endfunction: set_if_cov_enable
 // *************************************************************
 // *******function and task defination: ************************
 // *************************************************************
-
-function void {name}_test::print_project();
-    integer fp;
-    integer code;
-    string v_name;
-    string project_name;
-    $display("*************************************************************");
-    $display("**                    Project Checking                     **");
-    $display("*************************************************************");
-    fp = $fopen("project_name", "r");
-    if(fp == 'h0) begin
-        $display("Error, Can not open project_name!");
-        $finish;
-    end
-    else begin
-        code = $fgets( v_name, fp );
-        //$display("code is %d,v_name is %s",code,v_name);
-        project_name = v_name.substr(0, v_name.len() - 2);
-        $display("    |-Chip is %s", project_name);
-        $fclose(fp);
-    end
-endfunction
 
 `endif //`ifndef __{name_upper}_TEST_SV_
 '''

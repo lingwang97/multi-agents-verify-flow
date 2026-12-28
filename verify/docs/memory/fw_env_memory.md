@@ -668,3 +668,9 @@ The current module table lives in `arch_memory.md` §0; the generation-rules can
 - Change: a section with more than 10 entries shows 10 of them and scrolls (10 / 20 / 50 / All per section, or for all sections at the top; kept in the browser). Every row stays in the page, so filter, links and browser search reach it. The lists hold more: 50 runs (12), 100 log entries (14-18), 50 coverage holes (20) per module.
 - Reason: with many cases, alerts or modules the page grew to several screens per section.
 - Impact: page only. The first run after the update reads the `coverage.dat` files again (new cache key). A `--watch` that is running keeps the old page until it is restarted.
+
+## 2026-12-28 sflow/project_name and the PID macro removed
+- Change: the file `script/sflow/project_name` (`` `define PID <name> ``) is gone, with everything that read it: the first source of the VCS file list, `+define+PID` and the build-key entry of `wsim_oeda`, `--project` of `testjson2lst.py`, the never-called `print_project()` of the base_test template, the `` `define PID `` rewrite of `project_name` in `vars.json`. The unused `UART_VIP_HOME` path of the Makefile is gone too.
+- Reason: a leftover of an earlier project: no framework or generated code reads `` `PID ``, and the project name already lives in `script/uvm_env_config_template.json`. User decision.
+- Impact: `/new-project` asks for `project_name` as before; the first oEDA run after the update rebuilds.
+- Existing projects: search the design and `verify/` for `` `PID ``; when something reads it, add `+define+PID=<value>` to `tb_top/macro/rtl_define.f`. Then delete `script/sflow/project_name` (sync asks or keeps it) and, after `bash script/file_manage.sh`, `sim/project_name`.

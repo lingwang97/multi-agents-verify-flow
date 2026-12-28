@@ -418,8 +418,6 @@ function buildUvmCase()
     local tclfile_name
     local rtdbgfile_name
     local custfile_name
-    local projectfile_name
-    local project
     local initregfile_name
     local coverfile_name
     local xprog_name
@@ -440,8 +438,6 @@ function buildUvmCase()
     coverfile_name=$database_path/verify/tb_top/config/coverage.cfg
     xprog_name=$database_path/verify/tb_top/config/xprop.cfg
 
-    projectfile_name=$wsim_dir_path/project_name
-    project=`cat $projectfile_name`
     initregfile_name=$database_path/verify/tb_top/config/initreg.cfg
 
     make_option=""
@@ -577,7 +573,6 @@ function buildUvmCase()
         fi
 
         cp $makefile_name ./Makefile
-        cp $projectfile_name ./
         cp $initregfile_name ./Makefile.initreg.cfg
         cp $coverfile_name ./Makefile.coverage.cfg
         cp $digit_async_name ./digit_ip_async.lst
@@ -923,10 +918,7 @@ function parse_list()
 	    level_opt="-l ${OPTS_LEVEL}"
 	fi
 
-	projectfile_name=$wsim_dir_path/project_name
-    project=`cat $projectfile_name`
-
-	python_command="$WSIM_PYTHON $database_path/verify/tb_top/scripts/testjson2lst.py -f $database_path/verify/json/module.json $python_opt $realCore_opt -o $outputfile ${level_opt} --project ${project} --dpo ${OPTS_DPO}"
+	python_command="$WSIM_PYTHON $database_path/verify/tb_top/scripts/testjson2lst.py -f $database_path/verify/json/module.json $python_opt $realCore_opt -o $outputfile ${level_opt} --dpo ${OPTS_DPO}"
 	rm -f $outputfile      # testjson2lst.py appends: a list left in a fixed-name dir would run every case twice
 	# a fixed-name dir (-nopostfix) may hold a former run: these files describe this run only
 	: > ./result.txt

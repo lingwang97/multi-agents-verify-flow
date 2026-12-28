@@ -52,7 +52,6 @@ regen verify/utils/**
 regen verify/ral/**
 regen sim/wsim
 regen sim/wsim_oeda
-regen sim/project_name
 
 # chip-specific state of the source project
 state README.md
