@@ -40,7 +40,7 @@ sys.path.insert(0, HERE)
 from gen_uvm_env import config_errors, subsystem_facts  # noqa: E402  (generator rules: single home)
 
 REQUIRED = ("name", "has_tb_top", "is_active")   # read without a default by the generator
-TEXT_W = 74                                      # text diagram width (fits an option preview)
+TEXT_W = 74                                      # text diagram width (fits a terminal)
 
 # what each level verifies - the same one-liners on every view
 LEVEL_DESC = {
@@ -283,7 +283,7 @@ def _brief_mod(f, driven=None):
 
 
 def brief_view(cfg, facts, subviews, title, errs):
-    """Compact preview: one line per level (option previews of a partition choice)."""
+    """Compact view: one line per level (printed before the question of a partition choice)."""
     reg, chk = summary(cfg, facts, errs)
     L = ["%s: %d module(s), chip RAL %s, check %s" % (title or "config", len(facts), ral_label(cfg), chk)]
     if facts:
@@ -1000,7 +1000,7 @@ def main():
     ap.add_argument("--svg", metavar="FILE", help="also write the level box diagram as SVG")
     ap.add_argument("--mermaid", action="store_true", help="also print a Mermaid diagram")
     ap.add_argument("--brief", action="store_true",
-                    help="print only the compact one-line-per-level preview (option previews), then exit")
+                    help="print only the compact one-line-per-level view, then exit")
     ap.add_argument("--files", action="store_true", help="also print the generated files per module")
     ap.add_argument("--env", action="store_true", help="also print the per-level UVM env structure as text")
     ap.add_argument("--env-svg", metavar="PREFIX",

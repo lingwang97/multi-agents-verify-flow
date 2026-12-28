@@ -289,6 +289,8 @@ endif
 #-------------------------------------------------------------------------
 # Checking waveform dumping switch
 #-------------------------------------------------------------------------
+# FSDB: VCS links the dumper of $VERDI_HOME itself (-debug_access); never add novas.tab / pli.a by
+# hand (-P) - the second dumper leaves the design signals out of the wave
 ifeq ($(fsdb),1)
 	dump_vcs += +define+DUMP_FSDB
 	fsdb_force = +fsdb+force
@@ -521,8 +523,6 @@ cmpr:
 	+lint=PCWM \
 	+lint=TFIPC-L \
 	+lint=PCWM \
-	-P ${VERDI_HOME}/share/PLI/VCS/linux64/novas.tab  \
-	${VERDI_HOME}/share/PLI/VCS/linux64/pli.a \
 	$(init_reg_cfg) \
     $(uvm_package) \
 	$(spec) \
@@ -562,8 +562,6 @@ com_var = vcs $(VCS_MACRO_OPT) -timescale=1ns/10ps  +v2k -sverilog $(fgp_compile
 	+lint=PCWM \
 	+lint=TFIPC-L \
 	+lint=PCWM \
-	-P ${VERDI_HOME}/share/PLI/VCS/linux64/novas.tab  \
-	${VERDI_HOME}/share/PLI/VCS/linux64/pli.a \
 	$(init_reg_cfg) \
     $(uvm_package) \
 	$(spec) \

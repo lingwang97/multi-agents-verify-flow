@@ -25,6 +25,7 @@ export OPTS_MODULE=""
 export OPTS_GEN_MODE_SWITCH="FALSE"
 export OPTS_TIME_POSTFIX="TRUE"
 export OPTS_CODECOV="FALSE"
+OPTS_CM_MERGE=""    # -cm_merge split|all|list
 export OPTS_STEPDEBUG_SWITCH="00000"
 export OPTS_SEED_VALUE=""
 export OPTS_RO_TEST="FALSE"
@@ -110,6 +111,7 @@ function print_Opts()
     echo "OPTS_DUMPVPD                  :	$OPTS_DUMPVPD"
     echo "OPTS_LEVEL                    :	$OPTS_LEVEL"
     echo "OPTS_CODECOV                  :	$OPTS_CODECOV"
+    echo "OPTS_CM_MERGE                 :	$OPTS_CM_MERGE"
     echo "OPTS_MODULE                   :	$OPTS_MODULE"
     echo "OPTS_GEN_MODE_SWITCH          :	$OPTS_GEN_MODE_SWITCH"
     echo "OPTS_STEPDEBUG_SWITCH         :	$OPTS_STEPDEBUG_SWITCH"
@@ -138,6 +140,13 @@ function usage()
     echo "    -cm                         :   Collect coverage (code, assertions, covergroups) of the cases with"
     echo "                                    codecoverage true in the case JSON; with -m / a regression group the"
     echo "                                    databases of the passing cases are merged with urg into cov_<design>/"
+    echo "    -cm_merge + mode            :   How to merge when the cases of a design were compiled with different macros:"
+    echo "                                    urg can drop data of designs whose parameters differ. Without this option"
+    echo "                                    such a run stops before the first compile and lists the configurations."
+    echo "                                      split  one report per configuration, cov_<design>.cfg<N>/: no data lost,"
+    echo "                                             no single total"
+    echo "                                      all    one report cov_<design>/ with a warning: it can be incomplete"
+    echo "                                      list   only list the configurations, nothing is compiled or run"
     echo "    -tag + name                 :   Add a name to the run directory: uvm_scratch_<target>_<timestamp>_<name>_..."
     echo "    -nopostfix                  :   No timestamp in the run directory name (fixed name, a rerun reuses it);"
     echo "                                    with -tag: uvm_scratch_<target>_<name>"
@@ -764,6 +773,7 @@ function buildUvmCase()
         # fi
 
         print_result $folder $testname $status | tee -a sim.log | tee -a $simlog_dir
+        check_fsdb $folder
         #go back to dir
         cd $wsim_dir_path
     fi
@@ -772,10 +782,29 @@ function buildUvmCase()
 
 
 ###
+ # -fsdb: did the run (current dir) write a usable wave? The verdict of the case does not depend on it:
+ # a problem is a warning, collected in wave_error.txt and repeated at the end of the invocation.
+ ##
+function check_fsdb()
+{
+    [[ $OPTS_DUMPFSDB == "TRUE" ]] || return 0
+    local reason=""
+    if [[ ! -s novas.fsdb ]]; then
+        reason="novas.fsdb missing or empty"
+    else
+        reason=$(grep -m 1 -E '\*Verdi\*[ :]*ERROR' sim.log)
+    fi
+    [[ -n $reason ]] || return 0
+    printf '%s  %s  (%s)\n' "$1" "$reason" "$(pwd)" >> ${sim_dir}/wave_error.txt
+    log 2 "WARNING: FSDB dump of $1 failed: $reason"
+}
+
+###
  # -cm of a module / regression group run: merge the coverage databases with urg, one merge
  # per compiled design (block <mod>, subsystem <ss>, or "top" = system level), into
  # cov_<design>/ of the invocation dir: merged.vdb, urgReport/ (html + text), merge_list.txt
- # (merged / excluded cases), urg.log. Only cases with codecoverage true whose runs all passed are merged. A merge
+ # (merged / excluded cases), urg.log. A design with several compile configurations (cov_configs):
+ # -cm_merge split = one merge per configuration in cov_<design>.cfg<N>/, all = one merge and a warning. Only cases with codecoverage true whose runs all passed are merged. A merge
  # problem is a warning and never changes the pass rate.
  ##
 function merge_vcs_cov()
@@ -793,9 +822,19 @@ function merge_vcs_cov()
     local i design vdb reason cov_dir rc
     local urg_timeout=1800
     [[ $OPTS_TIMEOUT =~ ^[0-9]+$ ]] && urg_timeout=$OPTS_TIMEOUT
-    local -A cov_vdbs cov_merged cov_excluded cov_designs
+    local key no n
+    local -A cov_vdbs cov_merged cov_excluded cov_designs cov_head
     for i in "${!COV_CASE[@]}"; do
         design=${COV_DESIGN[$i]}
+        key="$design ${COV_MACROS[$i]}"
+        n=${COV_CFG_COUNT[$design]:-1}
+        if (( n > 1 )) && [[ $OPTS_CM_MERGE == "split" ]]; then
+            no=${COV_CFG_NO[$key]:-1}        # a case without coverage (codecoverage false) has no number of its own
+            design+=".cfg$no"
+            [[ -n ${COV_CFG_NO[$key]} ]] && cov_head[$design]="config    $no of $n  ${COV_CFG_DIFF[$key]}"$'\n'
+        elif (( n > 1 )); then
+            cov_head[$design]="configs   $n compile configurations merged together (-cm_merge all): urg can drop data, this report can be incomplete"$'\n'
+        fi
         cov_designs[$design]=1
         vdb="${sim_dir}comp_${COV_CASE[$i]}/simv.vdb"
         reason=$(awk -v p="${COV_RUN[$i]}_iter" -v want="${COV_ITER[$i]}" '
@@ -814,7 +853,7 @@ function merge_vcs_cov()
         cov_dir="${sim_dir}cov_$design"
         rm -rf "$cov_dir"
         mkdir -p "$cov_dir"
-        printf '%s' "${cov_merged[$design]}${cov_excluded[$design]}" > "$cov_dir/merge_list.txt"
+        printf '%s' "${cov_head[$design]}${cov_merged[$design]}${cov_excluded[$design]}" > "$cov_dir/merge_list.txt"
         if [[ -z ${cov_vdbs[$design]} ]]; then
             log 2 "WARNING: coverage of design '$design' not merged: no case with codecoverage true passed all its runs ($cov_dir/merge_list.txt)"
             continue
@@ -825,6 +864,9 @@ function merge_vcs_cov()
         log 2 "merging coverage of design '$design': $(grep -c '^merged ' merge_list.txt) case(s) merged, $(grep -c '^excluded ' merge_list.txt) excluded ($cov_dir/merge_list.txt)"
         ${bsub_option} timeout $urg_timeout urg -full64 -dir ${cov_vdbs[$design]} -dbname merged -report urgReport -format both > urg.log 2>&1
         rc=$?
+        # what urg itself complains about stands next to the case list, each message once
+        grep -E '^(Warning|Error)-\[' urg.log | sort | uniq -c | head -20 | sed 's/^ */urg       /' >> merge_list.txt
+        [[ ${cov_head[$design]} == configs* ]] && log 2 "WARNING: coverage of design '$design': $(sed -n 's/^configs *//p' merge_list.txt)"
         if [[ $rc -eq 0 && -f urgReport/dashboard.txt ]]; then
             log 2 "merged coverage of design '$design': $cov_dir/merged.vdb, report $cov_dir/urgReport/"
         elif [[ $rc -eq 124 ]]; then
@@ -842,12 +884,76 @@ function cov_wanted()
     [[ " $1 " == *" cm=1 "* ]]
 }
 
+# Compile macros of a case-list line, sorted, one per line
+function case_macros()
+{
+    sed -n "s/.*VCS_MACRO_OPT='\{0,1\}\([^' ]*\).*/\1/p" <<< "$1" | tr '+' '\n' | grep -vxE '|define' | sort -u
+}
+
+###
+ # Before a -cm group run: cases of one design compiled with different macros are different designs for urg
+ # when a macro changes a parameter - a merge can drop data and still end with exit 0. Numbers the
+ # configurations of the case list $1 (COV_CFG_NO, COV_CFG_COUNT, COV_CFG_DIFF). With more than one the user
+ # decides (-cm_merge); without the option the run stops here, before the first compile.
+ ##
+declare -A COV_CFG_NO COV_CFG_COUNT COV_CFG_DIFF
+function cov_configs()
+{
+    [[ $OPTS_CODECOV == "TRUE" && -n $OPTS_MODULE$OPTS_REGRESSION_MODE ]] || return 0
+    [[ $OPTS_LEVEL == "gate" || $OPTS_LEVEL == "post" ]] && return 0
+    local line design macros key n m several=""
+    local -A cases num common
+    while read -r line; do
+        cov_wanted "$line" || continue
+        design=$(cov_design_of "$line")
+        macros=$(case_macros "$line" | tr '\n' '+')
+        key="$design $macros"
+        if [[ -z ${COV_CFG_NO[$key]} ]]; then
+            COV_CFG_COUNT[$design]=$(( ${COV_CFG_COUNT[$design]:-0} + 1 ))
+            COV_CFG_NO[$key]=${COV_CFG_COUNT[$design]}
+            # macros that every configuration of the design has say nothing
+            [[ ${COV_CFG_COUNT[$design]} == 1 ]] && common[$design]=$macros ||
+                common[$design]=$(comm -12 <(tr '+' '\n' <<< "${common[$design]}" | sort) <(tr '+' '\n' <<< "$macros" | sort) | tr '\n' '+')
+        fi
+        num[$key]=$(( ${num[$key]:-0} + 1 ))
+        m=${line%% *}
+        (( ${num[$key]} <= 4 )) && cases[$key]+=" ${m##testname=}"
+    done < "$1"
+    for design in $(printf '%s\n' "${!COV_CFG_COUNT[@]}" | sort); do
+        n=${COV_CFG_COUNT[$design]}
+        log 2 "coverage of design '$design': $n compile configuration(s)"
+        (( n > 1 )) || continue
+        several="yes"
+        for key in "${!COV_CFG_NO[@]}"; do
+            [[ ${key%% *} == "$design" ]] || continue
+            m=$(comm -13 <(tr '+' '\n' <<< "${common[$design]}" | sort) <(tr '+' '\n' <<< "${key#* }" | sort) | grep . | sed 's/^/+/' | tr -d '\n')
+            COV_CFG_DIFF[$key]=${m:-"(no further macro)"}
+            (( ${num[$key]} > 4 )) && cases[$key]+=" ..."
+        done
+        for key in "${!COV_CFG_NO[@]}"; do
+            [[ ${key%% *} == "$design" ]] || continue
+            echo "cfg${COV_CFG_NO[$key]}  ${COV_CFG_DIFF[$key]}  ${num[$key]} case(s):${cases[$key]}"
+        done | sort -V | while read -r line; do log 2 "    $line"; done
+    done
+    if [[ $OPTS_CM_MERGE == "list" ]]; then
+        [[ -n $several ]] || log 2 "every design has one configuration: merged without loss, -cm_merge is not needed"
+        cd "$wsim_dir_path"
+        rm -rf "${sim_dir:?}"
+        exit 0
+    fi
+    if [[ -n $several && -z $OPTS_CM_MERGE ]]; then
+        log 2 "urg can drop coverage when it merges designs whose parameters differ. Choose: -cm_merge split (one report per configuration, nothing lost, no single total) or -cm_merge all (one report, a warning that it can be incomplete)"
+        close_empty_run "no run: a design has several compile configurations, -cm needs -cm_merge split|all"
+    fi
+    return 0
+}
+
 # Compiled design of a case from its VCS_MACRO_OPT, same rule as the Makefile: <MOD>_BLOCK_TEST
 # -> <mod>, <SS>_SUBSYS_TEST -> <ss>, else the system level ("top")
 function cov_design_of()
 {
     local macros token
-    macros=$(sed -n "s/.*VCS_MACRO_OPT='\{0,1\}\([^' ]*\).*/\1/p" <<< "$1" | tr '+' '\n')
+    macros=$(case_macros "$1")
     token=$(grep -E '_BLOCK_TEST$' <<< "$macros" | head -1)
     [[ -z $token ]] && token=$(grep -E '_SUBSYS_TEST$' <<< "$macros" | head -1)
     token=${token%_BLOCK_TEST}
@@ -923,6 +1029,7 @@ function parse_list()
 	# a fixed-name dir (-nopostfix) may hold a former run: these files describe this run only
 	: > ./result.txt
 	: > ./fail_wave.txt
+	rm -f ./wave_error.txt
 	rm -rf ${sim_dir:?}/cov_*
 	log 3 "running command: $python_command"
 	$python_command | tee -a $simlog_dir
@@ -934,12 +1041,14 @@ function parse_list()
 	    close_empty_run "no run: the case JSON has no such case/module or cannot be read ($python_opt; testjson2lst.py message above)"
 	fi
 
+    cov_configs "$outputfile"
+
     #exit
 	log 3 "start to build uvm cases"
     ##here parse the test.list specific for UVM simulation environment
     index=0
 	casecnt=0
-    COV_CASE=(); COV_RUN=(); COV_ITER=(); COV_DESIGN=(); COV_ON=()     # per selected case, for merge_vcs_cov
+    COV_CASE=(); COV_RUN=(); COV_ITER=(); COV_DESIGN=(); COV_ON=(); COV_MACROS=()     # per selected case, for merge_vcs_cov
     RUN_STARTED="TRUE"     # from here an interrupt closes result.txt
 
     lsf_policy
@@ -987,6 +1096,7 @@ function parse_list()
             # run names in result.txt: "<case>_iter0" from comp_simv, else "<case>_<mod|group>_iter<N>"
             (( $iteration == 1 )) && COV_RUN+=("$test") || COV_RUN+=("$testname")
             COV_DESIGN+=("$(cov_design_of "$make_define_option")")
+            COV_MACROS+=("$(case_macros "$make_define_option" | tr '\n' '+')")
             cov_wanted "$make_define_option" && COV_ON+=("1") || COV_ON+=("0")
 
             if (( $iteration == 1 )); then
@@ -1033,6 +1143,9 @@ function parse_list()
 	passrate=$(($passCnt*100/$totalTestCnt))
 	echo "pass rate is: ${passrate}%. Please check result.txt for detail status." >> ./result.txt
 	log 2 "pass rate is: ${passrate}%. Please check result.txt for detail status."
+    if [[ -s ./wave_error.txt ]]; then
+        log 2 "WARNING: $(grep -c . ./wave_error.txt) FSDB dump(s) failed - the wave is missing or incomplete, see ${sim_dir}wave_error.txt"
+    fi
     echo "Regression finish" >>./fail_wave.txt
 	exit
 }
@@ -1147,6 +1260,14 @@ while [ $# -gt 0 ]; do
 	    ;;
 	-cm|--codecov)
 	    OPTS_CODECOV="TRUE"
+	    ;;
+	-cm_merge)
+	    shift
+	    OPTS_CM_MERGE="$1"
+	    if [[ ! $OPTS_CM_MERGE =~ ^(split|all|list)$ ]]; then
+	        echo "ERROR: -cm_merge '$OPTS_CM_MERGE': expected split, all or list"
+	        exit 1
+	    fi
 	    ;;
 	-m|--module)
 	    shift
@@ -1290,6 +1411,11 @@ if [[ ! $OPTS_JOBS =~ ^[1-9][0-9]*$ ]]; then
     exit 1
 fi
 
+if [[ -n $OPTS_CM_MERGE && ( $OPTS_CODECOV != "TRUE" || -z $OPTS_MODULE$OPTS_REGRESSION_MODE ) ]]; then
+    echo "ERROR: -cm_merge needs -cm and -m <mod> or a regression group: nothing is merged otherwise"
+    exit 1
+fi
+
 # DPO writes the shared database under WSIM_DPO_DB (learn: dpo_learn_db; apply: merges it;
 # apply_reco: dpo_apply_db; refer: dpo_refer_db). Who may write is the database directory's permission (set by its
 # owner); check it here, before RalGen, the merge and any compile.
@@ -1309,10 +1435,10 @@ if [[ ${OPTS_DPO} != "null" ]]; then
 fi
 
 #generate uvm register model in RalGen function (skipped with a warning when the WSIM_REG_TABLE CSV is absent)
-RalGen
+[[ $OPTS_CM_MERGE == "list" ]] || RalGen
 
 #do dpo database merge
-if [[ ${OPTS_DPO} =~ "apply" ]]; then
+if [[ ${OPTS_DPO} =~ "apply" && $OPTS_CM_MERGE != "list" ]]; then
     dporg merge -d  $WSIM_DPO_DB/dpo_learn_db
     log 3 "do merge database done.."
 fi
@@ -1332,6 +1458,8 @@ fi
 [[ ${OPTS_DPO} != "null" ]] && sim_name+="_${OPTS_DPO}"
 [[ ${OPTS_DUMPFSDB} == "TRUE" ]] && sim_name+="_fsdb"
 sim_dir="$wsim_dir_path/uvm_scratch_${sim_name}/"
+# a listing is no run: a dir of its own, removed at the end
+[[ $OPTS_CM_MERGE == "list" ]] && sim_dir="$wsim_dir_path/cov_configs_${time}_$$/"
 
 
 if [[ ! -d $sim_dir ]]; then

@@ -11,7 +11,10 @@ Lists what a regression never exercised, so the next case batch can target it:
 
 Input: the coverage.dat files of a wsim_oeda invocation run with -covrpt
 (sim/uvm_scratch_oeda_<target>_<timestamp>/sim_<case>_iterN/coverage.dat).
-Counts of all runs are summed - a point is a hole only when no run hit it.
+Counts of all runs are summed - a point is a hole only when no run hit it. Builds with
+different parameters name the same code point after their own module variant
+(page v_line/<mod>__W8, v_line/<mod>__W10): it counts once, by source position, kind
+and instance.
 
 Usage (from verify/):
   python3 script/env_tools/cov_gaps.py -t <mod|case|group>     # newest -covrpt invocation of that target
@@ -20,6 +23,7 @@ Usage (from verify/):
   ... --all                                          # include TB/UVC/UVM sources (default: DUT only)
   ... --max 40                                       # entries listed per section (0 = all)
   ... -o gaps.txt                                    # also write the report to a file
+  ... --merge-out m.dat                              # only write the summed points as one coverage.dat (wsim_oeda -covrpt)
 
 DUT only (default): points whose source file is outside this repo's verify/ and the
 UVM library - i.e. the design sources the filelists pulled in.
@@ -67,10 +71,9 @@ def canon(fname):
     return 'verify/' + tail if sep else p
 
 
-def parse_dat(path, points):
-    """Sum the points of one coverage.dat into points[key] = [count, attrs]; attrs['filename']
-    is the canon() spelling, so one source file counts once however the filelists name it"""
-    n = 0
+def read_points(path):
+    """(record text, attrs, count) of every point of one coverage.dat; attrs['filename'] is the canon()
+    spelling, so one source file counts once however the filelists name it"""
     names = {}
     with open(path, encoding='utf-8', errors='replace') as f:
         for line in f:
@@ -95,14 +98,41 @@ def parse_dat(path, points):
                 if fname not in names:
                     names[fname] = canon(fname)
                 attrs['filename'] = names[fname]
-            key = tuple(sorted(attrs.items()))
-            ent = points.get(key)
-            if ent is None:
-                points[key] = [count, attrs]
-            else:
-                ent[0] += count
-            n += 1
+            yield raw, attrs, count
+
+
+def point_key(attrs):
+    """Identity of a point over all builds: a code point leaves out what follows the parameters of the build -
+    the module variant in the page name and the list of covered lines. Covergroup bins keep every field"""
+    page = attrs.get('page', '')
+    if page.startswith('v_cover'):
+        return tuple(sorted(attrs.items()))
+    return tuple(sorted([(k, v) for k, v in attrs.items() if k not in ('page', 'linescov')] + [('page', page.split('/')[0])]))
+
+
+def parse_dat(path, points):
+    """Sum the points of one coverage.dat into points[point_key()] = [count, attrs]; returns their number"""
+    n = 0
+    for _, attrs, count in read_points(path):
+        ent = points.setdefault(point_key(attrs), [0, attrs])
+        ent[0] += count
+        n += 1
     return n
+
+
+def write_merged(dats, out):
+    """One coverage.dat with the summed points of all files. verilator_coverage alone keeps the module variants
+    apart and marks a line partial that every variant together covers"""
+    points = {}
+    for d in dats:
+        for raw, attrs, count in read_points(d):
+            ent = points.setdefault(point_key(attrs), [0, raw])
+            ent[0] += count
+    with open(out, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('# SystemC::Coverage-3\n')
+        for count, raw in points.values():
+            f.write("C '%s' %d\n" % (raw, count))
+    return len(points)
 
 
 def is_tb_source(p, uvm_home):
@@ -139,6 +169,7 @@ def main():
     ap.add_argument('--all', action='store_true', help='include TB/UVC/UVM sources (default: DUT only)')
     ap.add_argument('--max', type=int, default=40, help='entries listed per section (0 = all; default 40)')
     ap.add_argument('-o', '--output', help='also write the report to this file')
+    ap.add_argument('--merge-out', metavar='FILE', help='only write the summed points as one coverage.dat, no report')
     args = ap.parse_args()
 
     if args.dat:
@@ -155,6 +186,10 @@ def main():
     if not dats:
         sys.stderr.write('cov_gaps: no coverage.dat under %s (was the run started with -covrpt, and is codecoverage true in the case JSON?)\n' % where)
         return 2
+
+    if args.merge_out:
+        print('cov_gaps: %d points of %d coverage.dat file(s) -> %s' % (write_merged(dats, args.merge_out), len(dats), args.merge_out))
+        return 0
 
     points = {}
     for d in dats:

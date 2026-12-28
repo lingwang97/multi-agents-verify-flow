@@ -999,7 +999,7 @@ def _vcs_info():
 
 
 def _verdi_info():
-    """Verdi executable + its VCS PLI (the FSDB dumper the Makefile adds on -fsdb)."""
+    """Verdi executable + its VCS PLI (the FSDB dumper VCS links itself from $VERDI_HOME)."""
     p = _which("verdi")
     home = os.environ.get("VERDI_HOME") or ""
     if not p and home and os.path.isfile(os.path.join(home, "bin", "verdi")):
@@ -1340,14 +1340,17 @@ def toolchain_findings(root=None, probe_license=False):
     out["git"] = ("READY", g) if g else ("WARN", "git not on PATH - bootstrap, /new-project sync and the deploy diffing need it")
     vd = _verdi_info()
     if vd:
-        if vd["pli_ok"] and vd["on_path"]:
+        if vd["pli_ok"] and not os.environ.get("VERDI_HOME"):
+            out["verdi_home"] = ("WARN", "Verdi found (%s) but VERDI_HOME is not set - VCS links the FSDB dumper from it, so -fsdb "
+                            "runs have no wave; export VERDI_HOME=%s in the rc" % (vd["path"], vd["home"]))
+        elif vd["pli_ok"] and vd["on_path"]:
             out["verdi_home"] = ("READY", "Verdi (%s on PATH) - -fsdb dumps novas.fsdb through its VCS PLI, -gui opens it" % vd["path"])
         elif vd["pli_ok"]:
             out["verdi_home"] = ("WARN", "Verdi found via $VERDI_HOME/its install dir (%s) but not on PATH - -fsdb dumps work "
                             "(VCS PLI), -gui and opening waves do not; add its bin (or the module load) to the rc" % vd["path"])
         else:
             out["verdi_home"] = ("WARN", "Verdi found (%s) but its VCS PLI %s/share/PLI/VCS/linux64/ (novas.tab, pli.a) is "
-                            "missing - -fsdb runs fail at compile time; check the installation" % (vd["path"], vd["home"]))
+                            "missing - VCS cannot link the FSDB dumper, -fsdb runs have no wave; check the installation" % (vd["path"], vd["home"]))
     else:
         out["verdi_home"] = ("WARN", "Verdi not found (PATH, $VERDI_HOME, installs next to Verilator) - -fsdb waveform dump "
                         "and -gui need it; plain VCS runs work without it")

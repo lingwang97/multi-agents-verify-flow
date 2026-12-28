@@ -25,7 +25,7 @@ The script resolves the repo-root `sim/` from its own location, so it runs from 
 | `oEDA` | status of the case's last oEDA run (the `result.txt` of the newest `sim/uvm_scratch_oeda_*/` invocation dir that ran it) |
 | `oEDA-cov` | `yes` if that invocation has a `-covrpt` annotated report (`cov_report_<case>/`) (line/toggle coverage) |
 | `VCS` | status of the case in the newest RTL `wsim` invocation dir that ran it (`sim/uvm_scratch_<case\|mod\|group>_<timestamp>_.../result.txt`; run names `<case>_<prefix>_iter<N>` are mapped back to the case) |
-| `VCS-cov` | `yes` if that invocation has `comp_<case>/simv.vdb` (`-cm`) |
+| `VCS-cov` | `yes` if the case was compiled with `-cm` in that invocation (its `comp_<case>/com_cmd`); `no` for `codecoverage` `"false"`. `simv.vdb` is no sign: VCS creates it without `-cm` too |
 
 The post-sim cases (`gate_post_sim`) follow in a list of their own with a summary line of their own: `gate` / `post` = status at `-l gate` / `-l post`, PASS only when the newest run of every corner the case ran at passed; the corners with that status stand behind it. A gate or post-layout run never replaces an RTL result.
 

@@ -25,7 +25,7 @@ Sources: script/uvm_env_config_template.json, json/case/*.json,
 docs/features/<mod>/ (feature list, PROGRESS.md), docs/memory/dev|debug/<mod>.md,
 docs/memory/leader_taskboard.md, docs/review/, uvc/<mod>/, seq/, test/ and the
 wsim / wsim_oeda invocation dirs under sim/ (result.txt, sim.log, coverage.dat;
-the urg text report `cov_<design>/urgReport/dashboard.txt` of a VCS -cm regression),
+the urg text reports `cov_<design>[.cfg<N>]/urgReport/dashboard.txt` of a VCS -cm regression),
 sim/progress/activity.jsonl (what each sub-agent does now, read by agent_log.py - written by the
 .claude/hooks/activity_log.py hook when it is registered) and
 sim/progress/history.jsonl (one line per changed snapshot, for the trends);
@@ -881,7 +881,7 @@ def cov_of(inv, cases, cache):
     dats = [p for c in sorted(cases) for p in glob.glob(os.path.join(inv['dir'], 'sim_%s_iter*' % c, 'coverage.dat'))]
     if not dats:
         return None
-    key = 'v4|%s|%s|%d' % (os.path.basename(inv['dir']), ','.join(sorted(cases)), int(max(mtime(p) for p in dats)))
+    key = 'v5|%s|%s|%d' % (os.path.basename(inv['dir']), ','.join(sorted(cases)), int(max(mtime(p) for p in dats)))
     if key in cache:
         return cache[key]
     points = {}
@@ -943,24 +943,38 @@ def newest_code(unit, own):
     return max([unit['code']] + [(mtime(f), f) for f in own])
 
 
+def merged_cov(inv_dir, design):
+    """Merged coverage of one design in a wsim -cm invocation dir: ({'line': 92, ...}, dashboard.txt, note) or None.
+    -cm_merge split leaves one report per compile configuration (cov_<design>.cfg<N>/): the lowest value of each
+    metric counts and the report with the lowest score is the one shown"""
+    one = os.path.join(inv_dir, 'cov_%s' % design, 'urgReport', 'dashboard.txt')
+    if os.path.isfile(one):
+        m = re.search(r'^configs +(\d+) ', read(os.path.join(inv_dir, 'cov_%s' % design, 'merge_list.txt')), re.M)
+        return urg_scores(one), one, '%s compile configurations merged together, can be incomplete' % m.group(1) if m else ''
+    found = [(urg_scores(p), p) for p in sorted(glob.glob(os.path.join(inv_dir, 'cov_%s.cfg*' % design, 'urgReport', 'dashboard.txt')))]
+    found = [(s, p) for s, p in found if s]
+    if not found:
+        return None
+    low = min(found, key=lambda x: x[0].get('score', 101))
+    return ({k: min(s[k] for s, _ in found if k in s) for k in set(k for s, _ in found for k in s)}, low[1],
+            'lowest value of %d compile configurations; the report shown is %s' % (len(found), os.path.relpath(low[1], inv_dir).split(os.sep)[0]))
+
+
 def urg_dashboard(inv_dir, name, target):
-    """coverage of a urg text report inside a VCS invocation dir: ({'line': 92, 'group': 40, ...}, report dir) or None
+    """coverage of a urg text report inside a VCS invocation dir: ({'line': 92, 'group': 40, ...}, report dir, note) or None
 
     wsim -cm merges per compiled design into cov_<design>/urgReport/: the module's own one is
     taken; the system-level one (cov_top) only when the run was started for this module.
     """
-    hits = glob.glob(os.path.join(inv_dir, 'cov_%s' % name, 'urgReport', 'dashboard.txt'))
-    if not hits:
+    got = merged_cov(inv_dir, name)
+    if not got:
         # a report made by hand, at most two levels down: the compile dirs below hold thousands of files
         hits = [h for deep in ((), ('*',), ('*', '*')) for h in glob.glob(os.path.join(inv_dir, *(deep + ('dashboard.txt',))))
                 if not os.path.relpath(h, inv_dir).startswith('cov_')]
-        if target == name:
-            hits += glob.glob(os.path.join(inv_dir, 'cov_top', 'urgReport', 'dashboard.txt'))
-    if not hits:
-        return None
-    best = max(hits, key=mtime)
-    out = urg_scores(best)
-    return (out, os.path.dirname(best)) if out else None
+        best = max(hits, key=mtime) if hits else ''
+        top = merged_cov(inv_dir, 'top') if target == name else None
+        got = top if top and (not best or mtime(top[1]) > mtime(best)) else (urg_scores(best), best, '') if best else None
+    return (got[0], os.path.dirname(got[1]), got[2]) if got and got[0] else None
 
 
 def urg_scores(path):
@@ -984,7 +998,7 @@ def urg_trend(invs, name):
     """Line and functional coverage of the finished VCS -cm runs of a module, oldest first: {'line': [[when, %], ...], 'group': ...}"""
     out = {'line': [], 'group': []}
     for inv in [i for i in invs if i['flow'] == 'VCS' and i['state'] == 'finished'][-40:]:
-        d = urg_scores(os.path.join(inv['dir'], 'cov_%s' % name, 'urgReport', 'dashboard.txt'))
+        d = (merged_cov(inv['dir'], name) or ({},))[0]
         for k in out:
             if k in d:
                 out[k].append([stamp(inv['end']), d[k]])
@@ -1277,7 +1291,7 @@ def collect(active_min=15):
             c = cov_of(inv, cnames, cache)
             if not c:
                 continue
-            used['v4|%s|%s|' % (os.path.basename(inv['dir']), ','.join(sorted(cnames)))] = 1
+            used['v5|%s|%s|' % (os.path.basename(inv['dir']), ','.join(sorted(cnames)))] = 1
             cur = (c, inv)
             ln = c['stats'].get('v_line')
             if ln and ln[1]:
@@ -1300,9 +1314,9 @@ def collect(active_min=15):
         for inv in reversed([i for i in mine if i['flow'] == 'VCS']):
             u_cov = urg_dashboard(inv['dir'], name, inv['target'])
             if u_cov:
-                cov['vcs'], cov['vcs_src'] = u_cov[0], rel(inv['dir'])
+                cov['vcs'], cov['vcs_src'], cov['vcs_note'] = u_cov[0], rel(inv['dir']), u_cov[2]
                 cov['vcs_html'] = [[t, rel(os.path.join(u_cov[1], f + '.html'))] for t, f in URG_PAGES if os.path.isfile(os.path.join(u_cov[1], f + '.html'))]
-                cov['groups'], cov['groups_full'] = open_groups(u_cov[1], name, os.sep + 'cov_top' + os.sep in u_cov[1], cache, used)
+                cov['groups'], cov['groups_full'] = open_groups(u_cov[1], name, re.search(r'[/\\]cov_top(\.cfg\d+)?[/\\]', u_cov[1]) is not None, cache, used)
                 texts = {q: read(os.path.join(VERIFY, *q.split('/'))) for q in pages if q.startswith(tuple('uvc/%s/' % x for x in u.get('members') or [name]) + ('env/',))} if cov['groups'] else {}
                 cov['groups'] = [dict(g, at=group_source(g['name'], pages, texts)) for g in cov['groups']]
                 break
@@ -2499,7 +2513,8 @@ def detail(m, d, pics, outdir):
         'Functional', meter(c['func'], 'not collected on oEDA - see the VCS group coverage'), 'Run', '-' if c['src'] == '-' else file_link(c['src'], c['src'], outdir))
     if c.get('vcs'):
         v = c['vcs']
-        cov += '<h4>VCS (urg report)</h4><dl class="kv">%s<dt>Report pages</dt><dd class="links">%s</dd><dt>Run</dt><dd>%s</dd></dl>' % (
+        cov += '<h4>VCS (urg report)</h4>%s<dl class="kv">%s<dt>Report pages</dt><dd class="links">%s</dd><dt>Run</dt><dd>%s</dd></dl>' % (
+            '<p class="sub">%s</p>' % e(c['vcs_note']) if c.get('vcs_note') else '',
             ''.join('<dt>%s</dt><dd>%s</dd>' % (e(k), meter(v[k])) for k in ('score', 'line', 'cond', 'toggle', 'fsm', 'branch', 'group', 'assert') if k in v),
             ''.join(file_link(p, t, outdir) for t, p in c.get('vcs_html') or []) or '<span class="mute">text report only</span>', file_link(c['vcs_src'], c['vcs_src'], outdir))
     if len(c['trend']) > 1:

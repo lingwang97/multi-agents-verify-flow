@@ -10,8 +10,9 @@ the leader runs this and reads the evidence on disk instead. Four signals:
   2. runs              wsim / wsim_oeda invocation dirs under sim/ touched in the
                        window: finished (result.txt closed by its pass-rate line),
                        running, or aborted (unfinished, no simulator process left)
-  3. processes         live wsim / wsim_oeda / verilator / simv / vcs processes
-                       (POSIX `ps`; reported "n/a" where ps is unavailable)
+  3. processes         live wsim / wsim_oeda / verilator / simv / vcs processes that
+                       work in this repo's sim/ (not those of other users or
+                       projects on the host; POSIX `ps`; reported "n/a" where ps is unavailable)
   4. activity          newest write under docs/memory, docs/features, docs/review,
                        deliver_bridge and the sim/ invocation dirs; plus the
                        uncommitted-change count of the repo (`git status --porcelain`)
@@ -24,6 +25,7 @@ Verdict:
 
 Usage (from verify/):
   python3 script/env_tools/ops_watch.py -e docs/features/<mod>/PROGRESS.md -e 'docs/review/*_<mod>_review.md'
+  python3 script/env_tools/ops_watch.py -e ../sim/<invocation dir>/result.txt     # paths are relative to verify/
   python3 script/env_tools/ops_watch.py --since 120 --stall 20     # window / stall threshold (minutes)
 Exit 0 DONE, 1 ALIVE, 2 STALLED. Read-only.
 """
@@ -65,8 +67,21 @@ def newest_mtime(root, depth=3):
     return best
 
 
+def in_sim(pid):
+    """Does the process work in sim/ of this repo? Its working dir is readable for the own user's processes only;
+    a host without /proc cannot tell, there every process counts"""
+    if not os.path.isdir('/proc/self'):
+        return True
+    try:
+        cwd = os.readlink('/proc/%d/cwd' % pid)
+    except OSError:
+        return False
+    sim = os.path.realpath(SIM)
+    return cwd == sim or cwd.startswith(sim + os.sep)
+
+
 def processes():
-    """[(pid, elapsed_s, args)] of simulator/flow processes, None when ps is unavailable"""
+    """[(pid, elapsed_s, args)] of the simulator/flow processes of this repo, None when ps is unavailable"""
     try:
         cp = subprocess.run(['ps', '-eo', 'pid=,etimes=,args='], stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, universal_newlines=True, timeout=10)  # 3.6-safe
@@ -84,7 +99,7 @@ def processes():
         pid, et, args = int(parts[0]), parts[1], parts[2]
         if pid == me or 'ops_watch' in args or 'grep' in args.split()[0]:
             continue
-        if PROC_RE.search(args):
+        if PROC_RE.search(args) and in_sim(pid):
             res.append((pid, int(et) if et.isdigit() else -1, args[:120]))
     return res
 

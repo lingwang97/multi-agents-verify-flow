@@ -588,7 +588,14 @@ if [ "$OPTS_COVRPT" == "TRUE" ]; then
     done
     if [ "$RUN_MODE" == "group" ] && [ ${#cov_all[@]} -gt 0 ]; then
         merged="$INV_DIR/cov_${RUN_NAME}"
-        rm -rf "$merged"
+        rm -rf "$merged" "$merged.dat"
+        # sum the points first: verilator_coverage alone counts a code point once per module variant when the
+        # cases are built with different parameters
+        if python3 "$database_path/verify/script/env_tools/cov_gaps.py" --dat "${cov_all[@]}" --merge-out "$merged.dat"; then
+            cov_all=("$merged.dat")
+        else
+            echo "****$me****: WARNING: cov_gaps.py --merge-out failed - points of differently parameterised builds are annotated apart"
+        fi
         ( cd "$cov_cwd" && verilator_coverage "${cov_all[@]}" --annotate "$merged" ) \
             && echo "****$me****: merged coverage of '$RUN_NAME' annotated under $merged" \
             || echo "****$me****: WARNING: merged verilator_coverage failed"

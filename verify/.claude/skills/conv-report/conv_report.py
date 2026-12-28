@@ -169,8 +169,13 @@ def cov_mark(case, scratch, flow):
     if flow == 'oEDA':
         # annotated report: the invocation dir keeps cov_report_<case>/
         return 'yes' if os.path.isdir(os.path.join(scratch, 'cov_report_' + case)) else 'no'
-    # wsim -cm writes the coverage database into comp_<case>/simv.vdb of the invocation dir
-    return 'yes' if os.path.isdir(os.path.join(scratch, 'comp_' + case, 'simv.vdb')) else 'no'
+    # comp_<case>/com_cmd is the compile command: -cm stands there when the case collected coverage.
+    # simv.vdb says nothing - VCS creates it without -cm too
+    try:
+        with open(os.path.join(scratch, 'comp_' + case, 'com_cmd'), encoding='utf-8', errors='replace') as f:
+            return 'yes' if '-cm' in f.read().split() else 'no'
+    except OSError:
+        return 'no'
 
 
 def main():
