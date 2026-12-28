@@ -19,7 +19,7 @@ VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a licen
 ./wsim -smoke | -stage1 | -stage2 | -full   # regression groups (from case JSON flags)
 ./wsim -l gate|post -corner typ|bst|wst  # gate/post-layout sim with SDF
 ./wsim -m <mod> -cm                      # coverage (code, SVA, covergroups); -m / groups merge it with urg into cov_<design>/
-./wsim -m <mod> -cm -cm_merge split|all|list   # cases of a design compiled with different macros: one report each | one report + warning | only list them
+./wsim -m <mod> -cm -cm_merge modules|split|all|list   # cases of a design compiled with different macros: how to merge them (ops §3) | only list them
 ./wsim -gui                              # launch Verdi GUI
 ./wsim -m <mod> -j 4                     # local run (no LSF): at most 4 compile/sim jobs at a time (default WSIM_LOCAL_MAX_JOBS)
 ./wsim -h                                # full option list

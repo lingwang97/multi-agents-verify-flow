@@ -85,7 +85,7 @@ cd <repo>/sim
 | one case | `./wsim_oeda -c <case>` | `./wsim -c <case>` |
 | fixed seed | `./wsim_oeda -c <case> -seed 1` | `./wsim -c <case> -seed 1` |
 | waveform | FST by default for `-c`, off for regressions (`-wave` / `-nowave`) | `-fsdb` |
-| coverage | `-covrpt` (line/toggle; merged for a regression); holes: `cov_gaps.py -t <mod>` (section 7) | `-cm` (code coverage, SVA and covergroups); a regression with `-cm` is merged by urg into `cov_<design>/` (`urgReport/`); when the cases of a design were compiled with different macros, `-cm_merge split|all` decides how |
+| coverage | `-covrpt` (line/toggle; merged for a regression); holes: `cov_gaps.py -t <mod>` (section 7) | `-cm` (code coverage, SVA and covergroups); a regression with `-cm` is merged by urg into `cov_<design>/` (`urgReport/`); when the cases of a design were compiled with different macros, `-cm_merge modules|split|all` decides how |
 | regression | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N` parallel runs, default 2) | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N`: local jobs at a time without LSF) |
 | runtime plusarg | `./wsim_oeda -c <case> +NAME=value` | `./wsim -c <case> +NAME=value` (no `+` inside a value) |
 | guard a license wait | — | `-timeout <seconds>` |
@@ -190,6 +190,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `/conv-report` | oEDA vs VCS convergence report |
 | `python3 script/env_tools/progress.py [--watch 60] [--text] [--check [<mod>]]` | progress of every module: page `sim/progress/index.html` + text summary; format check of the feature / PROGRESS / debug files (section 6) |
 | `python3 script/env_tools/cov_gaps.py -t <mod>` | holes of the newest `-covrpt` run: zero-hit DUT points, stuck bits |
+| `python3 script/env_tools/cov_merge_check.py -d <wsim -cm run>` | compares the `urg` merge modes on the databases of a finished run and names the compile macros that change the merged design (ops §3) |
 | `/doctor prompt-audit [docs/]` | check instruction files / docs for stale or conflicting text |
 | `python3 script/new_project/new_project.py status` | which project values are set, deferred, pending |
 | `python3 script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |

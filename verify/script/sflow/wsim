@@ -25,7 +25,7 @@ export OPTS_MODULE=""
 export OPTS_GEN_MODE_SWITCH="FALSE"
 export OPTS_TIME_POSTFIX="TRUE"
 export OPTS_CODECOV="FALSE"
-OPTS_CM_MERGE=""    # -cm_merge split|all|list
+OPTS_CM_MERGE=""    # -cm_merge modules|split|all|list
 export OPTS_STEPDEBUG_SWITCH="00000"
 export OPTS_SEED_VALUE=""
 export OPTS_RO_TEST="FALSE"
@@ -143,10 +143,15 @@ function usage()
     echo "    -cm_merge + mode            :   How to merge when the cases of a design were compiled with different macros:"
     echo "                                    urg can drop data of designs whose parameters differ. Without this option"
     echo "                                    such a run stops before the first compile and lists the configurations."
+    echo "                                      modules  one report cov_<design>/ merged by module definition (urg"
+    echo "                                             -flex_merge modules, needs a VCS that has it); its total is"
+    echo "                                             the one of the module definitions, not of the hierarchy"
     echo "                                      split  one report per configuration, cov_<design>.cfg<N>/: no data lost,"
     echo "                                             no single total"
     echo "                                      all    one report cov_<design>/ with a warning: it can be incomplete"
     echo "                                      list   only list the configurations, nothing is compiled or run"
+    echo "                                    Which macros really change the design, and whether modules loses nothing"
+    echo "                                    here: verify/script/env_tools/cov_merge_check.py -d <finished -cm run>"
     echo "    -tag + name                 :   Add a name to the run directory: uvm_scratch_<target>_<timestamp>_<name>_..."
     echo "    -nopostfix                  :   No timestamp in the run directory name (fixed name, a rerun reuses it);"
     echo "                                    with -tag: uvm_scratch_<target>_<name>"
@@ -805,8 +810,9 @@ function check_fsdb()
  # per compiled design (block <mod>, subsystem <ss>, or "top" = system level), into
  # cov_<design>/ of the invocation dir: merged.vdb, urgReport/ (html + text), merge_list.txt
  # (merged / excluded cases), urg.log. A design with several compile configurations (cov_configs):
- # -cm_merge split = one merge per configuration in cov_<design>.cfg<N>/, all = one merge and a warning. Only cases with codecoverage true whose runs all passed are merged. A merge
- # problem is a warning and never changes the pass rate.
+ # -cm_merge modules = one merge by module definition, split = one merge per configuration in
+ # cov_<design>.cfg<N>/, all = one plain merge and a warning. Only cases with codecoverage true whose
+ # runs all passed are merged. A merge problem is a warning and never changes the pass rate.
  ##
 function merge_vcs_cov()
 {
@@ -824,7 +830,8 @@ function merge_vcs_cov()
     local urg_timeout=1800
     [[ $OPTS_TIMEOUT =~ ^[0-9]+$ ]] && urg_timeout=$OPTS_TIMEOUT
     local key no n
-    local -A cov_vdbs cov_merged cov_excluded cov_designs cov_head
+    local -A cov_vdbs cov_merged cov_excluded cov_designs cov_head cov_runs
+    local flex
     for i in "${!COV_CASE[@]}"; do
         design=${COV_DESIGN[$i]}
         key="$design ${COV_MACROS[$i]}"
@@ -833,6 +840,8 @@ function merge_vcs_cov()
             no=${COV_CFG_NO[$key]:-1}        # a case without coverage (codecoverage false) has no number of its own
             design+=".cfg$no"
             [[ -n ${COV_CFG_NO[$key]} ]] && cov_head[$design]="config    $no of $n  ${COV_CFG_DIFF[$key]}"$'\n'
+        elif (( n > 1 )) && [[ $OPTS_CM_MERGE == "modules" ]]; then
+            cov_head[$design]="configs   $n compile configurations merged by module definition (-cm_merge modules): the total is the one of the module definitions"$'\n'
         elif (( n > 1 )); then
             cov_head[$design]="configs   $n compile configurations merged together (-cm_merge all): urg can drop data, this report can be incomplete"$'\n'
         fi
@@ -848,6 +857,7 @@ function merge_vcs_cov()
         else
             cov_vdbs[$design]+=" $vdb"
             cov_merged[$design]+="merged    ${COV_CASE[$i]}"$'\n'
+            cov_runs[$design]=$(( ${cov_runs[$design]:-0} + ${COV_ITER[$i]} ))
         fi
     done
     for design in "${!cov_designs[@]}"; do
@@ -863,11 +873,15 @@ function merge_vcs_cov()
         bsub_option=""
         lsf_setup
         log 2 "merging coverage of design '$design': $(grep -c '^merged ' merge_list.txt) case(s) merged, $(grep -c '^excluded ' merge_list.txt) excluded ($cov_dir/merge_list.txt)"
-        ${bsub_option} timeout $urg_timeout urg -full64 -dir ${cov_vdbs[$design]} -dbname merged -report urgReport -format both > urg.log 2>&1
+        flex=""
+        [[ ${cov_head[$design]} == *"by module definition"* ]] && flex="-lca -flex_merge modules"
+        ${bsub_option} timeout $urg_timeout urg -full64 $flex -dir ${cov_vdbs[$design]} -dbname merged -report urgReport -format both > urg.log 2>&1
         rc=$?
         # what urg itself complains about stands next to the case list, each message once
         grep -E '^(Warning|Error)-\[' urg.log | sort | uniq -c | head -20 | sed 's/^ */urg       /' >> merge_list.txt
-        [[ ${cov_head[$design]} == configs* ]] && log 2 "WARNING: coverage of design '$design': $(sed -n 's/^configs *//p' merge_list.txt)"
+        n=$(grep -m 1 -ioE 'number of tests[^0-9]*[0-9]+' urgReport/dashboard.txt 2>/dev/null | grep -oE '[0-9]+$')
+        echo "tests     ${n:-unknown} in the report, ${cov_runs[$design]} run(s) merged" >> merge_list.txt
+        [[ ${cov_head[$design]} == *"merged together"* ]] && log 2 "WARNING: coverage of design '$design': $(sed -n 's/^configs *//p' merge_list.txt)"
         if [[ $rc -eq 0 && -f urgReport/dashboard.txt ]]; then
             log 2 "merged coverage of design '$design': $cov_dir/merged.vdb, report $cov_dir/urgReport/"
         elif [[ $rc -eq 124 ]]; then
@@ -943,8 +957,8 @@ function cov_configs()
         exit 0
     fi
     if [[ -n $several && -z $OPTS_CM_MERGE ]]; then
-        log 2 "urg can drop coverage when it merges designs whose parameters differ. Choose: -cm_merge split (one report per configuration, nothing lost, no single total) or -cm_merge all (one report, a warning that it can be incomplete)"
-        close_empty_run "no run: a design has several compile configurations, -cm needs -cm_merge split|all"
+        log 2 "urg can drop coverage when it merges designs whose parameters differ. A macro that only the verification code uses changes nothing. Choose: -cm_merge modules (one report merged by module definition; check it once per VCS version with cov_merge_check.py), split (one report per configuration, no single total) or all (one report, a warning that it can be incomplete; cov_merge_check.py then tells which macros matter)"
+        close_empty_run "no run: a design has several compile configurations, -cm needs -cm_merge modules|split|all"
     fi
     return 0
 }
@@ -1265,8 +1279,8 @@ while [ $# -gt 0 ]; do
 	-cm_merge)
 	    shift
 	    OPTS_CM_MERGE="$1"
-	    if [[ ! $OPTS_CM_MERGE =~ ^(split|all|list)$ ]]; then
-	        echo "ERROR: -cm_merge '$OPTS_CM_MERGE': expected split, all or list"
+	    if [[ ! $OPTS_CM_MERGE =~ ^(modules|split|all|list)$ ]]; then
+	        echo "ERROR: -cm_merge '$OPTS_CM_MERGE': expected modules, split, all or list"
 	        exit 1
 	    fi
 	    ;;

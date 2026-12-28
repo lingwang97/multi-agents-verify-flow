@@ -949,7 +949,10 @@ def merged_cov(inv_dir, design):
     metric counts and the report with the lowest score is the one shown"""
     one = os.path.join(inv_dir, 'cov_%s' % design, 'urgReport', 'dashboard.txt')
     if os.path.isfile(one):
-        m = re.search(r'^configs +(\d+) ', read(os.path.join(inv_dir, 'cov_%s' % design, 'merge_list.txt')), re.M)
+        m = re.search(r'^configs +(\d+) (.*)', read(os.path.join(inv_dir, 'cov_%s' % design, 'merge_list.txt')), re.M)
+        if m and 'by module definition' in m.group(2):
+            return (urg_scores(one, 'Total Module Definition Coverage Summary') or urg_scores(one), one,
+                    '%s compile configurations merged by module definition' % m.group(1))
         return urg_scores(one), one, '%s compile configurations merged together, can be incomplete' % m.group(1) if m else ''
     found = [(urg_scores(p), p) for p in sorted(glob.glob(os.path.join(inv_dir, 'cov_%s.cfg*' % design, 'urgReport', 'dashboard.txt')))]
     found = [(s, p) for s, p in found if s]
@@ -977,11 +980,11 @@ def urg_dashboard(inv_dir, name, target):
     return (got[0], os.path.dirname(got[1]), got[2]) if got and got[0] else None
 
 
-def urg_scores(path):
-    """{'score': 81, 'line': 92, 'group': 40, ...} of the total line of a dashboard.txt"""
+def urg_scores(path, title='Total Coverage Summary'):
+    """{'score': 81, 'line': 92, 'group': 40, ...} of the total line of a dashboard.txt, below the given title"""
     lines = read(path).splitlines()
     for i, line in enumerate(lines):
-        if 'Total Coverage Summary' in line:
+        if title in line:
             rows = [l.split() for l in lines[i + 1:i + 4] if l.strip()]
             if len(rows) >= 2 and len(rows[0]) == len(rows[1]):
                 out = {}
