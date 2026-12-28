@@ -264,5 +264,5 @@ flowchart LR
 | Progress page: `total taken from the case JSON` under `Running now` | the deployed `wsim_oeda` is older than `case_list.txt`: `bash script/file_manage.sh` |
 | Progress page: no running call under `Agents at work`, or agents only estimated (`~`) | `.claude/settings.json` needs the `activity_log.py` entries PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart and SubagentStop; restart Claude Code after adding them |
 | `<file>.fw-new` after a sync | a framework change collided with a local edit: compare (`git diff --no-index <file> <file>.fw-new`), merge by hand, delete the `.fw-new` |
-| Project bootstrapped before sync existed | ask Claude to follow the *Sync mode* section of `<framework-repo>/verify/.claude/skills/new-project/SKILL.md` (the project's own copy has none until the first sync) |
+| Project bootstrapped before sync existed | ask Claude to follow `<framework-repo>/verify/.claude/skills/new-project/sync.md` (the project's own copy has none until the first sync) |
 | `bootstrap: the framework audit failed` | in the source repo run `python3 script/new_project/new_project.py audit` and fix each FAIL (classify the file in `manifest.txt`, reword a module name, add a doc-map row, register the value in `vars.json`) |

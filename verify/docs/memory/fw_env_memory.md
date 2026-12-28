@@ -679,3 +679,8 @@ The current module table lives in `arch_memory.md` §0; the generation-rules can
 - Change: `CLAUDE.md` says when the leader reads ops §1-§3 (before the first sub-agent dispatch or VCS run of a session, again after a compaction). The ops §2 "Progress view" item keeps who runs `progress.py` and when (6100 -> 1100 characters); what the lists and marks of the page mean moved to `progress.py -h`, the canon now.
 - Reason: the runbook was only named, nothing said when to read it; nearly half of §2 described a page. Evaluated and rejected: moving `docs/ops/` to `.claude/rules/` - a rule without `paths` loads into every session and every sub-agent, and no file path stands for a dispatch or a VCS run.
 - Impact: instructions only; no rule changed.
+
+## 2026-12-28 /new-project and eda_setup.md: one home per fact, sync procedure in its own file
+- Change: `eda_setup.md` holds what each tool is for, how to set it up and the symptom without it (one table instead of setup list + pitfalls); `new_project.py check` what the machine has; the skill the steps only - P2 is five steps with one table of `shell-setup` arguments. The sync procedure moved from SKILL.md to `.claude/skills/new-project/sync.md`, read only for `/new-project sync`.
+- Reason: tool requirements stood in the skill, the document (twice) and the check output; P2 was one paragraph of 4800 characters; setup and sync are never needed together. Rejected: merging both into one file - flow scripts and people without the skill open during a license or build error are sent to `eda_setup.md`.
+- Impact: texts only, no step or check removed; path and section titles of `eda_setup.md` unchanged. A project takes `sync.md` as a new file with its next sync.

@@ -2878,7 +2878,7 @@ def cmd_resync(root, dry, deletes, base_override, markdown):
         if any(f.startswith(GEN_PREFIXES) for f in changed_fw):
             notes.append("generator/templates changed - dispatch json2env: commit first, then --guvc + git diff + one smoke "
                          "(refreshes the assembly files only); module-private files of existing modules are never regenerated - "
-                         "diff them against a scratch generation and port the template hunks (new-project SKILL, sync step 7)")
+                         "diff them against a scratch generation and port the template hunks (new-project sync.md, step 7)")
         # hand migrations the framework logged for existing projects: '- Existing projects:' lines of
         # fw_env entries that are new since the base commit (the project's own fw_env is reset at bootstrap)
         fe = "verify/docs/memory/fw_env_memory.md"
