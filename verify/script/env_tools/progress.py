@@ -1413,8 +1413,9 @@ def collect(active_min=15):
             needs.append({'mod': name, 'kind': 'Feature list', 'text': ['%d proposed feature points wait for your confirmation', fc['proposed']],
                           'wait': age_txt(now - mtime(feats['path'])), 'where': rel(feats['path'])})
         op = pct(passes['oeda']['pass'], passes['oeda']['total'])
-        if op is not None and op >= 80 and not passes['vcs']['run'] and sum(1 for c in crow if c['oeda'] != '-') > 1:
-            needs.append({'mod': name, 'kind': 'VCS tier', 'text': ['oEDA pass rate %d%% >= 80%%: the VCS module regression can be approved', op],
+        # single cases run on VCS at any time (ops section 3): only a VCS result for half of the oEDA-passing cases counts as a regression
+        if op is not None and op >= 80 and passes['vcs']['run'] * 2 < passes['oeda']['pass'] and sum(1 for c in crow if c['oeda'] != '-') > 1:
+            needs.append({'mod': name, 'kind': 'VCS tier', 'text': ['oEDA pass rate %d%% >= 80%%: a good time to start the VCS module regression (your approval)', op],
                           'wait': '-', 'where': 'docs/ops/multi_agent_ops.md, section 3'})
 
         # ---- stages

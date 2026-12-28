@@ -32,7 +32,7 @@ Present the stages as a plan table personalized to the requirement; per stage st
 | 2 | json2env_agent | env build/update (`--guvc`, deploy, smoke) | env for the target already exists (check arch §0 / fw_env_memory) |
 | 2b | leader | design inputs: scan → suggested design file lists → user confirms → apply + check + lint | no RTL yet (defer all; rerun when it lands) |
 | 3 | dev_agent_N | confirmed feature list + UVC/test/seq/coverage development | — (core stage) |
-| 4 | debug_agent_N | oEDA debug → passrate ≥ 80% → VCS stage & convergence | — (core stage) |
+| 4 | debug_agent_N | oEDA debug → VCS regressions (recommended from passrate ≥ 80%; single cases any time) & convergence | — (core stage) |
 | 5 | review_agent | code review, P0/P1/P2 report | optional — user decides |
 | 6 | deliver_agent | status feedback to the design side | optional — user decides |
 

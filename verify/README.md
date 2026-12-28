@@ -8,7 +8,7 @@ flowchart LR
   GEN --> ENV["verify/ environment<br/>uvc · env · test · seq · tb_top · json"]
   ENV --> OEDA["oEDA: wsim_oeda<br/>Verilator · local · fast"]
   ENV --> VCS["VCS: wsim<br/>Linux host · LSF optional · sign-off"]
-  OEDA -- "passrate ≥ 80%" --> VCS
+  OEDA -- "regressions: from passrate ≥ 80%<br/>single cases: when needed" --> VCS
 ```
 
 This page is the map. The rules themselves live in `CLAUDE.md` (commands, generation, conventions) and `docs/ops/multi_agent_ops.md` (process); every section below points there.
@@ -99,7 +99,8 @@ cd <repo>/sim
 flowchart LR
   D["develop on oEDA"] --> P{"passrate ≥ 80%?"}
   P -- no --> D
-  P -- yes --> V["run on VCS"] --> S["converge + sign off<br/>(VCS only)"]
+  P -- "yes (recommended point)" --> V["VCS regressions"] --> S["converge + sign off<br/>(VCS only)"]
+  D -. "a case that needs VCS,<br/>at any passrate" .-> C["single case on VCS"] -.-> D
 ```
 
 An oEDA pass is **necessary, never sufficient**: functional coverage, SVA and gate-level runs exist only on VCS. Full option list: `./wsim -h`, `CLAUDE.md` → Commands.
@@ -147,7 +148,7 @@ flowchart LR
 | RTL access | in doc mode, an agent may read RTL only for spec ambiguity / suspected issue / gray-box checks — per task, with your approval |
 | commit | every commit (agents never commit) |
 
-**VCS runs by agents** (canon: ops §3): debug_agent confirms an oEDA-passing case on VCS and reproduces a VCS-only failure with `-fsdb` on its own; everything bigger waits for your approval. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
+**VCS runs by agents** (canon: ops §3): debug_agent runs single cases on its own, at any passrate, when a case needs VCS (it passes on oEDA, fails only on VCS, or oEDA cannot run or judge it); regressions and everything bigger wait for your approval - 80% oEDA passrate is the recommended point to start them, not a condition. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
 
 Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `docs/ops/multi_agent_ops.md`.
 

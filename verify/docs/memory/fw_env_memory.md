@@ -696,3 +696,14 @@ The current module table lives in `arch_memory.md` §0; the generation-rules can
 - Reason: comparison with the Claude Code documentation. A third of `CLAUDE.md` concerned the generator but loaded into every session and every sub-agent; each dev/debug dispatch loaded 8 KB of framework maintenance rules by reading `arch_memory.md`; single paragraphs of 3500-4300 characters.
 - Impact: instructions and the audit; no rule, gate or command changed, generated code is the same.
 - Existing projects: in `docs/memory/arch_memory.md` §0 change the pointer for the config knobs from `verify/CLAUDE.md` ("Regenerating the environment") to `.claude/rules/generated-assembly.md`, when it is there.
+
+## 2026-12-28 Prompt-audit fixes: sync pointer, dev_agent description, arch_memory date
+- Change: `json2env_agent.md` item 4 points to step 7 of `new-project/sync.md`; the description of `dev_agent` puts the user confirmation of the feature list between decomposition and development, as its flow does; the Last-updated date of `arch_memory.md` is corrected.
+- Reason: the sync procedure moved out of the new-project `SKILL.md`; the description asked for a confirmed list before the agent that writes the list may be dispatched; the date was not changed with the last edit.
+- Impact: texts only, no gate changed.
+- Existing projects: nothing to do - the edit of `docs/memory/arch_memory.md` is the framework's own date.
+
+## 2026-12-28 VCS runs: 80% passrate is a recommended point, not a condition
+- Change: ops §3 separates the size of a VCS run from the passrate. Tier auto: single cases at any passrate for a named reason (passes on oEDA, VCS-only failure, oEDA cannot run or judge the case, suspected simulator difference). Tier proposed: the leader proposes regressions from 80% oEDA passrate, earlier with the passrate and the reason. Tier confirm unchanged. A run the user asks for directly is approved by that request. `debug_agent`, `two-flow.md`, `/new-verification` and `README.md` follow. `progress.py` reminds of the VCS regression while fewer than half of the oEDA-passing cases have a VCS result; before, one single VCS run switched the reminder off.
+- Reason: the texts disagreed whether a single case may run on VCS below 80%, and waiting delays what oEDA cannot verify (user decision 2026-12-28).
+- Impact: more single-case VCS runs early in a module; the limits stay (`WSIM_AGENT_VCS_MAX_JOBS`, one regression group at a time, `-timeout`, stop on `license_error`), and so does VCS-only sign-off.
