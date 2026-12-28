@@ -674,3 +674,8 @@ The current module table lives in `arch_memory.md` §0; the generation-rules can
 - Reason: a leftover of an earlier project: no framework or generated code reads `` `PID ``, and the project name already lives in `script/uvm_env_config_template.json`. User decision.
 - Impact: `/new-project` asks for `project_name` as before; the first oEDA run after the update rebuilds.
 - Existing projects: search the design and `verify/` for `` `PID ``; when something reads it, add `+define+PID=<value>` to `tb_top/macro/rtl_define.f`. Then delete `script/sflow/project_name` (sync asks or keeps it) and, after `bash script/file_manage.sh`, `sim/project_name`.
+
+## 2026-12-28 ops runbook: when the leader reads it; progress page described in progress.py -h
+- Change: `CLAUDE.md` says when the leader reads ops §1-§3 (before the first sub-agent dispatch or VCS run of a session, again after a compaction). The ops §2 "Progress view" item keeps who runs `progress.py` and when (6100 -> 1100 characters); what the lists and marks of the page mean moved to `progress.py -h`, the canon now.
+- Reason: the runbook was only named, nothing said when to read it; nearly half of §2 described a page. Evaluated and rejected: moving `docs/ops/` to `.claude/rules/` - a rule without `paths` loads into every session and every sub-agent, and no file path stands for a dispatch or a VCS run.
+- Impact: instructions only; no rule changed.

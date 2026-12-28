@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Activity log for the progress view (docs/ops/multi_agent_ops.md §2 "Progress view").
+"""Activity log for the progress view (script/env_tools/progress.py).
 
 Registered for PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart and
 SubagentStop (all `async`). Appends one JSON line per event to

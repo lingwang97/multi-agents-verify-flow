@@ -176,7 +176,7 @@ Open `sim/progress/index.html` in a browser that reaches `sim/` (the links to lo
 - It reads the invocation dirs still under `sim/`: deleted runs are gone from the history. It writes only under `sim/progress/`.
 - That directory holds log excerpts and copies of the verification sources, never RTL - mind this before you pass it on.
 
-How each number is counted: `progress.py -h`; the full description: `docs/ops/multi_agent_ops.md` §2 "Progress view".
+How each number is counted and what every list and mark means: `progress.py -h`.
 
 ## 7. Commands and skills
 

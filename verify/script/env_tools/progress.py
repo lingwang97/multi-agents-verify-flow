@@ -45,6 +45,29 @@ How the numbers on the overview are counted:
                        a call of theirs or a simulation of their module runs; without the hook estimated from file times (~)
   simulations running  runs with a sim.log and no result inside the wsim / wsim_oeda commands that are not
                        finished; such a command counts as running while it writes (20 min) or has a process here
+What the lists and marks mean:
+  older than the code  the run was made before the last change of its UVC, test or sequence: rerun it first
+  Failing cases        the latest failures of all modules by first error, with one command that reruns the group
+  Regression comparison   the last finished regression of a module or group against the one before
+  oEDA and VCS disagree   the latest results of a case contradict each other
+  unstable             passed and failed in one regression, or changed between the two more than once
+                       while the verification code stayed the same (RTL changes are not looked at)
+  feature points, bugs    shown with the latest results of the cases they name. A `done` point whose case fails, has no
+                       result or does not exist is an alert; an open bug whose cases pass and a fixed one whose case
+                       fails get a note. The page changes neither the feature list nor the bug log
+  Running now          every selected case: not started, waiting for a job (LSF or a local slot), building, queued,
+                       simulating, result. Progress = simulated time (else wall time) against the last passed runs of
+                       the case: an estimate that stops at 95 %; a case that never passed has none
+  no log output for N min   a hint to look at the log - a long quiet phase of a test looks the same
+  Agents at work       the task is the description of the dispatch. `no result`: the call was refused or cancelled; one
+                       that waits for a permission looks like a running one. Agents that ended or fell silent in the
+                       last 12 hours stand below
+  tab marks            red dot: failing cases or serious alerts; yellow triangle: warnings or a decision waiting for the user
+  Open at the error    starts the viewer with a file of sim/progress/waves/ that is rewritten or removed by the next
+                       run: save your own signal lists elsewhere
+  history              only what is still under sim/: deleted invocation dirs are gone from the lists (the trends on
+                       the overview come from history.jsonl)
+sim/progress/ holds log excerpts and copies of the verification sources, never RTL: mind that before passing it on.
 
 Usage (from verify/):
   python3 script/env_tools/progress.py                 # one snapshot + text summary
