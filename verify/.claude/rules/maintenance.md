@@ -1,15 +1,19 @@
 ---
 paths:
   - "CLAUDE.md"
-  - ".claude/**"
-  - "docs/**"
+  - ".claude/agents/**"
+  - ".claude/hooks/**"
+  - ".claude/rules/**"
+  - ".claude/skills/**/SKILL.md"
+  - ".claude/skills/new-project/**"
+  - "docs/ops/**"
+  - "docs/memory/fw_env_memory.md"
   - "script/**"
-  - "json/**"
 ---
 
 # Maintenance rules (R1-R9)
 
-Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a CLAUDE.md, `.claude/`, `docs/`, `script/` or `json/` file is opened, i.e. exactly when source-of-truth files or documentation are being changed.
+Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a framework file is opened: `CLAUDE.md`, `.claude/`, `docs/ops/`, the framework log or `script/`. Project records (`docs/memory/arch_memory.md`, `docs/modules/`, `docs/features/`, the agent logs), case JSON and the test-case manual do not load them - every dev/debug dispatch reads those; read this file yourself before an R2 change there.
 
 ### R1. Instruction files stay module-agnostic
 - **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the add-test-case skill and its manual) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.
@@ -29,7 +33,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 - Canon: CLAUDE.md Conventions + `.claude/rules/flow-scripts.md`. `script/` is the source of truth; the deployed copies (`sim/wsim*`, `tb_top/scripts/`, `utils/`) are refreshed only by rerunning `script/file_manage.sh`.
 
 ### R5. Regeneration is safe only through the template-pure assembly rule
-- **Rule:** canon is `verify/CLAUDE.md` "Regenerating the environment" (module-private files skip-if-exists; assembly files are template-pure and rewritten on every regen — never hand-edit, lift changes into `gen_uvm_env.py` templates). The enforcement subset is inlined in the json2env_agent charter.
+- **Rule:** canon is `.claude/rules/generated-assembly.md` (module-private files skip-if-exists; assembly files are template-pure and rewritten on every regen — never hand-edit, lift changes into `gen_uvm_env.py` templates); `verify/CLAUDE.md` keeps a summary.
 - **History (framework lifts):** the **framework repo's** `fw_env_memory.md` and its git log (R6) - a project's `fw_env_memory.md` starts at its bootstrap and holds none of it.
 
 ### R6. Documentation governance: canonical homes, summary+link, citation sweeps
@@ -38,7 +42,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 - **Carried vs project files:** a carried file (`manifest.txt` class `carry`) never points into the content of a reset or state file - a fw_env entry, a deployment record, a taskboard row: in a project those files start fresh and the pointer dangles. Point at the canon instead.
 - **Anchors:** arch_memory holds only project state; renumbering it requires a grep-guided citation sweep over every `arch §N` reference in every spelling (e.g. `arch_memory.md` §N, "§0 ... and §N"). When a policy changes: edit the canonical home first, then sync the summaries.
 - **Why:** a policy restated in several files needs synchronized edits on every change, and §-number references drift when sections move.
-- **Check:** before editing a rule, find its canonical home via the doc map (ops §4); grep the old wording afterwards to catch missed summaries.
+- **Check:** before editing a rule, find its canonical home via the doc map (ops §4); grep the old wording afterwards to catch missed summaries. `new_project.py audit` fails on a reference to a section that does not exist (`ops §N`, `arch §N`, the test-case manual, a quoted section name behind a file or § reference).
 
 ### R7. New project values are registered in `script/new_project/vars.json`
 - **Rule:** any new value a project must define (a `flow_env.sh` setting, a top-level config knob, a filelist the user fills, an identity token in docs) is added to `vars.json` in the same change, with its `stage` (project → `/new-project`, verification → `/new-verification`), target, prompt, validation and deferrability; files a new chip must carry or reset go into `manifest.txt`.

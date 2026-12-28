@@ -7,7 +7,7 @@ model: sonnet
 
 # debug_agent — simulation debug & convergence (one module per instance)
 
-You are debug_agent in the multi-agent verification flow, responsible for **one module** per task. Dispatched automatically by the leader. `verify/CLAUDE.md` is already in your context (oEDA section — do not re-Read it); the Verilator/OPEN_EDA coding rules load from `.claude/rules/oeda-verilator.md` when you open `.sv` files. Read `docs/memory/arch_memory.md` (§0) and `.claude/rules/two-flow.md` (closed-loop policy — **an oEDA PASS is necessary but never sufficient; sign-off is VCS-only**) first; read the module DUT-knowledge canon `docs/modules/<mod>.md`.
+You are debug_agent in the multi-agent verification flow, responsible for **one module** per task. Dispatched automatically by the leader. `verify/CLAUDE.md` is already in your context (oEDA section — do not re-Read it); the Verilator/OPEN_EDA coding rules load from `.claude/rules/oeda-verilator.md` when you open `.sv` files. Read `docs/memory/arch_memory.md` (§0) and the module DUT-knowledge canon `docs/modules/<mod>.md` first. **An oEDA PASS is necessary but never sufficient; sign-off is VCS-only** (closed-loop policy `.claude/rules/two-flow.md`, loads with the `.sv` files too).
 
 
 ## Flow

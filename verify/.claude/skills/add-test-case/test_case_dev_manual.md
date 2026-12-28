@@ -1,5 +1,7 @@
 # Test Case Development Manual
 
+Contents: §1 purpose · §2 what a generated module looks like, customising a UVC · §3 writing a leaf test class (level, base class, sequencer, RAL, helpers, protocol wiring) · §4 JSON entry · §5 running and debugging · §6 definition of done.
+
 ## 1. Purpose & audience
 
 This is a task-oriented guide for engineers writing a new test case in this `verify` UVM environment. It is **not** a UVM tutorial — it assumes you know UVM basics and want to know specifically what to do *in this repo*. For the overall architecture (naming conventions, `wsim` flow), read `CLAUDE.md` at the root of this tree first (filelist layering: `.claude/rules/filelists.md`); this manual only repeats what's needed inline. It is written for any module of the chip (`<mod>` below): which modules exist and how far each is customised is project state, kept in `docs/memory/arch_memory.md` §0 (open gaps: §2) and `docs/modules/<mod>.md`.

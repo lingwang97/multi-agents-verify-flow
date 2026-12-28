@@ -44,9 +44,7 @@
           "pattern": "tb_top_{v}"
         },
         {
-          "files": [
-            "CLAUDE.md"
-          ],
+          "files": [],
           "pattern": "{v}_sequence_lib"
         },
         {

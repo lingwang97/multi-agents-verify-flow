@@ -2143,13 +2143,54 @@ def _doc_map_globs(ops_text):
     return out
 
 
+# documents cited by section number: how a citation names them, and the file
+SECTION_DOCS = (
+    (r"(?:\bops|multi_agent_ops(?:\.md)?`?)", "docs/ops/multi_agent_ops.md"),
+    (r"(?:\barch|arch_memory(?:\.md)?`?)", "docs/memory/arch_memory.md"),
+    (r"test_case_dev_manual(?:\.md)?`?", ".claude/skills/add-test-case/test_case_dev_manual.md"),
+)
+
+
+def _section_ref_errors(verify, texts):
+    """[(file, line, detail)] of citations whose section does not exist. texts = {verify-relative path: lines}.
+    Checked: <doc> §N[.M] with its /, - and `and` lists, a quoted name behind it, and `<file>.md` "<name>"."""
+    def body(rel):
+        p = os.path.join(verify, *rel.split("/"))
+        return read_text(p)[0] if os.path.isfile(p) else None
+    docs = []
+    for rx, rel in SECTION_DOCS:
+        t = body(rel)
+        if t is not None:
+            parts = re.split(r"(?m)^#{2,3} (\d+(?:\.\d+)?)\.? ", t)
+            secs = dict(zip(parts[1::2], parts[2::2]))
+            docs.append((re.compile(rx + r" \(?§(\d+(?:\.\d+)?)((?:(?:/|-|–|, | and )§\d+(?:\.\d+)?)*)(?: \"([^\"]+)\")?"), rel, t, secs))
+    file_rx = re.compile(r"`((?:verify/)?(?:\.claude|docs)/[\w./-]+\.md|(?:verify/)?CLAUDE\.md)`,? \(?\"([^\"]+)\"")
+    out, cache = [], {}
+    for f, lines in texts.items():
+        for n, line in enumerate(lines, 1):
+            for rx, rel, t, secs in docs:
+                for m in rx.finditer(line):
+                    for num in [m.group(1)] + re.findall(r"§(\d+(?:\.\d+)?)", m.group(2)):
+                        if num not in secs:
+                            out.append((f, n, "cites §%s of %s - no such section" % (num, rel)))
+                    if m.group(3) and m.group(1) in secs and m.group(3) not in secs[m.group(1)]:
+                        out.append((f, n, "cites \"%s\" in §%s of %s - not there" % (m.group(3), m.group(1), rel)))
+            for m in file_rx.finditer(line):
+                rel = m.group(1)[len("verify/"):] if m.group(1).startswith("verify/") else m.group(1)
+                if rel not in cache:
+                    cache[rel] = body(rel)
+                if cache[rel] is not None and m.group(2) not in cache[rel]:
+                    out.append((f, n, "cites \"%s\" in %s - not there" % (m.group(2), rel)))
+    return out
+
+
 # sections every new project receives as they are and then fills: (repo path, heading, placeholder marker)
 PLACEHOLDER_SECTIONS = (("verify/docs/memory/arch_memory.md", "## 3. Machine and tools", "To be filled in"),)
 
 
 def audit(repo):
     """Framework self-audit: manifest coverage, module names in carried instruction text,
-    doc-map coverage of carried .md files, registry coverage. Returns [(level, item, detail)]."""
+    doc-map coverage of carried .md files, registry coverage, section references. Returns [(level, item, detail)]."""
     import fnmatch
     m = _manifest(full=True)
     res = []
@@ -2218,6 +2259,13 @@ def audit(repo):
         rel = f[len("verify/"):] if f.startswith("verify/") else f
         if not any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(f, g) for g in globs):
             res.append(("FAIL", "doc-map", "%s is carried but not in the ops section 4 doc map" % f))
+    # citations of a section: number and quoted name must exist (maintenance.md R6). The framework log cites
+    # sections as they were at its time
+    cited = dict(vtexts)
+    if "verify/docs/memory/arch_memory.md" in carried:
+        cited["docs/memory/arch_memory.md"] = read_text(os.path.join(verify, "docs", "memory", "arch_memory.md"))[0].split("\n")
+    for f, n, why in _section_ref_errors(verify, cited):
+        res.append(("FAIL", "section-ref", "%s:%d %s (maintenance.md R6)" % (f, n, why)))
     # a section the project fills stays a placeholder in the framework: bootstrap copies it into every project
     if "bootstrapped_from" not in load_answers(verify):
         for f, head, mark in PLACEHOLDER_SECTIONS:
@@ -2443,8 +2491,9 @@ def _resync_selftest(repo):
     base, roles, addf = pick
     rc, base_sha = _run(["git", "-C", repo, "rev-parse", "--short", base])
     base_sha = base_sha.strip()
-    dst = os.path.join(repo, "sim", "_np_resync_selftest")
-    shutil.rmtree(dst, ignore_errors=True)
+    os.makedirs(os.path.join(repo, "sim"), exist_ok=True)
+    work = tempfile.mkdtemp(prefix="_np_resync_selftest_", dir=os.path.join(repo, "sim"))   # one per run: audits may overlap
+    dst = os.path.join(work, "repo")
     me = os.path.abspath(__file__)
     env = dict(os.environ, NP_RESYNC_SELFTEST="1")
     try:
@@ -2509,7 +2558,7 @@ def _resync_selftest(repo):
             return ("FAIL", "resync", "selftest (base %s): %s" % (base_sha, "; ".join(errs)))
         return ("READY", "resync", "selftest OK against %s: take/merge/conflict/add, recorded commit, idle rerun" % base_sha)
     finally:
-        shutil.rmtree(dst, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def cmd_audit(markdown):

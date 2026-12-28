@@ -1,7 +1,7 @@
 # fw_env_memory (json2env_agent)
 
 Environment framework build & update log. Entry format: date / change / reason / impact.
-The current module table lives in `arch_memory.md` §0; the generation-rules canon is `verify/CLAUDE.md` ("Regenerating the environment"). Per R6: framework changes are logged **here**; rule/doc change history is the git log (arch keeps only a Last-updated date). A step that projects bootstrapped earlier must do by hand is a line starting `- Existing projects:` in the entry (maintenance.md R8) - `/new-project sync` lists those of the entries new since the project's base.
+The current module table lives in `arch_memory.md` §0; the generation-rules canon is `.claude/rules/generated-assembly.md`. Per R6: framework changes are logged **here**; rule/doc change history is the git log (arch keeps only a Last-updated date). A step that projects bootstrapped earlier must do by hand is a line starting `- Existing projects:` in the entry (maintenance.md R8) - `/new-project sync` lists those of the entries new since the project's base.
 
 ## 2026-11-17 Initialization
 - Change: multi-agent flow deployed; this memory created. No environment change.
@@ -690,3 +690,9 @@ The current module table lives in `arch_memory.md` §0; the generation-rules can
 - Reason: comparison with the Claude Code documentation: a hook that fails to start lets the call through, and the two write scopes stood in the charters only. Not done: a guard for the PowerShell tool - the framework runs on Linux (user decision).
 - Impact: Write/Edit only; writes inside Bash stay a matter of the charters. A host without `python3` now blocks every guarded call instead of running unguarded.
 - Existing projects: before the sync that brings `onFailure`, update Claude Code to 2.1.295 or later on every host and make sure that `python3` is on PATH.
+
+## 2026-12-28 Instruction files: regeneration rules in their own rule file, narrower loading, checked section references
+- Change: (1) The canon of the generated file classes, the config knobs and the generator commands moved from `CLAUDE.md` to `.claude/rules/generated-assembly.md`; `CLAUDE.md` keeps a summary, json2env and spec2json read the rule file first. (2) `maintenance.md` loads for framework files only, no longer for project records, case JSON and the test-case manual. (3) ops §2 "Structure baseline" is a table of who checks when plus the decisions; what the baseline holds and how differences are classified stands in `envdiag.py -h`. The proposal and config steps of spec2json are split into short items. (4) `new_project.py audit` fails on a citation of a section that does not exist (`section-ref`). (5) Contents lines at the top of the runbook and the test-case manual. (6) `vars.json`: no carried file holds `<project>_sequence_lib` with the real name any more, `project_name` rewrites two tokens of `CLAUDE.md`. (7) The resync self-test of `audit` uses a scratch directory of its own per run: two audits at the same time reported a false FAIL.
+- Reason: comparison with the Claude Code documentation. A third of `CLAUDE.md` concerned the generator but loaded into every session and every sub-agent; each dev/debug dispatch loaded 8 KB of framework maintenance rules by reading `arch_memory.md`; single paragraphs of 3500-4300 characters.
+- Impact: instructions and the audit; no rule, gate or command changed, generated code is the same.
+- Existing projects: in `docs/memory/arch_memory.md` §0 change the pointer for the config knobs from `verify/CLAUDE.md` ("Regenerating the environment") to `.claude/rules/generated-assembly.md`, when it is there.

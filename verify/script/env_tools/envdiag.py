@@ -44,7 +44,17 @@ Interfaces are one line env - interface - DUT, dashed until the design is instan
 signals, the DUT and the stimulus lines are shown but no facts: --compare does not track them.
 The views of --compare -o mark the differences against the baseline: green "+" = planned or accepted,
 red "!" = UNPLANNED; removed parts are not drawn, the "vs baseline" line counts and names them.
-Sequences a test creates are stimulus and no part of the comparison.
+Sequences a test creates are stimulus and no part of the comparison: they need no planned item.
+
+Baseline (--freeze <dir>, in a project docs/structure/baseline): config.json (the full config), facts.txt (one
+line per structural fact, the unit --compare works on), the model, sys_structure.svg (level diagram), the
+per-level env views, <p>_items.md (planned items and check anchors, with an overlay) and BASELINE.md (config
+sha256, generator hash, user confirmation). These files stay as frozen; the views and the items table that
+--compare writes with -o carry the present status, plan.json items included.
+How --compare classifies: a baseline fact that is gone or changed without an entry in accepted.json, or a
+changed config, is DRIFT. An added fact is planned (a structured planned item matches it), accepted
+(accepted.json) or UNPLANNED. A structured planned item without a match is NOT FOUND, a free-text item a manual
+check until accepted.json closes it. A schema error stops the check. A changed generator hash is noted only.
 
 Overlay JSON (all keys optional; spec2json writes one per proposal):
   {"planned":   {"<mod>|_test|_test:<lvl>": ["hand-built item"]}, # dashed orange boxes; _test = every level
