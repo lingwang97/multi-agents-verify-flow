@@ -792,7 +792,8 @@ function check_fsdb()
     if [[ ! -s novas.fsdb ]]; then
         reason="novas.fsdb missing or empty"
     else
-        reason=$(grep -m 1 -E '\*Verdi\*[ :]*ERROR' sim.log)
+        # not a failure: every run compiled with -fgp prints this line, its wave is complete
+        reason=$(grep -E '\*Verdi\*[ :]*ERROR' sim.log | grep -vF 'FSDB sequential dumping is disabled in fgp flow' | head -1)
     fi
     [[ -n $reason ]] || return 0
     printf '%s  %s  (%s)\n' "$1" "$reason" "$(pwd)" >> ${sim_dir}/wave_error.txt
