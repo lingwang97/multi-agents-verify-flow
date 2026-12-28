@@ -3,8 +3,8 @@
 
     python3 .claude/hooks/test_path_guard.py
 
-A syntax error in the hook makes Claude Code treat it as a non-blocking
-error, i.e. every guard silently fails open; this script reports CRASH.
+A syntax error in the hook is reported here as CRASH. In a session it blocks every
+guarded call (hook with `"onFailure": "block"`) or lets every call through (without).
 """
 import json
 import os
@@ -15,7 +15,7 @@ import tempfile
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 V = os.path.dirname(os.path.dirname(HOOK_DIR))  # verify/
 R = os.path.dirname(V)                          # repo root
-ENV = dict(os.environ, CLAUDE_PROJECT_DIR=V)
+ENV = dict({k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}, CLAUDE_PROJECT_DIR=V)
 
 
 def _project():
@@ -64,7 +64,7 @@ def main():
     for m, e in [("default", "ask"), ("plan", "ask"), (None, "ask"), ("auto", "deny"),
                  ("acceptEdits", "deny"), ("bypassPermissions", "deny"), ("dontAsk", "deny")]:
         run("sub: edit script/ mode=%s" % m, e, "Edit", W(s), True, m)
-    run("sub: CLAUDE.md lowercase", "ask", "Edit", W(os.path.join(V.lower(), "claude.md")), True, "default")
+    run("sub: CLAUDE.md lowercase", "ask", "Edit", W(os.path.join(V.lower() if os.name == "nt" else V, "claude.md")), True, "default")
     run("sub: .claude/rules mode=auto", "deny", "Write", W(os.path.join(V, ".claude", "rules", "x.md")), True, "auto")
     run("sub: uvm.f", "ask", "Edit", W(os.path.join(V, "tb_top", "filelist", "uvm.f")), True, "default")
     run("sub: top_env.sv", "ask", "Edit", W(os.path.join(V, "env", "top_env.sv")), True, "default")
@@ -92,19 +92,60 @@ def main():
     run("sub: docs/features mode=auto", "allow", "Write", W(os.path.join(V, "docs", "features", "x", "x_features.md")), True, "auto")
     run("sub: deliver_bridge mode=auto", "allow", "Write", W(os.path.join(R, "deliver_bridge", "r.md")), True, "auto")
     run("main: edit script/ mode=auto", "allow", "Edit", W(s), False, "auto")
-    run("main: ~/.claude/projects", "allow", "Write", W(os.path.join(os.path.expanduser("~"), ".claude", "projects", "m.md")))
     run("sub: outside roots", "deny", "Write", W(os.path.join(os.path.dirname(R), "x.txt")), True, "default")
     run("main: outside roots", "deny", "Write", W(os.path.join(os.path.dirname(R), "x.txt")), False, "auto")
     run("main: commit w/o approval", "deny", "Bash", {"command": "git commit -m x"})
     run("main: commit with approval", "allow", "Bash", {"command": "COMMIT_APPROVED=1 git commit -m x"})
     run("sub: commit with approval", "deny", "Bash", {"command": "COMMIT_APPROVED=1 git commit -m x"}, True, "default")
     run("sub: other bash", "allow", "Bash", {"command": "git status"}, True, "auto")
+    scope_cases()
+    config_dir_cases()
     seen_case()
     run("malformed input", "allow", "", {}, raw="not json")
     dyn_cases()
     rtl_cases()
     print("FAILS: %d" % fails)
     sys.exit(1 if fails else 0)
+
+
+def scope_cases():
+    """review_agent and deliver_agent write only the directories of their charter, in every mode."""
+    drv = os.path.join(V, "uvc", "mod_a", "src", "mod_a_driver.sv")
+    rv, dl, db = {"agent_type": "review_agent"}, {"agent_type": "deliver_agent"}, os.path.join(R, "deliver_bridge")
+    state = os.path.join(os.path.expanduser("~"), ".claude", "projects", "p", "m.md")
+    for m in ("default", "auto"):
+        run("review: own report mode=%s" % m, "allow", "Write", W(os.path.join(V, "docs", "review", "r.md")), True, m, rv)
+        run("review: uvc driver mode=%s" % m, "deny", "Edit", W(drv), True, m, rv)
+        run("review: script/ mode=%s" % m, "deny", "Edit", W(os.path.join(V, "script", "x.py")), True, m, rv)
+        run("deliver: status report mode=%s" % m, "allow", "Write", W(os.path.join(db, "deliver_status_m_d.md")), True, m, dl)
+        run("deliver: own log mode=%s" % m, "allow", "Edit", W(os.path.join(V, "docs", "memory", "deliver", "m.md")), True, m, dl)
+        run("deliver: design/ mode=%s" % m, "deny", "Edit", W(os.path.join(db, "design", "spec.md")), True, m, dl)
+        run("deliver: uvc driver mode=%s" % m, "deny", "Edit", W(drv), True, m, dl)
+    run("review: look-alike dir docs/review_x", "deny", "Write", W(os.path.join(V, "docs", "review_x", "r.md")), True, "auto", rv)
+    run("review: ../ out of docs/review", "deny", "Write", W(os.path.join(V, "docs", "review", "..", "ops", "x.md")), True, "auto", rv)
+    run("review: relative path", "allow", "Write", W("docs/review/r.md"), True, "auto", dict(rv, cwd=V))
+    run("review: deliver_bridge", "deny", "Write", W(os.path.join(db, "r.md")), True, "auto", rv)
+    run("review: session state", "allow", "Write", W(state), True, "auto", rv)
+    run("deliver: other agent's log", "deny", "Edit", W(os.path.join(V, "docs", "memory", "debug", "m.md")), True, "auto", dl)
+    run("debug: uvc driver (no scope)", "allow", "Edit", W(drv), True, "auto", {"agent_type": "debug_agent"})
+
+
+def config_dir_cases():
+    """The session state follows CLAUDE_CONFIG_DIR."""
+    global ENV
+    cfg = os.path.join(os.path.dirname(R), "pg_cfg")
+    home_state = os.path.join(os.path.expanduser("~"), ".claude", "projects", "m.md")
+    saved = ENV
+    ENV = {k: v for k, v in ENV.items() if k != "CLAUDE_CONFIG_DIR"}
+    try:
+        run("config dir unset: ~/.claude/projects", "allow", "Write", W(home_state))
+        run("config dir unset: other place", "deny", "Write", W(os.path.join(cfg, "projects", "m.md")))
+        ENV = dict(ENV, CLAUDE_CONFIG_DIR=cfg)
+        run("config dir set: its projects/", "allow", "Write", W(os.path.join(cfg, "projects", "m.md")))
+        run("config dir set: its settings", "deny", "Write", W(os.path.join(cfg, "settings.json")))
+        run("config dir set: ~/.claude/projects", "deny", "Write", W(home_state))
+    finally:
+        ENV = saved
 
 
 def seen_case():

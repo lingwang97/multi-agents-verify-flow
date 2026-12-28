@@ -13,7 +13,7 @@ The leader (main session) runs this. Every value lives in the registry `script/n
 ## 0. Preconditions
 
 - `script/new_project/answers.json` must contain `bootstrapped_from`. If it does not, this is the framework repo itself: stop and tell the user to run, by hand, `bash verify/script/new_project/bootstrap.sh <new-repo-root>`, then start Claude Code in `<new-repo-root>/verify` and rerun `/new-project`. `apply --stage project` refuses to run here anyway.
-- Run `NP check --hooks` on its own, as a Bash call. `hooks` FAIL: Claude Code was not started in `verify/`, so the write guard, agents and skills settings of `verify/.claude/` are not active - stop and ask the user to restart Claude Code in `<repo>/verify`, then rerun `/new-project`. A `first-commit` WARN does not stop the setup.
+- Run `NP check --hooks` on its own, as a Bash call. `hooks` FAIL: Claude Code was not started in `verify/`, so the write guard, agents and skills settings of `verify/.claude/` are not active - stop and ask the user to restart Claude Code in `<repo>/verify`, then rerun `/new-project`. A `first-commit` WARN does not stop the setup; on a `claude_code` WARN advise the user to update Claude Code first.
 - The bootstrapped repo has no `tb_top/` yet - the first `--guvc` (in `/new-verification`) generates it.
 
 ## 1. Interview (phases P1-P4)

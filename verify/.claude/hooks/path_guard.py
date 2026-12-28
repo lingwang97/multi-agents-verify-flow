@@ -27,12 +27,18 @@ Enforces the rules from docs/ops/multi_agent_ops.md §1/§6:
    Pre-research mode (spec_dir none/unset) reads freely. Bash reads stay
    advisory, like Bash writes.
 
+5. Write scope per agent (AGENT_WRITE_SCOPE): review_agent and deliver_agent
+   change no verification code; their Write/Edit outside the directories of
+   their charter is blocked in every permission mode.
+
 A call comes from a subagent when the hook input carries `agent_id`
 (Claude Code common hook input field).
 
 Exit codes: 0 = allow (or JSON decision on stdout), 2 = block (stderr is
-shown as the reason). Malformed input fails open (exit 0) so a hook bug
-never wedges the flow.
+shown as the reason). Input that is no JSON is allowed (exit 0). A crash of the
+hook, a missing python3 or a timeout is decided by Claude Code: with
+`"onFailure": "block"` on the hook in .claude/settings.json the call is blocked,
+without it the call goes through (docs/ops/multi_agent_ops.md §6).
 
 A `new_project.py check` command also leaves a mark (sim/.path_guard_seen): the check
 reads it to tell "Claude Code runs this hook" from "the script works when called".
@@ -95,6 +101,13 @@ SOT_GLOBS = ("tb_top/filelist/*.f",)
 SOT_GLOB_EXCEPT = ("tb_top/filelist/uvm_blk_*.f", "tb_top/filelist/uvm_subsys_*.f",
                    "tb_top/filelist/tb_top_*.f")
 REF_MODEL_GLOB = "uvc/*/src/*_ref_model.sv"
+# Agents that change no verification code: the only directories (repo-root relative) they may
+# Write/Edit, and the ones inside them they may not. Agents not listed have no scope of their own.
+AGENT_WRITE_SCOPE = {
+    "review_agent": (("verify/docs/review/",), ()),
+    "deliver_agent": (("deliver_bridge/", "verify/docs/memory/deliver/"),
+                      ("deliver_bridge/design/",)),   # placed by the design side
+}
 # Permission modes that settle prompts without a human: "ask" would not gate.
 NO_PROMPT_MODES = {"auto", "acceptEdits", "bypassPermissions", "dontAsk"}
 
@@ -125,9 +138,15 @@ def _roots():
         project_dir,
         os.path.join(repo_root, "deliver_bridge"),
         os.path.join(repo_root, "sim"),
-        os.path.expanduser("~/.claude/projects"),  # Claude Code session/memory state (not user code; ~/.claude itself stays guarded)
+        _session_state(),
     ]
     return [os.path.normcase(p) for p in cands]
+
+
+def _session_state():
+    """Claude Code session/memory state (not user code; the config directory itself stays guarded)."""
+    return os.path.join(os.path.abspath(_winpath(os.environ.get("CLAUDE_CONFIG_DIR")
+                                                 or os.path.expanduser("~/.claude"))), "projects")
 
 
 def _under_writable_root(abspath):
@@ -157,6 +176,28 @@ def _is_source_of_truth(rel):
     return False
 
 
+def _check_scope(ap, agent, path):
+    """Block a Write/Edit outside the agent's own directories (AGENT_WRITE_SCOPE)."""
+    if agent not in AGENT_WRITE_SCOPE:
+        return
+    p = os.path.normcase(ap)
+    if p.startswith(os.path.normcase(_session_state()) + os.sep):
+        return
+    # the project dir counts as verify/ whatever its real name is
+    proj = _project_dir()
+    dirs = lambda ds: [os.path.normcase(os.path.join(proj if d.startswith("verify/") else os.path.dirname(proj),
+                                                     *(d[len("verify/"):] if d.startswith("verify/") else d).split("/")))
+                       for d in ds]   # the trailing "/" leaves a closing separator
+    allowed, denied = AGENT_WRITE_SCOPE[agent]
+    if any(p.startswith(d) for d in dirs(allowed)) and not any(p.startswith(d) for d in dirs(denied)):
+        return
+    sys.stderr.write(
+        "[path_guard] BLOCKED: %s may write only %s%s, not %s.\n"
+        "Put the change into the report: the leader dispatches it to the agent that owns the file.\n"
+        % (agent, ", ".join(allowed), " (except %s)" % ", ".join(denied) if denied else "", path))
+    sys.exit(2)
+
+
 def _gate(reason, data):
     mode = data.get("permission_mode")
     if mode in NO_PROMPT_MODES:
@@ -184,6 +225,7 @@ def _check_write(path, data, tool):
     if not data.get("agent_id"):
         return  # main session (leader): tiered confirmation is not hook-enforced
     agent = data.get("agent_type") or "subagent"
+    _check_scope(ap, agent, path)
     rel = _rel_to_project(ap)
     if rel is None:
         return  # deliver_bridge/, sim/, session state: direct-edit tier

@@ -36,6 +36,7 @@ What this machine has against all of the below: `python3 script/new_project/new_
 
 ## Agent environment
 
+- **Claude Code >= 2.1.295** (`claude_code`; `claude --version`), the same on every host of the project: the write guard relies on the hook field `onFailure`, and Claude Code ignores agent and skill fields it does not know without an error. **`python3` on PATH** (`hooks`): every hook is started with it.
 - Claude Code and every agent it starts run their shell commands in the environment Claude Code was launched with. A change to the rc (`shell-setup --doit`, a new `module load`, a license variable) reaches new login shells only: restart Claude Code before rechecking (`new_project.py check`, `--probe-license`) or running `wsim`/`wsim_oeda`; until then a command can run through a login shell (`csh -c '...'` / `bash -lc '...'`).
 
 ## Pitfalls

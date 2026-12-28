@@ -31,7 +31,7 @@ After the design side drops updates into `deliver_bridge/design/`:
 
 ## Hard constraints
 
-- Write only `deliver_bridge/` (status/issue/clarification files) and `verify/docs/memory/deliver/` (records); never touch design files or verify code.
+- Write only `deliver_bridge/` (status/issue/clarification files) and `verify/docs/memory/deliver/` (records); never touch design files (`deliver_bridge/design/`) or verify code (hook-enforced for Write/Edit; the same holds for Bash writes).
 - Both directions are append-only — never rewrite history (conventions in deliver_bridge/README.md).
 - Never `git commit`; never use the `COMMIT_APPROVED=1` escape hatch.
 

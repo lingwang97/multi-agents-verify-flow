@@ -1774,15 +1774,34 @@ def _hook_loaded(root, repo):
             "with a leading ! do not pass the hooks: let Claude run the check.)" % _posix(root))
 
 
+CLAUDE_CODE_MIN = (2, 1, 295)   # onFailure on hooks; home of the reason: docs/ops/eda_setup.md "Agent environment"
+
+
+def _claude_code_finding():
+    """Version of the Claude Code that runs this session, else of the `claude` on PATH."""
+    need = ".".join(str(x) for x in CLAUDE_CODE_MIN)
+    m = None
+    for exe in (os.environ.get("CLAUDE_CODE_EXECPATH"), _which("claude")):   # the first can be a plain node
+        m = m or (exe and re.search(r"(\d+)\.(\d+)\.(\d+) \(Claude Code\)", _run([exe, "--version"])[1]))
+    if not m:
+        return ("WARN", "claude_code", "version not found - run `claude --version` by hand (needed: %s or later)" % need)
+    if tuple(int(x) for x in m.groups()) < CLAUDE_CODE_MIN:
+        return ("WARN", "claude_code", "%s.%s.%s is older than %s: `onFailure` of the write guard has no documented effect "
+                "there, so a guard that fails to run may let calls through - update Claude Code "
+                "(docs/ops/eda_setup.md \"Agent environment\")" % (m.groups() + (need,)))
+    return ("READY", "claude_code", "%s.%s.%s (needed: %s or later)" % (m.groups() + (need,)))
+
+
 def guard_findings(root, repo):
-    """[(level, item, detail)]: does the write guard really block here, and is there a commit to go back to"""
-    res = []
+    """[(level, item, detail)]: does the write guard really block here, is Claude Code new enough for it, and is
+    there a commit to go back to"""
+    res = [_claude_code_finding()]
     guard = os.path.join(root, ".claude", "hooks", "path_guard.py")
     probe = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(os.path.dirname(repo), "path_guard_probe.txt")},
              "agent_id": "check", "agent_type": "dev_agent"}
     if not _which("python3"):
-        res.append(("FAIL", "hooks", "python3 is not on PATH - no hook starts, and Claude Code then lets every call "
-                    "through: the write guard is off"))
+        res.append(("FAIL", "hooks", "python3 is not on PATH - no hook starts: Claude Code blocks every guarded call "
+                    "(path_guard with onFailure \"block\") or lets it through unchecked (without)"))
     elif not os.path.isfile(guard):
         res.append(("FAIL", "hooks", "%s is missing" % repo_rel(root, guard)))
     else:
@@ -2256,7 +2275,11 @@ def audit(repo):
                 hooks = json.loads(read_text(p)[0]).get("hooks", {})
             except ValueError:
                 continue
-            cmds = [h.get("command", "") for ev in hooks.values() for g in ev for h in g.get("hooks", [])]
+            entries = [h for ev in hooks.values() for g in ev for h in g.get("hooks", [])]
+            if any("path_guard.py" in json.dumps(h) and h.get("onFailure") != "block" for h in entries):
+                res.append(("WARN", "onFailure", "%s: the path_guard hook has no \"onFailure\": \"block\" - when it fails to run, "
+                            "Claude Code lets the call through (ops §6)" % f))
+            cmds = [h.get("command", "") for h in entries]
             for c in cmds:
                 if re.match(r"\s*python\s", c):
                     res.append(("FAIL", "python3", "%s: hook command starts with `python` - use `python3` (%s)" % (f, c[:70])))
@@ -2950,7 +2973,7 @@ def main():
     c = sub.add_parser("check")
     c.add_argument("--stage", choices=STAGES + ("all",), default="all")
     c.add_argument("--markdown", action="store_true")
-    c.add_argument("--hooks", action="store_true", help="only the write guard: does it block, and did this Claude Code session load it")
+    c.add_argument("--hooks", action="store_true", help="only the write guard: does it block, did this Claude Code session load it, is Claude Code new enough")
     c.add_argument("--lint", action="store_true", help="verilator --lint-only of the design file lists (verification stage)")
     c.add_argument("--top", help="top module for --lint (default: rtl_tops answer)")
     c.add_argument("--probe-license", action="store_true", help="project stage: compile + run a one-line module with vcs to confirm the compile and runtime licenses")
