@@ -3868,6 +3868,9 @@ TOP_IF_PC_SKELETON = '''// top_if_pc.sv - included inside interface top_if (env/
 // Generated once by gen_uvm_env.py, then user-maintained (never overwritten): project-level
 // signals of the top interface, system-level assertions and interface coverage. SVA is VCS-only:
 // wrap it in `ifndef OPEN_EDA ... `endif (dual-track rule, .claude/rules/oeda-verilator.md).
+// Every assertion with a trigger (a |-> b) has a cover property of that scenario:
+//   a_<x>: assert property (@(posedge clk) disable iff (rst) a |-> b);
+//   c_<x>: cover property (@(posedge clk) disable iff (rst) a ##0 b);
 '''
 
 

@@ -161,7 +161,7 @@ python3 script/env_tools/progress.py --check [<mod>]  # format and rule check of
 python3 script/env_tools/progress.py --demo -o <dir>  # the page with sample data
 ```
 
-Open `sim/progress/index.html` in a browser that reaches `sim/` (the links to logs and reports need it). The page reloads itself when something changed and keeps your place.
+Open `sim/progress/index.html` in a browser that reaches `sim/` (the links to logs and reports need it). The page reloads itself when something changed and keeps your place. A section with more than 10 entries scrolls inside itself: `Rows` 10 / 20 / 50 / All in its title, `Rows per section` at the top for all of them; at most 70 % of the window high unless `All`.
 
 | Where | What it shows |
 |---|---|

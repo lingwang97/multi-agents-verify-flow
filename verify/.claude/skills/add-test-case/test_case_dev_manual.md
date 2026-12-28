@@ -167,6 +167,7 @@ Pass/fail is decided by grepping `UVM_ERROR`/`UVM_FATAL` counts in `sim.log`; re
 Before calling a new test case finished, confirm:
 
 - [ ] Any new protocol signals are added to `*_if.sv`, sampled in the monitor, and covered in `*_coverage.sv`.
+- [ ] Every new assertion with a trigger in `*_if_pc.sv` has its `cover property` (`.claude/rules/oeda-verilator.md`).
 - [ ] The driver drives real protocol behaviour, not just `card_sel`.
 - [ ] The scoreboard has a real check (not the generated stub).
 - [ ] Coverage has meaningful bins/crosses beyond the generic value bins (0-31, one bin each).

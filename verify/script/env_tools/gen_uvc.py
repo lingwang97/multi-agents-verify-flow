@@ -579,9 +579,24 @@ endclass
  `include "{name}_if_pc.sv" //maybe need to update
 endinterface : {name}_if
 ''',
-        'if_pc': '''//==Add {name}-relative property asserion and coverage here==
-        //change the file name!!!
-        ''',
+        'if_pc': '''// {name}_if_pc.sv - included inside interface {name}_if: assertions (SVA) and their coverage.
+// VCS only: keep everything between the guards. The oEDA side repeats the checks (not the covers) as
+// procedural code in the monitor / scoreboard (dual-track rule, .claude/rules/oeda-verilator.md).
+//
+// Every assertion with a trigger (a |-> b) has a cover property of that scenario: without it "no failure"
+// can also mean "never happened". Names: p_<x> property, a_<x> assert, c_<x> cover.
+`ifndef OPEN_EDA
+
+  // Example - use the real signals, clock edge and reset polarity:
+  //
+  // property p_req_ack;
+  //   @(posedge clk) disable iff (rst || !checks_enable) req |-> ##[1:4] ack;
+  // endproperty
+  // a_req_ack: assert property (p_req_ack) else uvm_report_error(report_id, "no ack within 4 cycles after req");
+  // c_req_ack: cover property (@(posedge clk) disable iff (rst || !coverage_enable) req ##[1:4] ack);
+
+`endif // OPEN_EDA
+''',
         
         'pkg': '''`ifndef __{name_upper}_PKG__SV__
 `define __{name_upper}_PKG__SV__

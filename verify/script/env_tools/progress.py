@@ -10,8 +10,9 @@ snapshot plus its views under sim/progress/:
                    alerts, simulations running now, trends, env structure)
   index.html       the dashboard, self-contained (no external resource); reloads itself when something changed and
                    comes back to the same tab, scroll position and opened details. Every
-                   section can be collapsed (remembered by the browser). Links to the logs
-                   work where the browser reaches sim/
+                   section can be collapsed, and one with more than 10 entries scrolls inside
+                   itself: 10 / 20 / 50 / All per section or for all of them (both remembered
+                   by the browser). Links to the logs work where the browser reaches sim/
   waves/           one viewer file per failed run with a waveform (GTKWave .gtkw, Verdi .rc):
                    interface signals of the module loaded, cursor at the first error
   src/             source pages of the UVC, sequence, test and env files with line numbers and the
@@ -462,13 +463,25 @@ def own_writes(unit, paths):
     for p in paths:
         for f in [os.path.join(d, x) for d, _, fs in os.walk(p) for x in fs] if os.path.isdir(p) else [p]:
             ref = os.path.join(base, os.path.relpath(f, root)) if base and f.startswith(root + os.sep) else None
-            if ref and os.path.isfile(ref) and norm_lines(ref) == norm_lines(f):
+            if ref and os.path.isfile(ref) and same_code(ref, f):
                 born.append(mtime(f))
             elif ref:
                 out.append(f)
             else:
                 rest.append(f)
     return out + [f for f in rest if not any(abs(mtime(f) - t) <= 60 for t in born)]
+
+
+def same_code(ref, path):
+    """Nothing but comments and blank lines differ (e.g. a stub of an older generator)"""
+    code = lambda p: [l for l in (re.sub(r'//.*', '', x).strip() for x in read(p).splitlines()) if l and not re.match(r'`(ifn?def|endif)\b', l)]
+    return norm_lines(ref) == norm_lines(path) or code(ref) == code(path)
+
+
+def sva_count(text):
+    """(assertions, cover properties) of a source, comments left out"""
+    text = re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)
+    return [len(re.findall(r'\b%s\s+property\b' % k, text)) for k in ('assert', 'cover')]
 
 
 def norm_lines(path):
@@ -491,7 +504,7 @@ def uvc_files(unit, now, active_s, pages):
         if ref and os.path.isfile(ref):
             add, rem = shown['gen'] if shown.get('gen') else src_view.compare(norm_lines(ref), cur)[0::2]
             add = add if isinstance(add, int) else len(add)
-            changed, state = '+%d / -%d' % (add, rem), ('pending' if add + rem == 0 else 'done')
+            changed, state = '+%d / -%d' % (add, rem), ('pending' if add + rem == 0 or same_code(ref, p) else 'done')
         elif base:
             changed, state = '+%d' % len(cur), 'done'
             add = len(cur)
@@ -502,9 +515,9 @@ def uvc_files(unit, now, active_s, pages):
             state = 'active'
         text = '\n'.join(cur)
         facts = []
-        for word, label in ((r'\bcovergroup\b', 'covergroup'), (r'\bassert\s+property\b', 'SVA'), (r'\bconstraint\b', 'constraint')):
-            n = len(re.findall(word, text))
-            if n:
+        sva = sva_count(text)
+        for n, label in ((len(re.findall(r'\bcovergroup\b', text)), 'covergroup'), (sva[0], 'SVA'), (sva[1], 'cover property'), (len(re.findall(r'\bconstraint\b', text)), 'constraint')):
+            if n or (label == 'cover property' and sva[0]):
                 facts.append('%d %s' % (n, label))
         if 'TODO' in text:
             facts.append('%d TODO' % text.count('TODO'))
@@ -845,7 +858,7 @@ def cov_of(inv, cases, cache):
     dats = [p for c in sorted(cases) for p in glob.glob(os.path.join(inv['dir'], 'sim_%s_iter*' % c, 'coverage.dat'))]
     if not dats:
         return None
-    key = 'v3|%s|%s|%d' % (os.path.basename(inv['dir']), ','.join(sorted(cases)), int(max(mtime(p) for p in dats)))
+    key = 'v4|%s|%s|%d' % (os.path.basename(inv['dir']), ','.join(sorted(cases)), int(max(mtime(p) for p in dats)))
     if key in cache:
         return cache[key]
     points = {}
@@ -868,7 +881,7 @@ def cov_of(inv, cases, cache):
         elif count == 0 and not page.startswith('v_cover'):
             holes.append(['%s:%s' % (os.path.basename(fname), a.get('lineno', '?')), page[2:], a.get('comment', '')[:80]])
     stuck = sorted(s for s, n in tog.items() if n == 0)
-    res = {'stats': stats, 'holes': sorted(holes)[:12], 'nholes': len(holes), 'stuck': stuck[:8], 'nstuck': len(stuck)}
+    res = {'stats': stats, 'holes': sorted(holes)[:30], 'nholes': len(holes), 'stuck': stuck[:20], 'nstuck': len(stuck)}
     cache[key] = res
     return res
 
@@ -999,6 +1012,10 @@ def lint(name):
     lost = sorted(c for c, on in case_levels(name)[0].items() if not any(on))
     if lost:
         out.append('json/case/%s.json: gate_only without gate_post_sim, no regression selects it: %s' % (name, ', '.join(lost[:4])))
+    for q in glob.glob(os.path.join(VERIFY, 'uvc', name, 'src', '*_if_pc.sv')):
+        sva = sva_count(read(q))
+        if sva[0] and not sva[1]:
+            out.append('uvc/%s/src/%s: %d assertions and no cover property - nothing shows that they ever triggered' % (name, os.path.basename(q), sva[0]))
     feats = parse_features(name)
     fdir = os.path.join(VERIFY, 'docs', 'features', name)
     prog = read(os.path.join(fdir, 'PROGRESS.md'))
@@ -1190,7 +1207,7 @@ def collect(active_min=15):
 
         # ---- runs of this module
         runs = []
-        for inv in reversed(mine[-12:]):
+        for age, inv in enumerate(reversed(mine[-50:])):
             st = [s for c, s in inv['runs'] if case_mod.get(c) == name]
             dur = inv['end'] - inv['start'] if inv['start'] and inv['end'] > inv['start'] else 0
             plan = inv['plan'] or run_state.plan_of(inv['dir'], inv['flow'] == 'oEDA')[0]
@@ -1203,7 +1220,7 @@ def collect(active_min=15):
             runs.append({'when': stamp(inv['start'] or inv['end']), 'flow': inv['flow'], 'target': inv['target'], 'state': inv['state'],
                          'pass': st.count('PASS'), 'fail': len(st) - st.count('PASS'), 'total': max(expect, len(st)),
                          'min': int(round(dur / 60.0)), 'dir': rel(inv['dir'])})
-            if inv['state'] == 'aborted':
+            if inv['state'] == 'aborted' and age < 12:      # an old one is history, not something to rerun
                 alerts.append({'level': 'serious', 'mod': name, 'text': ['run %s has no result and no write for %s - it looks aborted, rerun it',
                                                                          os.path.basename(inv['dir']), age_txt(now - inv['end'])], 'sec': 'runs'})
             if inv['state'] == 'running' and not any(l['dir'] == rel(inv['dir']) for l in live):
@@ -1237,7 +1254,7 @@ def collect(active_min=15):
             c = cov_of(inv, cnames, cache)
             if not c:
                 continue
-            used['v3|%s|%s|' % (os.path.basename(inv['dir']), ','.join(sorted(cnames)))] = 1
+            used['v4|%s|%s|' % (os.path.basename(inv['dir']), ','.join(sorted(cnames)))] = 1
             cur = (c, inv)
             ln = c['stats'].get('v_line')
             if ln and ln[1]:
@@ -1292,7 +1309,7 @@ def collect(active_min=15):
         ev += [(stamp(i['end'], '%Y-%m-%d %H:%M'), 'sim', '%s %s %s: %d of %d passed' % (
             i['flow'], i['target'], i['state'], [s for _, s in i['runs']].count('PASS'), len(i['runs']))) for i in mine if i['state'] != 'running']
         ev += [(stamp(i['start'] or i['end'], '%Y-%m-%d %H:%M'), 'sim', '%s %s started' % (i['flow'], i['target'])) for i in mine if i['state'] == 'running']
-        events = [[d, w, t[:200]] for d, w, t in sorted(set(ev), reverse=True)[:14]]
+        events = [[d, w, t[:200]] for d, w, t in sorted(set(ev), reverse=True)[:100]]
 
         # ---- review
         def about(pat):
@@ -1360,7 +1377,7 @@ def collect(active_min=15):
                 r.get('ev'), '%s %s' % (r.get('tool') or '', r.get('what') or ''))
             if not seen_act or seen_act[-1][2] != text:
                 seen_act.append((stamp(r['t'], '%Y-%m-%d %H:%M'), (r.get('atype') or 'agent').replace('_agent', ''), text))
-        events = [list(x) for x in sorted(set(tuple(x) for x in events) | set(seen_act[-10:]), reverse=True)[:18]]
+        events = [list(x) for x in sorted(set(tuple(x) for x in events) | set(seen_act[-50:]), reverse=True)[:100]]
         if rows and agent['state'] == 'idle' and last_any and now - last_any > 3600 and not feats['counts']['proposed']:
             alerts.append({'level': 'warning', 'mod': name, 'text': ['open on the taskboard (%s), but nothing was written for %s', rows[-1]['status'][:60], age_txt(now - last_any)]})
         for r in rows:
@@ -1659,7 +1676,7 @@ def demo():
                        comp('mod_a_coverage.sv', 'done', '+77 / -4', '12-22 14:08', '', '5 covergroup'),
                        comp('mod_a_driver.sv', 'done', '+212 / -9', '12-22 10:40', ''),
                        comp('mod_a_if.sv', 'done', '+48 / -3', '12-21 16:02', ''),
-                       comp('mod_a_if_pc.sv', 'done', '+58 / -0', '12-22 15:20', '', '4 SVA'),
+                       comp('mod_a_if_pc.sv', 'done', '+58 / -0', '12-22 15:20', '', '4 SVA, 3 cover property'),
                        comp('mod_a_monitor.sv', 'done', '+164 / -6', '12-22 11:15', ''),
                        comp('mod_a_ref_model.sv', 'done', '+240', '12-23 11:47', 'added by hand'),
                        comp('mod_a_scoreboard.sv', 'active', '+131 / -12', '12-23 15:31', '', '1 TODO'),
@@ -2562,6 +2579,10 @@ table.agents td{vertical-align:top}table.agents td:nth-child(4){min-width:320px}
 span.hist a,.hm{display:inline-block;width:15px;height:15px;line-height:15px;margin-right:2px;border-radius:3px;text-align:center;font-size:10px;text-decoration:none;color:#fff;background:var(--critical)}
 span.hist a.pass,.hm.pass{background:var(--good)}span.hist a.env,.hm.env,.hm.none{background:var(--neutral);color:var(--ink)}span.hist a.old{opacity:.45}details.hist{white-space:normal}table.mini th,table.mini td{padding:3px 8px;font-size:12px}
 .foldbar{display:flex;gap:8px;justify-content:flex-end;margin:0 0 10px}.foldbar button{font:inherit;font-size:12px;color:var(--ink2);background:var(--surface);border:1px solid var(--ring);border-radius:6px;padding:3px 10px;cursor:pointer}
+th{position:sticky;top:0;z-index:1;background:var(--surface);box-shadow:inset 0 -1px 0 var(--grid)}.box{overflow:auto}
+.lim{margin-left:auto;display:inline-flex;align-items:center;gap:2px;font-weight:400;font-size:12px;color:var(--ink2)}.foldbar .lim{margin:0 6px 0 0}.lim button:first-of-type{margin-left:4px}
+.card>h3 .lim button,.foldbar .lim button{font:inherit;font-size:12px;color:var(--ink2);background:none;border:0;border-radius:6px;padding:1px 7px;cursor:pointer}
+.card>h3 .lim button:hover,.foldbar .lim button:hover{background:var(--wash)}.card>h3 .lim button.on,.foldbar .lim button.on{background:var(--wash);color:var(--ink);font-weight:600;box-shadow:0 0 0 1px var(--ring)}.card.shut .lim{display:none}
 .cmd button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:6px;padding:1px 8px;cursor:pointer;flex:none}
 @media (max-width:640px){header,nav,main{padding-left:16px;padding-right:16px}.demo{margin:0 16px 8px}}
 """
@@ -2579,11 +2600,12 @@ function go(id){var c=document.getElementById(id);if(c.classList.contains('shut'
 function jump(mod,sec,k){if(!document.getElementById('v-'+mod))return false;show(mod);if(!sec)return false;var id='s-'+mod+'-'+sec;if(!document.getElementById(id))return false;
 var f=document.querySelector('#'+id+' .filter');if(k&&f)filter(f,'','');go(id);if(!k)return false;
 var ds=document.querySelectorAll('#'+id+' details.run'),first,i;for(i=0;i<ds.length;i++)if((ds[i].getAttribute('data-k')+'/').indexOf('run/'+mod+'/'+k+'/')==0){ds[i].open=true;first=first||ds[i]}
-if(first){first.scrollIntoView();window.scrollBy(0,-12-bars())}return false}
+if(first){var bx=first;while(bx&&!(bx.classList&&bx.classList.contains('box')))bx=bx.parentNode;if(bx)bx.scrollTop+=first.getBoundingClientRect().top-bx.getBoundingClientRect().top-44;
+else{first.scrollIntoView();window.scrollBy(0,-12-bars())}}return false}
 function filter(f,x,q){var rows=f.parentNode.querySelectorAll('table.cases tr[data-f]'),n=0,b=f.querySelectorAll('button'),i,on,t;
 for(i=0;i<b.length;i++)b[i].className=b[i].getAttribute('data-x')==x?'on':'';f.querySelector('input').value=q;
 for(i=0;i<rows.length;i++){t=rows[i];on=(!x||(' '+t.getAttribute('data-f')+' ').indexOf(' '+x+' ')>=0)&&t.cells[0].textContent.toLowerCase().indexOf(q.trim().toLowerCase())>=0;t.hidden=!on;n+=on?1:0}
-f.querySelector('span').textContent=n<rows.length?n+' of '+rows.length+' cases shown':'';f.x=x;mem('pg-f-'+f.getAttribute('data-m'),JSON.stringify([x,q]))}
+f.querySelector('span').textContent=n<rows.length?n+' of '+rows.length+' cases shown':'';f.x=x;mem('pg-f-'+f.getAttribute('data-m'),JSON.stringify([x,q]));if(ROWS)ROWS()}
 (function(){var fs=document.querySelectorAll('.filter'),i;for(i=0;i<fs.length;i++)(function(f){var st=['',''];try{st=JSON.parse(mem('pg-f-'+f.getAttribute('data-m')))||st}catch(x){}
 f.addEventListener('click',function(ev){if(ev.target.tagName=='BUTTON')filter(f,ev.target.getAttribute('data-x'),f.querySelector('input').value)});
 f.querySelector('input').addEventListener('input',function(){filter(f,f.x,this.value)});filter(f,st[0],st[1])})(fs[i])})();
@@ -2591,7 +2613,7 @@ function show(id){var v=document.querySelectorAll('.view'),b=document.querySelec
 for(var i=0;i<v.length;i++)v[i].className='view'+(v[i].id=='v-'+id?' on':'');
 for(i=0;i<b.length;i++)b[i].className=(b[i].getAttribute('data-v')==id?'on':'');
 try{history.replaceState(null,'','#'+id)}catch(x){}mem('pg-tab',id);b=document.querySelector('nav button.on');if(b&&b.hidden)b.hidden=false;if(b){v=b.parentNode;if(b.offsetTop<v.scrollTop||b.offsetTop+b.offsetHeight>v.scrollTop+v.clientHeight)v.scrollTop=b.offsetTop-6}
-fit();window.scrollTo(0,0);return false}
+fit();if(ROWS)ROWS(true);window.scrollTo(0,0);return false}
 function key(o){var k=o.v+'/'+o.l+o.p;return PICS[k]?k:(PICS[o.v+'/'+o.l]?o.v+'/'+o.l:'')}
 function mem(k,v){try{if(v===undefined)return sessionStorage.getItem(k);sessionStorage.setItem(k,v)}catch(x){return null}}
 function draw(w){var o=w.st,k=key(o),s=PICS[k]||'',im=w.querySelector('img');if(s.charAt(0)=='@')s=PICS[s.slice(1)];
@@ -2612,7 +2634,7 @@ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeT
 try{st=JSON.parse(localStorage.getItem(K)||'{}')||{}}catch(x){}
 function save(){try{localStorage.setItem(K,JSON.stringify(st))}catch(x){}apply()}
 function apply(){for(var i=0;i<cs.length;i++){var x=!!st[cs[i].fkey],b=cs[i].querySelector('.fold');cs[i].classList.toggle('shut',x);
-b.textContent=x?'\\u25b8':'\\u25be';b.setAttribute('aria-expanded',x?'false':'true')}}
+b.textContent=x?'\\u25b8':'\\u25be';b.setAttribute('aria-expanded',x?'false':'true')}if(ROWS)ROWS(true)}
 function init(v,c){var h=c.firstChild,title=h.firstChild.textContent,msgs=c.querySelectorAll('.msgs>li').length,
 dn=c.querySelector('[data-n]'),n=msgs||(dn?+dn.getAttribute('data-n'):c.querySelector('svg,.viewer')?0:(c.querySelector('table')||{rows:[0]}).rows.length-1),b=document.createElement('button');
 c.fkey=(v.id=='v-overview'||v.id=='v-structure'?v.id:'module')+'/'+title;b.className='fold';b.title='Collapse / expand';h.insertBefore(b,h.childNodes[1]||null);
@@ -2634,6 +2656,33 @@ var f=document.getElementById('find');if(!f)return;
 function tabs(go){var q=f.value.trim().toLowerCase(),b=document.querySelectorAll('nav button[data-v]'),first='',i;mem('pg-find',f.value);for(i=0;i<b.length;i++){var k=b[i].getAttribute('data-v'),own=k=='overview'||k=='structure',hit=k.toLowerCase().indexOf(q)>=0;
 b[i].hidden=!!q&&!own&&!hit&&b[i].className!='on';if(q&&!own&&hit&&!first)first=k}if(go&&first)show(first);fit()}
 f.value=mem('pg-find')||'';f.addEventListener('input',function(){tabs()});f.addEventListener('keydown',function(ev){if(ev.key=='Enter')tabs(1);if(ev.key=='Escape'){f.value='';tabs()}});tabs()})();
+// rows shown per section: a longer list scrolls inside its section, at most 70 % of the window high; every row stays in the
+// page, so the case filter, the links and the browser search reach it. Kept in localStorage like the collapse switches.
+var ROWS;
+(function(){var K='pg-rows:'+location.pathname,OPT=[10,20,50,0],st={},pos={},bar=[],i;
+try{st=JSON.parse(localStorage.getItem(K)||'{}')||{}}catch(x){}try{pos=JSON.parse(mem('pg-in')||'{}')||{}}catch(x){}
+function items(l){return l.tagName=='UL'?l.children:l.querySelector('table').rows}
+function limit(c){return c.fkey in st?st[c.fkey]:('*' in st?st['*']:OPT[0])}
+function sw(text,pickd){var s=document.createElement('span');s.className='lim';s.title='rows shown before the section scrolls';s.appendChild(document.createTextNode(text));
+OPT.forEach(function(n){var b=document.createElement('button');b.textContent=n||'All';b.v=n;b.onclick=function(ev){ev.stopPropagation();pickd(n);try{localStorage.setItem(K,JSON.stringify(st))}catch(x){}marks();ROWS()};s.appendChild(b)});
+s.onclick=function(ev){ev.stopPropagation()};return s}
+function on(s,v){for(var b=s.querySelectorAll('button'),i=0;i<b.length;i++){b[i].className=b[i].v===v?'on':'';b[i].setAttribute('aria-pressed',b[i].v===v)}}
+function marks(){var own=0,k;for(k in st)if(k!='*')own=1;for(i=0;i<bar.length;i++)on(bar[i],own?-1:limit({}));for(i=0;i<cs.length;i++)on(cs[i].lim,limit(cs[i]))}
+var all=document.querySelectorAll('main .card'),cs=[];
+for(i=0;i<all.length;i++)(function(c){var ls=c.querySelectorAll('.scroll,ul.msgs,ul.plain'),j,v=c;c.lists=[];
+for(j=0;j<ls.length;j++){var up=ls[j].parentNode;while(up!=c&&up.tagName!='TD'&&!/\\btv\\b/.test(up.className))up=up.parentNode;
+if(up==c&&items(ls[j]).length-(ls[j].tagName!='UL')>OPT[0])c.lists.push(ls[j])}
+if(!c.lists.length)return;while(v.className.indexOf('view'))v=v.parentNode;
+c.lists.forEach(function(l,n){l.k=v.id+'/'+c.fkey+'/'+n;l.addEventListener('scroll',function(){if(l.offsetParent)pos[l.k]=[l.scrollTop,l.scrollLeft]})});
+c.lim=sw('Rows ',function(n){st[c.fkey]=n});c.querySelector('h3').appendChild(c.lim);cs.push(c)})(all[i]);
+var fb=document.querySelectorAll('.foldbar');for(i=0;i<fb.length;i++){var s=sw('Rows per section ',function(n){st={'*':n}});bar.push(s);fb[i].insertBefore(s,fb[i].firstChild)}
+ROWS=function(back){for(var i=0;i<cs.length;i++)cs[i].lists.forEach(function(l){if(!l.offsetParent)return;
+var n=limit(cs[i]),r=items(l),seen=0,last,more,j,at=back===true&&pos[l.k];for(j=l.tagName=='UL'?0:1;j<r.length;j++)if(!r[j].hidden){if(seen<n){last=r[j];seen++}else{more=1;break}}
+var h=last?last.getBoundingClientRect().bottom-l.getBoundingClientRect().top+l.scrollTop+(l.offsetHeight-l.clientHeight)+10:0,cap=window.innerHeight*.7;
+if(n&&(more||h>cap)){l.classList.add('box');l.style.maxHeight=Math.round(Math.min(h,cap))+'px'}else{l.style.maxHeight='';l.classList.remove('box')}
+if(at&&at[0]!=l.scrollTop){l.scrollTop=at[0]}if(at&&at[1])l.scrollLeft=at[1]})};
+marks();window.addEventListener('resize',ROWS);document.addEventListener('toggle',ROWS,true);
+window.addEventListener('pagehide',function(){mem('pg-in',JSON.stringify(pos))})})();
 // a reload comes back to the same place: tab (address, else storage), opened details, picture size, scroll position
 var y=mem('pg-y'),h=location.hash.replace('#','');if(!document.getElementById('v-'+h))h=mem('pg-tab')||'';show(document.getElementById('v-'+h)?h:'overview');
 (function(){var ds=document.querySelectorAll('details'),seen={},st={},i;try{st=JSON.parse(mem('pg-open')||'{}')||{}}catch(x){}

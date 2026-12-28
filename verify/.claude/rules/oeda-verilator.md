@@ -23,8 +23,9 @@ Every SV source must compile on both flows: VCS (sign-off) and oEDA (Verilator, 
 ## Property checks are dual-tracked
 
 - VCS side: SVA concurrent assertions / property coverage live only in `<mod>_if_pc.sv`, wholly wrapped in `` `ifndef OPEN_EDA ``.
+- Every assertion with a trigger (`a |-> b`) has a `cover property` of that scenario next to it, and a feature point with the method "property assertion" has at least one per planned scenario: an assertion that never fails can also be one that never triggered. Names `p_<x>` / `a_<x>` / `c_<x>`; gate the assertions with `checks_enable`, the covers with `coverage_enable` of the interface. Covers are collected with `wsim -cm` only and need no oEDA twin (`progress.py --check` names a file with assertions and no cover).
 - oEDA side: logic-equivalent procedural checks live in the monitor/scoreboard, wrapped in `` `ifdef OPEN_EDA ``; they count toward the oEDA passrate.
-- Bare SVA must never appear in an unguarded file. A change on one side must be mirrored on the other (review-enforced).
+- Bare SVA must never appear in an unguarded file. A changed check on one side must be mirrored on the other (review-enforced).
 
 ## Existing `OPEN_EDA` differences (all VCS-safe)
 
