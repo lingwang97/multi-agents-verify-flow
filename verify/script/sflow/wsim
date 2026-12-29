@@ -104,6 +104,14 @@ function interrupt_pclean()
     exit 130
 }
 
+# Name of a -c selection in the invocation dir: the case, or "<first>_and_<N>_more" for a list a,b,c
+function cases_name()
+{
+    local list
+    mapfile -t list < <(tr ',' '\n' <<< "$1" | sed 's/^ *//; s/ *$//' | awk 'NF && !seen[$0]++')
+    (( ${#list[@]} > 1 )) && echo "${list[0]}_and_$(( ${#list[@]} - 1 ))_more" || echo "${list[0]}"
+}
+
 function print_Opts()
 {
     echo "OPTS_TESTCASE_NAME            :	$OPTS_TESTCASE_NAME"
@@ -129,7 +137,8 @@ function usage()
 {
     echo "USAGE: $0 [OPTION]"
     echo "Command is "
-    echo "    -c   |--case + case_name    :   Set case name"
+    echo "    -c   |--case + case_name    :   Set case name, or several: -c a,b,c (one run directory, -j limits the parallel"
+    echo "                                    jobs; coverage is merged for -m / regression groups only)"
     echo "    -w16 |                      :   Open 16bit switch"
     echo "    -fsdb|--fsdb|fsdb           :   Open dump fsdb waveform file switch"
     echo "    -vpd |--vpd |vpd            :   Open dump vpd waveform file switch"
@@ -1010,7 +1019,7 @@ function parse_list()
     
     if [[ -n $OPTS_TESTCASE_NAME ]]; then
         python_opt="-c $OPTS_TESTCASE_NAME"
-        outputfile="${sim_dir}${OPTS_TESTCASE_NAME}.list"
+        outputfile="${sim_dir}$(cases_name "$OPTS_TESTCASE_NAME").list"
         folderNamePre=""
     fi
 
@@ -1232,8 +1241,8 @@ while [ $# -gt 0 ]; do
 	    ;;
 	-c|--case)
 	    shift
-	    OPTS_TESTCASE_NAME="$1"
-	    scratch_middle="$1"
+	    OPTS_TESTCASE_NAME="${1// /}"
+	    scratch_middle="$(cases_name "$1")"
 	    ;;
 	-fsdb|--dumpfsdb)
 	    OPTS_DUMPFSDB="TRUE"

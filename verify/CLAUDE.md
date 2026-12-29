@@ -12,7 +12,7 @@ UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly g
 VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a license - machine setup: `docs/ops/eda_setup.md`; LSF dispatch optional). Run from the repo-root `sim/` (sibling of `verify/`; `wsim` is deployed there by `file_manage.sh`):
 
 ```bash
-./wsim -c <case>                         # run one test case
+./wsim -c <case>                         # run one test case; several: -c <case>,<case>,...
 ./wsim -c <case> -fsdb                   # + dump FSDB waveform (forces iteration=1)
 ./wsim -c <case> -seed 12345             # fixed seed (default: random)
 ./wsim -m <mod>                          # run all tests of module <mod>
@@ -35,7 +35,7 @@ Local fast-iteration flow, run natively on Linux: Verilator (>= 5.054; OSS CAD S
 ```bash
 # from the repo-root sim/
 bash ../verify/script/file_manage.sh     # deploys sim/wsim_oeda next to sim/wsim
-./wsim_oeda -c <case>                    # build + run one case (FST dump on by default)
+./wsim_oeda -c <case>                    # build + run one case (FST dump on by default); several: -c <case>,<case>,... (waves off)
 ./wsim_oeda -c <case> -seed 1            # fixed seed (iteration forced to 1, like wsim)
 ./wsim_oeda -m <mod>                     # all cases of a module (waves off; -wave to dump)
 ./wsim_oeda -smoke | -stage1 | -stage2 | -full   # regression groups (same selection as wsim)

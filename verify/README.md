@@ -86,6 +86,7 @@ cd <repo>/sim
 | fixed seed | `./wsim_oeda -c <case> -seed 1` | `./wsim -c <case> -seed 1` |
 | waveform | FST by default for `-c`, off for regressions (`-wave` / `-nowave`) | `-fsdb` |
 | coverage | `-covrpt` (line/toggle; merged for a regression); holes: `cov_gaps.py -t <mod>` (section 7) | `-cm` (code coverage, SVA and covergroups); a regression with `-cm` is merged by urg into `cov_<design>/` (`urgReport/`); when the cases of a design were compiled with different macros, `-cm_merge modules|split|all` decides how |
+| several cases | `-c <case>,<case>,...`; which cases a change needs: ops §3 "Scope before a run" | `-c <case>,<case>,...` |
 | regression | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N` parallel runs, default 2) | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N`: local jobs at a time without LSF) |
 | runtime plusarg | `./wsim_oeda -c <case> +NAME=value` | `./wsim -c <case> +NAME=value` (no `+` inside a value) |
 | guard a license wait | — | `-timeout <seconds>` |
@@ -144,7 +145,7 @@ flowchart LR
 | design inputs | RTL / include / IP / macro lists proposed from a scan of the design root |
 | feature list | the module's feature points before development starts |
 | reference model | the plan before any model code is written |
-| VCS runs | module regressions (once per module and campaign), `-stage2` / `-full`, coverage and gate-level runs (each time) |
+| VCS runs | module regressions (each one, with what changed and why single cases are not enough), `-stage2` / `-full`, coverage and gate-level runs (each time) |
 | RTL access | in doc mode, an agent may read RTL only for spec ambiguity / suspected issue / gray-box checks — per task, with your approval |
 | commit | every commit (agents never commit) |
 

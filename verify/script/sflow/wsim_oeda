@@ -76,14 +76,15 @@ source "$flow_env"
 
 function usage() {
     echo "USAGE: $0 [OPTION]"
-    echo "    -c  |--case + case_name   : Run one case (lookup in verify/json/case/*.json)"
+    echo "    -c  |--case + case_name   : Run one case (lookup in verify/json/case/*.json), or several: -c a,b,c"
+    echo "                                (handled like a group: shared builds, -j, no waves, fail_rerun.txt, merged -covrpt)"
     echo "    -m  |--module + module    : Run all cases of a module"
     echo "    -smoke | -stage1 | -stage2 | -full"
     echo "                              : Run a regression group (case JSON flags)"
     echo "                                (priority like wsim: group > -m > -c)"
     echo "    -seed + seed_num          : Fixed seed; forces iteration 1 (default: random seeds)"
     echo "    -j + N                    : Parallel simulations (default 2; builds run one at a time)"
-    echo "    -wave | -nowave           : FST dump on/off (default: on for -c, off for -m/groups)"
+    echo "    -wave | -nowave           : FST dump on/off (default: on for one case, off for -m/groups/lists)"
     echo "    -covrpt                   : verilator_coverage annotated report (per case; merged for -m/groups) of the"
     echo "                                cases with codecoverage true in the case JSON"
     echo "    -tag + name               : Add a name to the invocation dir: uvm_scratch_oeda_<target>_<timestamp>_<name>"
@@ -92,6 +93,13 @@ function usage() {
     echo "    -h  |--help               : Show help information"
     echo "    -v  |--version            : Show version information"
     echo ""
+}
+
+# Name of a -c selection in the invocation dir: the case, or "<first>_and_<N>_more" for a list a,b,c
+function cases_name() {
+    local list
+    mapfile -t list < <(tr ',' '\n' <<< "$1" | sed 's/^ *//; s/ *$//' | awk 'NF && !seen[$0]++')
+    (( ${#list[@]} > 1 )) && echo "${list[0]}_and_$(( ${#list[@]} - 1 ))_more" || echo "${list[0]}"
 }
 
 function die() {
@@ -125,7 +133,8 @@ if [ -n "$OPTS_REGRESSION_MODE" ]; then
 elif [ -n "$OPTS_MODULE" ]; then
     RUN_MODE="group"; RUN_NAME="$OPTS_MODULE"; LIST_OPT=(-m "$OPTS_MODULE")
 elif [ -n "$OPTS_TESTCASE_NAME" ]; then
-    RUN_MODE="case"; RUN_NAME="$OPTS_TESTCASE_NAME"; LIST_OPT=(-c "$OPTS_TESTCASE_NAME")
+    RUN_MODE="case"; RUN_NAME="$(cases_name "$OPTS_TESTCASE_NAME")"; LIST_OPT=(-c "$OPTS_TESTCASE_NAME")
+    [[ "$RUN_NAME" == "${OPTS_TESTCASE_NAME// /}" ]] || RUN_MODE="group"      # a list
 else
     echo "missing -c <case>, -m <module> or a regression group"; usage; exit 1
 fi
@@ -217,10 +226,11 @@ function RalGen() {
 function gen_case_list() {
     local script="$database_path/verify/tb_top/scripts/testjson2lst.py"
     [ -f "$script" ] || die "testjson2lst.py not found: $script (run file_manage.sh)"
-    python3 "$script" -f "$database_path/verify/json/module.json" \
+    local out
+    out=$(python3 "$script" -f "$database_path/verify/json/module.json" \
         "${LIST_OPT[@]}" -o "$1" \
-        --dpo null >/dev/null 2>&1 \
-        || die "testjson2lst.py failed for '${LIST_OPT[*]}'"
+        --dpo null 2>&1) \
+        || die "testjson2lst.py failed for '${LIST_OPT[*]}': $(grep -m 1 ERROR <<< "$out" || tail -1 <<< "$out")"
 }
 
 # One list line -> CASE_NAME WL_MODULE WL_TESTNAME WL_ITER WL_DEFINES WL_PLUSARGS WL_COV

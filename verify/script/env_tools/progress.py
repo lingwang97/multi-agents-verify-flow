@@ -1290,7 +1290,9 @@ def collect(active_min=15):
         # ---- coverage (oEDA -covrpt runs, DUT sources only)
         cnames = set(c for c, _, _ in my_cases)
         trend, tl, cur = [], [], None
-        for inv in [i for i in mine if i['flow'] == 'oEDA' and i['cov']][-10:]:
+        covs = [i for i in mine if i['flow'] == 'oEDA' and i['cov']]
+        # a run of some cases says nothing about the module: it counts only while there is no regression
+        for inv in ([i for i in covs if i['target'] == name or i['target'] in case_history.GROUPS] or covs)[-10:]:
             c = cov_of(inv, cnames, cache)
             if not c:
                 continue

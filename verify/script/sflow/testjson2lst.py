@@ -215,7 +215,7 @@ if __name__=="__main__":
   ## parse whether there is a chip_define file
   parser.add_option('--define',action='store',type="string",dest="chip_define",help="put chip_define.sv file")
   ## parse whether single case to be executed
-  parser.add_option('-c',action='store',type="string",dest="testcase",help="put the testcase you want to running")
+  parser.add_option('-c',action='store',type="string",dest="testcase",help="put the testcase you want to running, or several: a,b,c")
   ## parse whether command want to run in module-wise
   parser.add_option('-m',action='store',type="string",dest="module",help="btc module, including "+str(modules))
   ## parse whether command want to have a specific output path
@@ -273,7 +273,11 @@ if __name__=="__main__":
   singleTestMode=False
   if (option.testcase is not None):
     singleTestMode=True
-    testcase=option.testcase
+    testcases=[]                 # -c a,b,c: each case once, in the given order
+    for c in option.testcase.split(","):
+      if c.strip() and not c.strip() in testcases:
+        testcases.append(c.strip())
+    foundcases={}
 
   FullMode=True
   #print("option.module is: ",option.module)
@@ -311,7 +315,6 @@ if __name__=="__main__":
       writeModule(module_file, regression_type, f, targetmodule,GLS_mode)
 
   else:
-    casefound=False
     for key in modules:
       if "#" in key:
         continue
@@ -325,21 +328,25 @@ if __name__=="__main__":
           print("ERROR: the "+module[moduleStruct.name]+" in "+module_file+" is not the same as "+key+". Please check "+module_file)
           exit(1)
         mudue_name=module[moduleStruct.name]
-        if not testcase in module[moduleStruct.tests]:
-          casefound=False
-        else:
-          casefound=True
-          f.write("//"+testcase+"\n")
-          writeTest(mudue_name,module[moduleStruct.tests][testcase], module[moduleStruct.commonMacroOpt],f,testcase)
+        for testcase in testcases:
+          if testcase in module[moduleStruct.tests] and not testcase in foundcases:
+            foundcases[testcase]=(mudue_name,module[moduleStruct.tests][testcase],module[moduleStruct.commonMacroOpt])
+        if len(foundcases) == len(testcases):
           break
       else:
         #all module regression
         f.write("//"+key+"\n")
         writeModule(module_file, regression_type, f, key, GLS_mode)
 
-    if singleTestMode and not casefound:
-      print("ERROR: from file (" + __file__ + ") " + testcase + " is not in the test.json file")
-      exit(1)
+    if singleTestMode:
+      missing=[c for c in testcases if not c in foundcases]
+      if missing or not testcases:
+        print("ERROR: from file (" + __file__ + ") " + (", ".join(missing) or "an empty case name") + " is not in the test.json file")
+        exit(1)
+      for testcase in testcases:
+        mudue_name,entry,commonOpt=foundcases[testcase]
+        f.write("//"+testcase+"\n")
+        writeTest(mudue_name,entry,commonOpt,f,testcase)
   f.close()
 
 

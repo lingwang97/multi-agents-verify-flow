@@ -131,6 +131,12 @@ def load(path, now, names, case_mod):
     return by_mod, agents
 
 
+def target_name(arg):
+    """The target part of the invocation dir name for a -c / -m argument; a case list a,b,c as cases_name() of the flow scripts"""
+    names = list(dict.fromkeys(x for x in arg.strip('\'"').split(',') if x))
+    return '%s_and_%d_more' % (names[0], len(names) - 1) if len(names) > 1 else ''.join(names)
+
+
 def sims_of(recs, invs, until):
     """Invocations started by the wsim / wsim_oeda commands of a sub-agent"""
     out = []
@@ -139,7 +145,7 @@ def sims_of(recs, invs, until):
         t = SIM_TARGET.search(r['what']) if m else None
         if not t:
             continue
-        flow, target = 'oEDA' if m.group(1) == 'wsim_oeda' else 'VCS', t.group(1) or t.group(2)
+        flow, target = 'oEDA' if m.group(1) == 'wsim_oeda' else 'VCS', target_name(t.group(1) or t.group(2))
         end = until if r.get('open') else r['t']
         hit = [i for i in invs if i['flow'].split()[0] == flow and i['target'] == target and r['t0'] - 10 <= i['start'] <= end + 10 and i not in out]
         out += hit[:1]
