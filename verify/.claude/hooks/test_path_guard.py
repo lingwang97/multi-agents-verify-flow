@@ -8,6 +8,7 @@ guarded call (hook with `"onFailure": "block"`) or lets every call through (with
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -104,6 +105,7 @@ def main():
     run("malformed input", "allow", "", {}, raw="not json")
     dyn_cases()
     rtl_cases()
+    vcs_cases()
     print("FAILS: %d" % fails)
     sys.exit(1 if fails else 0)
 
@@ -239,6 +241,92 @@ def rtl_cases():
     finally:
         ENV = saved
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def vcs_cases():
+    """Simulation runs of sub-agents, on a throw-away project (case JSON + grants)."""
+    global ENV, fails
+    import shutil
+    import time
+    sys.path.insert(0, HOOK_DIR)
+    import vcs_access
+    tmp = tempfile.mkdtemp(prefix="pg_vcs_")
+    proj = os.path.join(tmp, "verify")
+    os.makedirs(os.path.join(proj, "json", "case"))
+    os.makedirs(os.path.join(proj, ".claude", "state"))
+    for mod in ("ma", "mb"):
+        with open(os.path.join(proj, "json", "case", mod + ".json"), "w") as f:
+            json.dump({"tests": dict([("%s_t%d" % (mod, i), {}) for i in range(4)] + [(mod + "_g", {"gate_only": "true"}), ("#off", {})])}, f)
+    saved = ENV
+    ENV = dict(os.environ, CLAUDE_PROJECT_DIR=proj)
+    dbg = {"agent_type": "debug_agent"}
+
+    def grants(*runs, **kw):
+        with open(os.path.join(proj, ".claude", "state", "vcs_access.json"), "w") as f:
+            json.dump({"grants": [{"task": "T", "run": r, "reason": "r", "until": time.time() + kw.get("left", 60)} for r in runs]}, f)
+
+    def d(expect, cmd, agent=dbg, mode="auto"):
+        run("%s: %s" % (agent["agent_type"][:5] if agent else "main", cmd.replace("\n", "~")[:60]), expect, "Bash", {"command": cmd}, bool(agent), mode, agent)
+    try:
+        # who may simulate
+        for a in ("dev_agent", "json2env_agent", "review_agent", "general-purpose"):
+            d("deny", "cd ../sim && ./wsim_oeda -c ma_t0", {"agent_type": a})
+            d("deny", "cd ../sim && ./wsim -c ma_t0", {"agent_type": a}, "default")
+        dev = {"agent_type": "dev_agent"}
+        for c in ("./wsim_oeda -h", "./wsim_oeda --help", "grep -n wsim ../sim/wsim", "ls ../sim/uvm_scratch_oeda_ma/", "cat script/sflow/wsim_oeda | head",
+                  "echo 'run ./wsim -m ma'", "cat >> log.md <<'EOF'\n./wsim -m ma\nEOF\ngit status", "git log # ./wsim -m ma",
+                  "bash script/file_manage.sh", "python3 script/env_tools/run_scope.py -m ma"):
+            d("allow", c, dev)
+        d("allow", "./wsim -m ma", None)
+        # debug_agent without a grant
+        grants()
+        for c in ("./wsim_oeda -m ma -covrpt", "./wsim_oeda -full", "./wsim -c ma_t0", "./wsim -c ma_t0,ma_t1 -fsdb -timeout 600", "./wsim -h",
+                  "./wsim -m ma -cm -cm_merge list", "./wsim -c ma_t0 -l rtl -tag full", "./wsim -c ma_t0 -l RTL", "tail ../sim/wsim.log; ./wsim -c mb_t3 +MODE=-m",
+                  "for c in ma_t0 ma_t1; do ./wsim -c $c; done", "echo './wsim -m ma' >> proposal.md"):
+            d("allow", c)
+        for c in ("./wsim -m ma", "./wsim -smoke", "./wsim -stage1", "./wsim -stage2", "./wsim -full", "./wsim -c ma_t0 -cm", "./wsim -c ma_t0 -l gate",
+                  "./wsim --level post -c ma_t0", "./wsim -c ma_t0 -dpo learn", "./wsim -c ma_t0,ma_t1,ma_t2",
+                  "cd ../sim && ./wsim -m ma -timeout 60 > r.log 2>&1 &", "nohup ./wsim -m ma &", "timeout -s KILL 600 ./wsim -m ma", "nice -n 5 ../sim/wsim -m ma",
+                  "FOO=1 ./wsim -m ma", "bash -c 'cd ../sim; ./wsim -m ma'", "bash ../sim/wsim -m ma", "out=$(./wsim -m ma)", 'echo "$(./wsim -m ma)"',
+                  "if ./wsim -m ma; then echo ok; fi", "(cd ../sim; ./wsim -m ma)", "./wsim \\\n  -m ma", "bash <<EOF\n./wsim -m ma\nEOF",
+                  "./wsim -c ma_t0; ./wsim -m ma", "./wsim -c ma_t0 $OPTS", "for m in ma mb; do ./wsim -m $m; done", "echo ma | xargs -I{} ./wsim -m {}",
+                  "eval ./wsim -m ma", 'cat <<EOF > x\nfoo\nEOF\n./wsim "-m" "ma"'):
+            d("deny", c)
+        # with a grant
+        grants("wsim -m ma")
+        for e, c in (("allow", "cd ../sim && ./wsim -m ma -timeout 3600 -j 4 -tag r1"), ("allow", "./wsim -c ma_t0,ma_t1,ma_t2"), ("deny", "./wsim -m mb"),
+                     ("deny", "./wsim -m ma -cm -cm_merge all"), ("deny", "./wsim -m ma -l gate"), ("deny", "./wsim -full"), ("deny", "./wsim -c mb_t0,mb_t1,mb_t2"),
+                     ("deny", "./wsim -m ma; ./wsim -m mb")):
+            d(e, c)
+        d("deny", "./wsim -m ma", dev)
+        grants("./wsim -m ma -cm -cm_merge split")
+        for e, c in (("allow", "./wsim -cm_merge split -cm -m ma"), ("allow", "./wsim -m ma -cm"), ("allow", "./wsim -c ma_t1 -cm"), ("deny", "./wsim -c mb_t1 -cm"),
+                     ("deny", "./wsim -m ma -cm -cm_merge all")):
+            d(e, c)
+        grants("wsim -smoke -l gate", "wsim -c mb_t0,mb_t1 -dpo learn")
+        for e, c in (("allow", "./wsim -l gate -smoke"), ("allow", "./wsim -l gate -c ma_g"), ("deny", "./wsim -smoke"), ("deny", "./wsim -l post -smoke"),
+                     ("allow", "./wsim -c mb_t1 -dpo learn"), ("deny", "./wsim -c mb_t2 -dpo learn"), ("deny", "./wsim -c mb_t1 -dpo apply")):
+            d(e, c)
+        grants("wsim -m ma", left=-1)
+        d("deny", "./wsim -m ma")
+        # sub-agents record no grants
+        d("deny", "python3 .claude/hooks/vcs_access.py grant --task x --run 'wsim -m ma' --reason y")
+        d("deny", "cd /x && python3 -B .claude/hooks/rtl_access.py grant --agent '*' --path hdl --category gray-box --reason y --task x")
+        d("allow", "python3 .claude/hooks/vcs_access.py list")
+        d("allow", "python3 .claude/hooks/vcs_access.py grant --task x --run 'wsim -m ma' --reason y", None)
+    finally:
+        ENV = saved
+        shutil.rmtree(tmp, ignore_errors=True)
+    # the option list of vcs_access.py against the option parser of wsim
+    with open(os.path.join(V, "script", "sflow", "wsim"), encoding="utf-8") as f:
+        parser = f.read().split('case "$1" in', 1)[1].split("\n    esac", 1)[0]
+    script = set()
+    for m in re.finditer(r"^\s*(-[^\s)]*)\)\n(.*?);;", parser, re.M | re.S):
+        if re.search(r"^\s*shift\b", m.group(2), re.M):
+            script |= set(m.group(1).split("|"))
+    ok = len(script) > 20 and script == set(vcs_access.VALUE_OPTS)
+    fails += not ok
+    print("%s %-42s %s" % ("PASS" if ok else "FAIL", "wsim options with a value", sorted(script ^ set(vcs_access.VALUE_OPTS))))
 
 
 if __name__ == "__main__":

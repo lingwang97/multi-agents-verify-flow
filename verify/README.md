@@ -153,7 +153,7 @@ flowchart LR
 
 **VCS runs by agents** (canon: `sim-flow` skill, `vcs.md`): debug_agent runs single cases on its own, at any passrate, when a case needs VCS (it passes on oEDA, fails only on VCS, or oEDA cannot run or judge it); regressions and everything bigger wait for your approval - 80% oEDA passrate is the recommended point to start them, not a condition. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
 
-Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `docs/ops/multi_agent_ops.md`.
+Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant; only debug_agent starts simulations, and its VCS regressions, coverage, gate-level and DPO runs need a grant that the leader records after you approved. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `docs/ops/multi_agent_ops.md`.
 
 ### Progress page
 
@@ -201,6 +201,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `python3 script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |
 | `python3 script/new_project/new_project.py audit` | framework repo only: run before committing a framework change |
 | `python3 .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
+| `python3 .claude/hooks/vcs_access.py list` | VCS runs you approved that agents may start now |
 | `python3 script/env_tools/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
 | `python3 script/env_tools/envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]` | UVM env structure per level, extracted from the code `--guvc` generates for the config (scratch tree; `--tree <verify>` reads an existing one): overview, UVC internals, register path, DUT boundary; Graphviz dot by default (`ENVDIAG_DOT`), built-in SVG fallback; `config_view.py --env/--env-svg` use it |
 | `python3 script/env_tools/envdiag.py -c <cfg> --compare docs/structure/baseline [--scope <mod>]` | the real structure against the confirmed baseline (exit 2 = drift); the baseline itself: ops §2 |
@@ -265,6 +266,7 @@ flowchart LR
 | `block-level filelist not found for <MOD>_BLOCK_TEST'` | old Makefile that kept the quote — sync, redeploy; check `tb_top/filelist/uvm_blk_<mod>.f` exists |
 | `ERROR: compile outputs missing in comp_<case>` (`sim_setup_error`) | the compile left no `simv` / `simv.daidir`: read `comp_<case>/compile.log` and the printed directory listing |
 | `[path_guard] BLOCKED … design database` | doc mode: the agent must file an RTL ACCESS REQUEST; the leader asks you |
+| `[path_guard] BLOCKED: this wsim run needs the user's approval` | the agent proposes the run in its report; after your approval the leader records the grant |
 | `[path_guard] BLOCKED … permission mode 'auto'` | switch to default mode (Shift+Tab) to approve source-of-truth edits, then re-dispatch |
 | oEDA compile fails after a regeneration | check `git diff` on assembly files; template escapes (`\\n`) in `gen_uvm_env.py` |
 | Edited a hook | run `python3 .claude/hooks/test_path_guard.py` and `python3 .claude/hooks/test_activity_log.py` before committing |

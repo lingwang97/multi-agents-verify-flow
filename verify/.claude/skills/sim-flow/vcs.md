@@ -16,6 +16,8 @@ debug_agent runs `wsim`, the leader schedules it:
 - An approval covers one regression: failures are rerun as a `-c` list, another regression is proposed again.
 - A run the user asks for directly is approved by that request, at any passrate; the execution rules still apply.
 - oEDA stays the first choice for everything without one of the reasons above.
+- **Grant**: after the approval the leader records the run for the dispatch - `python3 .claude/hooks/vcs_access.py grant --task <id> --run "wsim -m <mod> -cm -cm_merge <mode>" --reason "<approval>"` - and removes it when the report is back (`revoke --task <id>`; it expires after 24 hours). Without a matching grant path_guard blocks debug_agent's runs of the tiers proposed and confirm. The grant fixes target, level, `-cm` with its mode and `-dpo`; it also covers `-c` reruns of cases of its target. It does not count: one approval stays one regression.
+- After a block: propose the run in the report. Never split it into single cases, start it from a script file or hide it in a variable.
 
 ## Execution
 

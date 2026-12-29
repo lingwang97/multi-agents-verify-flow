@@ -31,6 +31,12 @@ Enforces the rules from docs/ops/multi_agent_ops.md §1/§6:
    change no verification code; their Write/Edit outside the directories of
    their charter is blocked in every permission mode.
 
+6. Simulation runs (2026-12-29): in a subagent's Bash command only debug_agent
+   starts wsim / wsim_oeda, and its wsim runs that need the user's approval
+   (.claude/skills/sim-flow/vcs.md) need a grant of the leader; grants
+   themselves are never recorded by a subagent. Rules, command-line reading
+   and its limits: .claude/hooks/vcs_access.py.
+
 A call comes from a subagent when the hook input carries `agent_id`
 (Claude Code common hook input field).
 
@@ -296,6 +302,19 @@ def _check_rtl_read(target, data):
     sys.exit(2)
 
 
+def _check_runs(cmd, data):
+    """Simulation runs and grants in a subagent's Bash command (rule 6)."""
+    if "wsim" not in cmd and "_access.py" not in cmd:
+        return
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import vcs_access
+    reason = vcs_access.blocked(cmd, data.get("agent_type") or "subagent", _project_dir())
+    if reason:
+        sys.stderr.write("[path_guard] BLOCKED: %s\n" % reason)
+        sys.exit(2)
+
+
 def _mark_seen():
     """Tell `new_project.py check` that Claude Code itself called this hook."""
     try:
@@ -339,6 +358,8 @@ def main():
         cmd = ti.get("command") or ""
         if re.search(r"new_project\.py\b[^|;&]*\scheck\b", cmd):
             _mark_seen()
+        if data.get("agent_id"):
+            _check_runs(cmd, data)
         if not re.search(r"\bgit\b[^|;&]{0,80}\bcommit\b", cmd):
             return
         if data.get("agent_id"):
