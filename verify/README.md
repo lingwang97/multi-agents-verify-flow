@@ -111,7 +111,7 @@ An oEDA pass is **necessary, never sufficient**: functional coverage, SVA and ga
 
 | Task | How |
 |---|---|
-| Add a test case | ask Claude to add one (add-test-case skill: test + sequence + JSON entry), then fill `body()` — guide: `.claude/skills/add-test-case/test_case_dev_manual.md` |
+| Add a test case | ask Claude to add one (add-test-case skill: test + sequence + JSON entry), then fill `body()` — guide: `.claude/skills/env-dev/` (components, test case, definition of done) |
 | Define a test | `json/case/<mod>.json` entry: regression flags, `UVM_TESTNAME`, `VCS_MACRO_OPT`, `VCS_PLUSARGS_OPT` — never edit generated list files |
 | Wire a DUT (block level) | DUT instance in `tb_top/tb_top/tb_top_<mod>.sv`, its ports bound to `dut_<port>` nets; the nets and their assigns to/from the interface in `intf/<mod>_if_conn.sv` (`_gpls.sv` for gate/post-layout) — `.claude/rules/uvm-architecture.md` "Interface connection" |
 | Code that VCS and Verilator read differently | Verilator form under `` `ifdef OPEN_EDA ``, the VCS form unchanged under `` `else `` — `.claude/rules/oeda-verilator.md` |
@@ -189,6 +189,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `/new-project` | set the project-level values after a bootstrap |
 | `/new-project sync <framework-repo>` | pull a newer framework version into this project |
 | `/new-verification <req>` | start a verification effort (intake → pipeline) |
+| `/env-dev` | how to fill the generated environment: UVC components, reference model, test cases, definition of done (dev_agent has it loaded) |
 | add-test-case *(ask Claude)* | scaffold test + sequence + JSON entry |
 | `/env-gen` | how the environment is generated: config keys, add / remove a module, prune, structure check (json2env_agent has it loaded; you start the work with `/new-verification`) |
 | `/sim-flow` | how to run, judge and debug simulations: scope, seeds, result files, VCS approval tiers, coverage merge, triage (agents load it by themselves) |
@@ -244,6 +245,7 @@ flowchart LR
 | Which document holds what | `docs/ops/multi_agent_ops.md` §4 (doc map) |
 | Basic commands, generation, conventions | `CLAUDE.md` |
 | Generating the environment, config keys | `.claude/skills/env-gen/` |
+| Writing UVC components and test cases | `.claude/skills/env-dev/` |
 | Running, judging and debugging simulations | `.claude/skills/sim-flow/` |
 | Progress of every module, right now | `sim/progress/index.html` (`progress.py --watch 60`) |
 | Feature list, PROGRESS and bug-log format | `docs/features/README.md`, `docs/memory/debug/_template.md` |

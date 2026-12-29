@@ -256,9 +256,9 @@ constraint {name}_cfg::constr_{name}_ctrl1
   
   task main_phase(uvm_phase phase);
     
+    reset_signals();   // once: before every item it would overwrite what the last one drove
     forever begin
       wait(~vif.rst);   //could be updated
-      reset_signals();
       seq_item_port.get_next_item(req);
       $cast(rsp,req.clone());
       rsp.set_id_info(req);
@@ -312,8 +312,6 @@ endclass
 
   function void build_phase(uvm_phase phase);
     super.build_phase(phase);
-    req = {name}_coverage_item::type_id::create("req",this);
-    {name}_item_h = {name}_item::type_id::create("{name}_item_h",this);
     if(!uvm_config_db#(virtual {name}_if)::get(this , "" , "{name}_vif" ,{name}_vif))
       `uvm_fatal(get_full_name(), "Virtual interface handle missing")
 
@@ -340,6 +338,8 @@ endclass : {name}_monitor
     forever begin
       @(posedge {name}_vif.clk);
       begin
+        // a new object per transaction: the scoreboard may keep the handle it receives
+        {name}_item_h = {name}_item::type_id::create("{name}_item_h");
         {name}_item_h.card_sel = {name}_vif.card_sel  ;
         {name}_monitor_main_ap.write({name}_item_h);
       end
@@ -350,6 +350,7 @@ endclass : {name}_monitor
   task {name}_monitor::collect_coverage();
     forever begin
       @(posedge {name}_vif.clk);
+      req = {name}_coverage_item::type_id::create("req");
       req.card_sel  = {name}_vif.card_sel ;
       req.{name}_ctrl  = {name}_vif.{name}_ctrl ;
       if(cov_enable)begin
@@ -389,6 +390,7 @@ class {name}_scoreboard extends base_scoreboard;
   virtual {name}_if {name}_vif;
 
   {name}_item {name}_item_h;
+  int unsigned n_checked;   // comparisons done: increment it with every one, the log shows the total
 
   uvm_analysis_imp_main_{name}_monitor #({name}_item, {name}_scoreboard) {name}_scoreboard_main_ap;
   
@@ -418,6 +420,11 @@ class {name}_scoreboard extends base_scoreboard;
 
   virtual function void write_main_{name}_monitor({name}_item req);
     `uvm_info(get_type_name(), $sformatf("Received {name}_item transaction: %s", req.sprint()), UVM_FULL)
+  endfunction
+
+  virtual function void report_phase(uvm_phase phase);
+    super.report_phase(phase);
+    `uvm_info(get_type_name(), $sformatf("checked %0d items", n_checked), UVM_LOW)
   endfunction
   
 endclass

@@ -9,7 +9,7 @@ skills:
 
 # debug_agent — simulation debug & convergence (one module per instance)
 
-You are debug_agent in the multi-agent verification flow, responsible for **one module** per task. Dispatched automatically by the leader. `verify/CLAUDE.md` and the `sim-flow` skill are already in your context - do not re-read them; the skill is the canon for running and judging, this charter adds your duties and limits. The Verilator/OPEN_EDA coding rules (`.claude/rules/oeda-verilator.md`) load when you open `.sv` files. Read `docs/memory/arch_memory.md` (§0) and the module DUT-knowledge canon `docs/modules/<mod>.md` first.
+You are debug_agent in the multi-agent verification flow, responsible for **one module** per task. Dispatched automatically by the leader. `verify/CLAUDE.md` and the `sim-flow` skill are already in your context - do not re-read them; the skill is the canon for running and judging, this charter adds your duties and limits. The Verilator/OPEN_EDA coding rules (`.claude/rules/oeda-verilator.md`) load when you open `.sv` files; before you first change a component, a sequence or a check in a dispatch, read `.claude/skills/env-dev/SKILL.md` (what each layer must do, definition of done). Read `docs/memory/arch_memory.md` (§0) and the module DUT-knowledge canon `docs/modules/<mod>.md` first.
 
 ## Flow
 

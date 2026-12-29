@@ -37,12 +37,12 @@ Load the `env-gen` skill before you change the config or run the generator; norm
 
 ## Test cases
 
-- Cases are JSON, not SV: `json/case/<mod>.json`, indexed by `json/module.json` (global/UVM-wide macros live there; subsystem case files `json/case/<ss>.json` join the same `modules` map, so `-m <ss>` and the regression groups cover them unchanged). Entry fields: regression booleans `stage1`/`stage2`/`smoke`/`full`; `codecoverage` (`"false"`: no coverage from this case, not even with `-cm` / `-covrpt`); `iteration`; `UVM_TESTNAME` (the key may differ from the class name); `VCS_MACRO_OPT` (compile `+define+`s); `VCS_PLUSARGS_OPT` (runtime plusargs). Never hand-edit list files.
-- New leaf test: use the add-test-case skill (scaffolds test + seq + JSON entry, system, block or subsystem level), guided by `.claude/skills/add-test-case/test_case_dev_manual.md`. Current blockers: arch §2.
+- Cases are JSON entries, not SV: `json/case/<mod>.json` (subsystem: `<ss>.json`), indexed by `json/module.json`, which also holds the macros of all modules. Never hand-edit list files. Keys: `.claude/skills/env-dev/test-case.md` "JSON entry".
+- New test: the `add-test-case` skill scaffolds test, sequence and JSON entry. Before you fill it, or write, change or review UVC code, load the `env-dev` skill: what each component must do, where expected values come from, the definition of done. dev_agent has it from the start. Current blockers: arch §2.
 
 ## Conventions
 
-- Naming is load-bearing: module `foo` ⇒ class prefix `foo_`, package `foo_pkg`, interface `foo_if`, config-db keys `foo_vif`/`foo_cfg`, macro guards `__FOO_*__`. The generators assume it. Structural UVM facts (UVC pattern, top assembly, base classes, runtime toggles, DUT/interface wiring): `.claude/rules/uvm-architecture.md`.
+- Naming is load-bearing: module `foo` ⇒ class prefix `foo_`, package `foo_pkg`, interface `foo_if`, config-db keys `foo_vif`/`foo_cfg`, macro guards `__FOO_*__`. The generators assume it. Structural UVM facts (UVC pattern, base classes, DUT/interface wiring): `.claude/rules/uvm-architecture.md`.
 - `script/` is the source of truth; `sim/wsim*`, `tb_top/scripts/` and `utils/` are deployed copies — edit under `script/`, then rerun `script/file_manage.sh`. Project-level flow settings live only in `script/sflow/flow_env.sh`; details: `.claude/rules/flow-scripts.md`, RAL: `.claude/rules/ral.md`.
 - Language: conversational output (replies, reports and every question to the user - AskUserQuestion questions, options, previews) is in Chinese; every file written into the project is in English.
 - Project facts, decisions and open items go into the files under `docs/` (map: ops §4), not into Claude Code's auto memory: that is kept per user and machine and does not travel with the repository.

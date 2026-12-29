@@ -17,10 +17,10 @@ paths:
 
 # Maintenance rules (R1-R9)
 
-Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a framework file is opened: `CLAUDE.md`, `.claude/`, `docs/ops/`, the framework log or the tools under `script/` (not the environment config). Project records (`docs/memory/arch_memory.md`, `docs/modules/`, `docs/features/`, the agent logs), case JSON and the test-case manual do not load them - every dev/debug dispatch reads those; read this file yourself before an R2 change there.
+Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a framework file is opened: `CLAUDE.md`, `.claude/`, `docs/ops/`, the framework log or the tools under `script/` (not the environment config). Project records (`docs/memory/arch_memory.md`, `docs/modules/`, `docs/features/`, the agent logs), case JSON and the reference files of the skills do not load them - every dev/debug dispatch reads those; read this file yourself before an R2 change there.
 
 ### R1. Instruction files stay module-agnostic
-- **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the add-test-case skill and its manual) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.
+- **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the skills) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.
 - **Why:** a hard-coded module list goes stale on any rename (the script then rejects the module), and a bootstrapped chip would inherit the previous chip's module names in every instruction file.
 - **Check:** `python3 .claude/skills/add-test-case/add_test_case.py --module <new> ...` is accepted right after `--guvc`; `grep` for the module names over the instruction files finds nothing.
 
@@ -32,7 +32,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 - **Check:** re-verify arch §2 whenever RAL, adapters, block-level flow, subsystem level or the generated case JSON change.
 
 ### R3. Prefer the skill over hand-writing leaf test cases
-- New leaf tests/seqs/JSON entries are scaffolded with the add-test-case skill, then the `body()` TODO is filled in - canon CLAUDE.md "Test cases"; usage, naming (`--function <fp>_block` style) and `--macro-opt` behaviour live in the skill and its manual; per-module naming conventions in `docs/modules/<mod>.md`. dev_agent enforces this (charter).
+- New leaf tests/seqs/JSON entries are scaffolded with the add-test-case skill, then the `body()` TODO is filled in - canon CLAUDE.md "Test cases"; usage, naming (`--function <fp>_block` style) and `--macro-opt` behaviour live in the skill, the classes and JSON keys in `.claude/skills/env-dev/test-case.md`; per-module naming conventions in `docs/modules/<mod>.md`. dev_agent enforces this (charter).
 
 ### R4. Edit `script/`, then deploy
 - Canon: CLAUDE.md Conventions + `.claude/rules/flow-scripts.md`. `script/` is the source of truth; the deployed copies (`sim/wsim*`, `tb_top/scripts/`, `utils/`) are refreshed only by rerunning `script/file_manage.sh`.

@@ -52,4 +52,5 @@ What an oEDA result cannot show; each item must have run on VCS before a sign-of
 - SVA and its covers: the oEDA side has the procedural checks instead (`.claude/rules/oeda-verilator.md` "Property checks are dual-tracked");
 - complex constraints: only simple ones are solved;
 - gate / post-layout level and DPO: `wsim` only;
-- X propagation: Verilator is two-state.
+- X propagation: Verilator is two-state;
+- register backdoor and `uvm_hdl_*` calls: the build passes `+define+UVM_NO_DPI` (UVM's HDL access has vendor backends only), so such a call ends the run with a `UVM_FATAL` "uvm_hdl DPI routines are compiled off". The project's own `dpi_func.c` works.

@@ -2150,7 +2150,6 @@ def _doc_map_globs(ops_text):
 SECTION_DOCS = (
     (r"(?:\bops|multi_agent_ops(?:\.md)?`?)", "docs/ops/multi_agent_ops.md"),
     (r"(?:\barch|arch_memory(?:\.md)?`?)", "docs/memory/arch_memory.md"),
-    (r"test_case_dev_manual(?:\.md)?`?", ".claude/skills/add-test-case/test_case_dev_manual.md"),
 )
 
 

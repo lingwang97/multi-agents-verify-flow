@@ -317,13 +317,13 @@ endclass : %(seq_class)s
     print("Added %s (seq) to %s" % (seq_class, seq_file))
     print("Added JSON case '%s' to %s" % (test_class, json_file))
     print("")
-    print("Next steps (see .claude/skills/add-test-case/test_case_dev_manual.md):")
+    print("Next steps (see .claude/skills/env-dev/SKILL.md):")
     print("  1. Fill in %s::body() with real stimulus." % seq_class)
     print("  2. Wire real protocol signals/checks if this test needs them "
           "(interface/driver/monitor/scoreboard).")
     print("  3. Review VCS_MACRO_OPT/VCS_PLUSARGS_OPT in the new JSON entry.")
-    print("  4. Run (from sim/): ./wsim_oeda -c %s   (local oEDA), then ./wsim -c %s on VCS"
-          % (test_class, test_class))
+    print("  4. Agents: hand the case over to debug_agent, which runs every simulation. "
+          "By hand, from sim/: ./wsim_oeda -c %s" % test_class)
 
 
 if __name__ == "__main__":
