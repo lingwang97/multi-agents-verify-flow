@@ -242,7 +242,7 @@ def _check_write(path, data, tool):
               "Per ops section 1 this needs a user-approved change plan - allow only if you approved it." % (agent, rel), data)
     elif tool == "write" and fnmatch.fnmatch(rel, REF_MODEL_GLOB) and not os.path.exists(ap):
         _gate("[path_guard] %s wants to create the reference model %s. "
-              "Per the dev_agent charter this needs a user-approved development plan." % (agent, rel), data)
+              "Per the env-dev skill (Reference model) this needs a user-approved development plan." % (agent, rel), data)
 
 
 def _rtl_context():

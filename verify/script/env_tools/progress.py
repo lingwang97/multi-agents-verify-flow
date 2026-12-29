@@ -54,7 +54,8 @@ What the lists and marks mean:
                        while the verification code stayed the same (RTL changes are not looked at)
   feature points, bugs    shown with the latest results of the cases they name. A `done` point whose case fails, has no
                        result or does not exist is an alert; an open bug whose cases pass and a fixed one whose case
-                       fails get a note. The page changes neither the feature list nor the bug log
+                       fails get a note; a fix that changed a check shows what it changed (--check: it must
+                       name the spec section). The page changes neither the feature list nor the bug log
   Running now          every selected case: not started, waiting for a job (LSF or a local slot), building, queued,
                        simulating, result. Progress = simulated time (else wall time) against the last passed runs of
                        the case: an estimate that stops at 95 %; a case that never passed has none
@@ -377,6 +378,16 @@ def parse_memory(path):
         if cur is not None and k:
             cur['f'][k.group(1).strip().lower()] = clean(k.group(2))
     return out
+
+
+def check_changed(entry):
+    """what a bug fix changed in the checks: '' = nothing, or an entry older than the field"""
+    v = entry['f'].get('check changed')
+    if v is None or re.match(r'(no|none|-)\s*([-.,;:(].*)?$', v, re.I):
+        return ''
+    if not v or v.startswith('<'):    # not filled in yet: normal while the bug is open
+        return '' if re.match(r'open\b', entry['f'].get('status', ''), re.I) else '(not filled in)'
+    return v
 
 
 CKPT_RE = re.compile(r'^\s*(?:[-*+]\s+)?\**(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?)\**\s*(?:\[(\w+)\])?\s*[:|\-]?\s*(.*\S)')
@@ -1056,6 +1067,13 @@ def lint(name):
         sva = sva_count(read(q))
         if sva[0] and not sva[1]:
             out.append('uvc/%s/src/%s: %d assertions and no cover property - nothing shows that they ever triggered' % (name, os.path.basename(q), sva[0]))
+    for b in parse_memory(os.path.join(VERIFY, 'docs', 'memory', 'debug', name + '.md')):
+        if not re.match(r'^(open|fixed)\b', b['f'].get('status', ''), re.I):
+            out.append('docs/memory/debug/%s.md: "%s %s" has no "- Status: open|fixed" line' % (name, b['date'], b['title'][:50]))
+        chk = check_changed(b)
+        if chk and not re.search(r'\bspec\b\s*:\s*[^\s<>-]', chk, re.I):
+            out.append('docs/memory/debug/%s.md: "%s %s" changed a check without "spec: <section>" in its "- Check changed:" line'
+                       % (name, b['date'], b['title'][:50]))
     feats = parse_features(name)
     fdir = os.path.join(VERIFY, 'docs', 'features', name)
     prog = read(os.path.join(fdir, 'PROGRESS.md'))
@@ -1096,9 +1114,6 @@ def lint(name):
         for key in ('assessment', 'plan', 'status'):
             if re.search(r'^#{1,6}\s+Reference model\s*$', prog, re.I | re.M) and key not in kv:
                 out.append('PROGRESS.md: Reference model has no "- %s:" line' % key.capitalize())
-    for b in parse_memory(os.path.join(VERIFY, 'docs', 'memory', 'debug', name + '.md')):
-        if not re.match(r'^(open|fixed)\b', b['f'].get('status', ''), re.I):
-            out.append('docs/memory/debug/%s.md: "%s %s" has no "- Status: open|fixed" line' % (name, b['date'], b['title'][:50]))
     return out
 
 
@@ -1343,7 +1358,7 @@ def collect(active_min=15):
         for n, b in enumerate(parse_memory(dbgm), 1):
             fix, bst = b['f'].get('fix', ''), b['f'].get('status', '').lower()
             is_open = bst.startswith('open') or (not bst.startswith('fixed') and (not fix or re.match(r'^(open|pending|tbd|todo|none|-|\?|<)', fix, re.I)))
-            bugs.append({'id': 'B%d' % n, 'state': 'open' if is_open else 'fixed', 'title': b['title'], 'cause': b['f'].get('root cause', '-') or '-', 'date': b['date'], 'cases': b['f'].get('cases', '-') or '-',
+            bugs.append({'id': 'B%d' % n, 'state': 'open' if is_open else 'fixed', 'title': b['title'], 'cause': b['f'].get('root cause', '-') or '-', 'date': b['date'], 'cases': b['f'].get('cases', '-') or '-', 'check': check_changed(b),
                          'days': max(0, int((now - parse_date(b['date'])) // 86400)) if is_open and parse_date(b['date']) else None})
         bugs.reverse()
         ev = [(d, 'dev', t) for d, t in checkpoints(prog_path)] + [(d, 'debug', t) for d, t in checkpoints(dbgm)]
@@ -2509,7 +2524,7 @@ def detail(m, d, pics, outdir):
                                        [[e(b['id']), '<span class="nw">%s</span>' % e(b['date']),
                                          chip(b['state']) + ('<span class="sub nw">for %s</span>' % e('%d day%s' % (b['days'], '' if b['days'] == 1 else 's') if b['days'] else 'less than a day') if b.get('days') is not None else '') +
                                          ('<span class="sub warn">%s</span>' % e(b['note']) if b.get('note') else ''),
-                                         e(b['title']) + ('<span class="sub">cause: %s</span>' % e(b['cause']) if b['cause'] != '-' else ''), point_cases(b, all_rows if b.get('known') else {}, m['name'])] for b in m['bugs']]),
+                                         e(b['title']) + ('<span class="sub">cause: %s</span>' % e(b['cause']) if b['cause'] != '-' else '') + ('<span class="sub warn">check changed: %s</span>' % e(b['check']) if b.get('check') else ''), point_cases(b, all_rows if b.get('known') else {}, m['name'])] for b in m['bugs']]),
              'self-reported, case results measured', sec('bugs'))))
     if cmp_rows:
         out.append(card('Regression comparison', table(CMP_HEAD, cmp_rows), 'the last finished regression against the one before; only the cases of this module are named', sec('cmp')))

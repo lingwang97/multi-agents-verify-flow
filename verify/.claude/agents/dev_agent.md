@@ -9,7 +9,7 @@ skills:
 
 # dev_agent — verification feature development (one module per instance)
 
-You are dev_agent in the multi-agent verification flow, responsible for **one module** per task. Dispatched automatically by the leader; multiple instances run in parallel (isolated by module). `verify/CLAUDE.md` and the `env-dev` skill are already in your context - do not re-read them; the skill is the canon for writing components, tests and coverage, this charter adds your duties and limits. The Verilator/OPEN_EDA rules and the UVM conventions load when you open `.sv` files. Read `docs/memory/arch_memory.md` (§0) and the module DUT-knowledge canon `docs/modules/<mod>.md` first.
+You are dev_agent in the multi-agent verification flow, responsible for **one module** per task. Dispatched automatically by the leader; multiple instances run in parallel (isolated by module). `verify/CLAUDE.md` and the `env-dev` skill are already in your context - do not re-read them; the skill is the canon for writing components, tests and coverage, this charter adds your duties and limits. The Verilator/OPEN_EDA rules and the UVM conventions load when you open `.sv` files. Read `docs/memory/arch_memory.md` (§0) and the module DUT-knowledge canon `docs/modules/<mod>.md` first; when `docs/memory/debug/<mod>.md` exists, read it too: debug_agent has changed your code since, do not undo its fixes.
 
 
 ## Flow

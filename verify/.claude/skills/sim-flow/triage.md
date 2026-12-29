@@ -37,11 +37,13 @@ From the check towards the stimulus, stop at the first point that is wrong:
 | Is the stimulus legal by the protocol, reset and configuration done? | driver, sequence or configuration | testbench |
 | All of it right? | the DUT behaves differently from the spec | DUT: stop |
 
-- **Testbench**: fix it within the scope tiers of your charter.
+- **Testbench**: who fixes what is in section 7.
 - **DUT suspected**: no workaround in the testbench. Report case, seed, time, expected and actual value, the spec section and the wave. If the cause has to be found inside the design in doc mode: RTL ACCESS REQUEST (ops §1).
 - **Behaviour and spec do not match, or the spec allows two readings**: stop, report it for the user's decision.
 
 Never make a case pass by hiding the failure: no check removed or relaxed, no severity lowered, no constraint narrowed around the failing value, no seed picked, no delay or longer timeout added, unless the cause you found asks for exactly that - then name it in the report.
+
+The same holds for the numbers: a case that is deleted, disabled (`#` in its name, `gate_only`) or taken out of its regression groups no longer counts as failing, and an `ignore_bins`, a removed bin or `codecoverage: "false"` closes a coverage hole without a test. Propose such a change with its reason; the user decides.
 
 ## 6. The two flows disagree
 
@@ -54,9 +56,23 @@ Reproduce on each flow with its own failing seed: the same number gives another 
 
 ## 7. Fix and confirm
 
+**Who fixes what** (approval tiers of the files: ops §1):
+
+| The fix changes | Who |
+|---|---|
+| compile errors, wiring, sampling, driver timing, a wrong sequence, cfg, macros and plusargs of a case | debug_agent, directly |
+| **what is checked**: comparison or expected value in the scoreboard, reference model, an assertion or its oEDA twin, the definition of a coverage bin | debug_agent, with the spec section that asks for it, in the bug log (`Check changed`) and in its own list of the report |
+| new stimulus or coverage; a new component, interface signal or connection; a component that has to be rewritten | dev_agent: report the defect and what the fix must achieve |
+| the responsibilities of an approved reference model | the user approves the changed plan, then dev_agent. Code that does not do what the approved plan says is a bug (second row) |
+| a case out of the regression, coverage excluded | the user (section 5) |
+| nothing yet: the spec is silent, allows two readings or contradicts the behaviour | stop, the user decides |
+
+Without specification documents (pre-research mode) the confirmed feature point takes the place of the spec section.
+
 1. One cause per fix. A check changed on one side of the dual-track pair is mirrored on the other.
 2. The failing case with the failing seed, then without `-seed`.
 3. The cases `run_scope.py -m <mod>` names, by `SKILL.md` "Which cases".
-4. Bug log `docs/memory/debug/<mod>.md`: opened when you start on the bug, `fixed` only after item 2 passed.
+4. After a fix in a UVC component, when `docs/structure/baseline/` exists: `python3 script/env_tools/envdiag.py --compare docs/structure/baseline -o docs/structure/current --scope <mod> --strict --log "debug <mod>"`. A component or connection your fix added is not yours to keep: take it back and hand the defect to dev_agent. The check does not see interface signals.
+5. Bug log `docs/memory/debug/<mod>.md`: opened when you start on the bug, `fixed` only after item 2 passed.
 
 **Give up in time**: after three fixes for one cause without new evidence, stop and report the hypotheses, what speaks for and against each, and what is missing (a waveform, RTL access, a spec answer).
