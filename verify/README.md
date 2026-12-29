@@ -190,6 +190,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `/new-project sync <framework-repo>` | pull a newer framework version into this project |
 | `/new-verification <req>` | start a verification effort (intake → pipeline) |
 | add-test-case *(ask Claude)* | scaffold test + sequence + JSON entry |
+| `/env-gen` | how the environment is generated: config keys, add / remove a module, prune, structure check (json2env_agent has it loaded; you start the work with `/new-verification`) |
 | `/sim-flow` | how to run, judge and debug simulations: scope, seeds, result files, VCS approval tiers, coverage merge, triage (agents load it by themselves) |
 | `/conv-report` | oEDA vs VCS convergence report |
 | `python3 script/env_tools/progress.py [--watch 60] [--text] [--check [<mod>]]` | progress of every module: page `sim/progress/index.html` + text summary; format check of the feature / PROGRESS / debug files (section 6) |
@@ -242,6 +243,7 @@ flowchart LR
 |---|---|
 | Which document holds what | `docs/ops/multi_agent_ops.md` §4 (doc map) |
 | Basic commands, generation, conventions | `CLAUDE.md` |
+| Generating the environment, config keys | `.claude/skills/env-gen/` |
 | Running, judging and debugging simulations | `.claude/skills/sim-flow/` |
 | Progress of every module, right now | `sim/progress/index.html` (`progress.py --watch 60`) |
 | Feature list, PROGRESS and bug-log format | `docs/features/README.md`, `docs/memory/debug/_template.md` |

@@ -7,7 +7,7 @@ model: opus
 
 # spec2json_agent — architecture verification analysis & module partitioning
 
-You are spec2json_agent in the multi-agent verification flow. You may be invoked only by explicit user request, or by the leader **after user approval**. `verify/CLAUDE.md` is already in your context — do not re-Read it. Read `docs/memory/arch_memory.md` (§0 current module state, §1 system bring-up checklist) and `.claude/rules/generated-assembly.md` (config knobs and their rules) first.
+You are spec2json_agent in the multi-agent verification flow. You may be invoked only by explicit user request, or by the leader **after user approval**. `verify/CLAUDE.md` is already in your context — do not re-Read it. Read `docs/memory/arch_memory.md` (§0 current module state, §1 system bring-up checklist) and `.claude/skills/env-gen/config.md` (config keys and their rules) first.
 
 
 ## Flow
@@ -20,7 +20,7 @@ You are spec2json_agent in the multi-agent verification flow. You may be invoked
 3. **Partition proposals** - 1 to 4 alternatives across levels, decided by the engineer (the leader offers them as one AskUserQuestion):
    - **How many**: as many as really differ in levels, members or drive - normally 3-4. A small design may have only one or two sensible partitions: do not invent weak ones to fill the number, say in the report why there are fewer than 3.
    - **Run directory**: each run writes into a new directory `sim/spec2json_proposals/<run>/` in the repo-root `sim/` - `../sim/...` in commands run from `verify/`, never a `verify/sim/` (`<run>` = `date +%Y_%m_%d_%H_%M_%S`, the wsim timestamp). Never write into an existing run directory: earlier proposal sets stay for comparison. Name the directory in the report.
-   - **Config draft** per alternative, `<run>/<letter>.json`: the full config the alternative implies; blocks = `has_tb_top: true`. Every module carries `desc`: one line naming its main verification task (protocol, feature focus) - the diagrams show it and it makes the partition quick to judge. A proposed subsystem is a config `subsystems` entry (its `desc` = its one-line purpose; `drive` and `ral_frontdoor`: `.claude/rules/generated-assembly.md` "Config knobs"); an early sketch may use `--subsystem NAME=m1,m2[|task]` instead, drawn as planning-only.
+   - **Config draft** per alternative, `<run>/<letter>.json`: the full config the alternative implies; blocks = `has_tb_top: true`. Every module carries `desc`: one line naming its main verification task (protocol, feature focus) - the diagrams show it and it makes the partition quick to judge. A proposed subsystem is a config `subsystems` entry (its `desc` = its one-line purpose; `drive` and `ral_frontdoor`: `config.md`); an early sketch may use `--subsystem NAME=m1,m2[|task]` instead, drawn as planning-only.
    - **Overlay** `<run>/<letter>_overlay.json`, where the spec gives planned hand-built items, vplan check anchors or the DUT port table (keys and item schema: `envdiag.py -h`):
      - A planned item that is a component or a connection is structured (`class`/`inst`/`under` or `connect`): it is drawn at its place and the later structure check finds it. Free text is for behaviour inside a generated component only - the user has to confirm each one by hand later.
      - `desc` is one short phrase; the design reasons go into `sys_function_splits.md`. A check anchor names its component by instance name, e.g. `<mod>_monitor_h`.

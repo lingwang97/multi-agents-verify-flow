@@ -8,12 +8,16 @@ paths:
   - ".claude/skills/new-project/**"
   - "docs/ops/**"
   - "docs/memory/fw_env_memory.md"
-  - "script/**"
+  - "script/env_tools/**"
+  - "script/new_project/**"
+  - "script/sflow/**"
+  - "script/utils/**"
+  - "script/file_manage.sh"
 ---
 
 # Maintenance rules (R1-R9)
 
-Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a framework file is opened: `CLAUDE.md`, `.claude/`, `docs/ops/`, the framework log or `script/`. Project records (`docs/memory/arch_memory.md`, `docs/modules/`, `docs/features/`, the agent logs), case JSON and the test-case manual do not load them - every dev/debug dispatch reads those; read this file yourself before an R2 change there.
+Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a framework file is opened: `CLAUDE.md`, `.claude/`, `docs/ops/`, the framework log or the tools under `script/` (not the environment config). Project records (`docs/memory/arch_memory.md`, `docs/modules/`, `docs/features/`, the agent logs), case JSON and the test-case manual do not load them - every dev/debug dispatch reads those; read this file yourself before an R2 change there.
 
 ### R1. Instruction files stay module-agnostic
 - **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the add-test-case skill and its manual) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.
@@ -24,6 +28,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 - **Rule:** in the same change, update the module table in arch_memory §0, the open-gap list in §2 and `docs/modules/<mod>.md` (create it for a new module when DUT facts exist; remove it with the module). A subsystem add/remove changes the module table's level column the same way (the subsystem's name and members), and `--prune` must be run when one is removed.
 - **Why:** these hold the per-module state every agent reads first; stale rows mislead tooling and people.
 - **Automatic reminder:** the `arch_memory_check.sh` hook (triggers and state: ops §6) injects a once-per-state reminder when the module-defining files change: the main session edits after the user confirms, json2env_agent / spec2json_agent sync within their approved dispatch.
+- **Procedure:** `env-gen` skill "Add or remove a module or subsystem".
 - **Check:** re-verify arch §2 whenever RAL, adapters, block-level flow, subsystem level or the generated case JSON change.
 
 ### R3. Prefer the skill over hand-writing leaf test cases
@@ -33,7 +38,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 - Canon: CLAUDE.md Conventions + `.claude/rules/flow-scripts.md`. `script/` is the source of truth; the deployed copies (`sim/wsim*`, `tb_top/scripts/`, `utils/`) are refreshed only by rerunning `script/file_manage.sh`.
 
 ### R5. Regeneration is safe only through the template-pure assembly rule
-- **Rule:** canon is `.claude/rules/generated-assembly.md` (module-private files skip-if-exists; assembly files are template-pure and rewritten on every regen — never hand-edit, lift changes into `gen_uvm_env.py` templates); `verify/CLAUDE.md` keeps a summary.
+- **Rule:** assembly files are rewritten on every run and hold template text only; a change goes into the template in `gen_uvm_env.py`. Canon: `.claude/rules/generated-assembly.md` (file classes, templates) and the `env-gen` skill (running the generator, config keys); `verify/CLAUDE.md` keeps a summary. A file that people are meant to fill is written with `write_new`, never rewritten.
 - **History (framework lifts):** the **framework repo's** `fw_env_memory.md` and its git log (R6) - a project's `fw_env_memory.md` starts at its bootstrap and holds none of it.
 
 ### R6. Documentation governance: canonical homes, summary+link, citation sweeps

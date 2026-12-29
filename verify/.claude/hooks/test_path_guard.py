@@ -86,6 +86,11 @@ def main():
     run("sub: system top tb_top_<project>.f", "ask", "Edit", W(os.path.join(V, "tb_top", "filelist", "tb_top_%s.f" % _project())), True, "default")
     run("sub: env/top_scoreboard.sv", "ask", "Edit", W(os.path.join(V, "env", "top_scoreboard.sv")), True, "default")
     run("sub: env/top_coverage.sv mode=auto", "deny", "Edit", W(os.path.join(V, "env", "top_coverage.sv")), True, "auto")
+    run("sub: seq/sys_init_seq.sv", "ask", "Edit", W(os.path.join(V, "seq", "sys_init_seq.sv")), True, "default")
+    run("sub: seq/exit_chk_seq.sv mode=auto", "deny", "Edit", W(os.path.join(V, "seq", "exit_chk_seq.sv")), True, "auto")
+    for rel in (("tb_top", "macro", "rtl_define.f"), ("tb_top", "config", "xprop.cfg"), ("intf", "top_if_conn.sv")):
+        run("sub: %s mode=auto" % "/".join(rel), "allow", "Edit", W(os.path.join(V, *rel)), True, "auto")
+    run("sub: seq/<mod>_seq.sv mode=auto", "allow", "Edit", W(os.path.join(V, "seq", "mod_a_seq.sv")), True, "auto")
     run("sub: source list rtl_file_lst.f mode=auto", "deny", "Edit", W(os.path.join(V, "tb_top", "filelist", "rtl_file_lst.f")), True, "auto")
     run("sub: arch_memory mode=auto", "allow", "Edit", W(os.path.join(V, "docs", "memory", "arch_memory.md")), True, "auto")
     run("sub: docs/ops runbook", "ask", "Edit", W(os.path.join(V, "docs", "ops", "multi_agent_ops.md")), True, "default")

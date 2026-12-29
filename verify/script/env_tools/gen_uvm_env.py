@@ -3336,10 +3336,8 @@ def generate_base_sequence(config, output_dir):
     for naming in ["sys_init","exit_chk"]:
         content = mtemplate.format(name=naming)
         inlude_seq_lib.append(f"`include \"{naming}_seq.sv\"")
-        filepath = os.path.join(seq_dir, f'{naming}_seq.sv')
-        with open(filepath, 'w', encoding='utf-8') as f:
-            f.write(content)
-        print(f"Generated: {filepath}")
+        # user-maintained: the hand-written body must survive the next run
+        write_new(os.path.join(seq_dir, f'{naming}_seq.sv'), content)
 
 
 

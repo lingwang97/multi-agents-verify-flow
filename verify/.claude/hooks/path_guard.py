@@ -75,6 +75,8 @@ SOT_FILES_STATIC = {
     "env/top_if_pc.sv",          # system-level user skeletons (generated once): system-level
     "env/top_scoreboard.sv",     # changes need a plan + user approval like the system top
     "env/top_coverage.sv",
+    "seq/sys_init_seq.sv",
+    "seq/exit_chk_seq.sv",
     "test/base_test.sv",
     "seq/base_seq.sv",
     "tb_top/macro/tb_define.sv",

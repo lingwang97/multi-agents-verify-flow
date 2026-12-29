@@ -5,7 +5,7 @@ UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly g
 - Launch Claude Code from `verify/` (this directory). Hooks, settings, agents, skills and rules all live in `verify/.claude/`; the repo root has no Claude config.
 - Design database (RTL, IP, netlists, register table): repo-root relative (design root: `hdl`); a new project records its own with `/new-project`.
 - `verify/` is the single UVM tree in the repo. Module list/state, bring-up checklist, open gaps and the machine/tool record: `docs/memory/arch_memory.md` — read it before structural changes (new module, flow branch, skill/script edit); framework maintenance rules R1–R9 live in `.claude/rules/maintenance.md`.
-- Path-scoped rules in `.claude/rules/` load when you open matching files: `oeda-verilator.md` + `uvm-architecture.md` (`*.sv`), `generated-assembly.md` (template-pure assembly files), `filelists.md` (`*.f`), `flow-scripts.md` (`script/sflow`, deploy, `utils/`), `ral.md` (RAL / register table).
+- Path-scoped rules in `.claude/rules/` load when you open matching files: `oeda-verilator.md` + `uvm-architecture.md` (`*.sv`), `generated-assembly.md` (generated files), `filelists.md` (`*.f`), `flow-scripts.md` (`script/sflow`, deploy, `utils/`), `ral.md` (RAL / register table).
 
 ## Commands
 
@@ -25,14 +25,15 @@ python3 ../verify/script/env_tools/progress.py [--watch 60]   # progress of ever
 - The system-level flow (`tb_top_chip.sv` + `uvm.f`) is not runnable until the system bring-up instantiates the design's DUT in that top (arch §1); block and subsystem cases select their own top by a macro (`sim-flow`).
 - Per-module DUT facts, case macros and quirks: `docs/modules/<mod>.md`. Campaign reports: `docs/reports/`.
 
-## Regenerating the environment
+## Generated files
 
-- `script/uvm_env_config_template.json` is the source of truth for which modules and subsystems exist; `script/env_tools/gen_uvm_env.py --guvc` generates the tree from it.
-- What may be edited by hand:
-  - **Module-private files** (`uvc/<mod>/`, the `<mod>_*` and `<ss>_*` tests, sequences, case JSON, block / subsystem tops and filelists): generated once, never overwritten - hand extension is safe.
-  - **Assembly files** (`env/top_env.sv` and its packages, base test/sequence, `json/module.json`, `uvm.f`, `tb_top/component/`): rewritten on every run - never hand-edit them, change the template in the generator.
-  - **User-maintained skeletons** (the system top `tb_top/tb_top/tb_top_chip.sv`, `env/top_scoreboard.sv`, `env/top_coverage.sv`, the source lists): generated once, then filled by hand.
-- The full lists, the config knobs with their generator-enforced rules, the commands and what to do before and after a run: `.claude/rules/generated-assembly.md`. It loads by itself only when a file it covers is opened - read it before you change the config or run the generator.
+`script/env_tools/gen_uvm_env.py --guvc` generates most of the tree from `script/uvm_env_config_template.json`. Before you edit an existing file, know its class (full lists: `.claude/rules/generated-assembly.md`):
+
+- **Assembly files** (`env/top_env.sv` and its packages, base test/sequence, `json/module.json`, `uvm.f`, `tb_top/component/`): rewritten on every run - never hand-edit them, change the template in the generator.
+- **Module-private files** (everything named after a module or subsystem: `uvc/<mod>/`, tests, sequences, case JSON, block / subsystem tops and filelists): generated once, extend them by hand.
+- **User-maintained skeletons** (system top, system scoreboard and coverage, source lists): generated once, filled by hand; most need user approval (the list says which do not).
+
+Load the `env-gen` skill before you change the config or run the generator; normally json2env_agent does both, after user approval.
 
 ## Test cases
 
