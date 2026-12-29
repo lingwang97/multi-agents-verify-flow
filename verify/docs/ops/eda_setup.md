@@ -42,5 +42,4 @@ What this machine has against all of the below: `python3 script/new_project/new_
 ## Pitfalls
 
 - csh/tcsh login shells: `wsim_oeda` is a bash script; `setenv` values reach it, but plain `set` variables and the suite's `environment` do not. `shell-setup` writes `setenv`/path lines into `~/.cshrc` (csh/tcsh or an unknown shell), `export` + `source environment` into `~/.bashrc` (bash) or `~/.zshrc` (zsh does not read `~/.bashrc`); the login shell decides, and it asks for `--shell` when `$SHELL` is another one.
-- Builds live in `sim/oeda_build/<tag>_<sig>/` (three levels below the repo root, matching the `.f` path depth), shared by every case with the same filelist, defines and wave/coverage flags (`-wave`/`-nowave`, `-covrpt` give separate builds); delete the directory to force a rebuild.
-- Simulations run `-j 2` in parallel by default; raise `-j` on a machine with more cores and memory (each Verilator build already uses every core).
+- Shared builds, forcing a rebuild and `-j`: `sim-flow` skill, `oeda.md`.

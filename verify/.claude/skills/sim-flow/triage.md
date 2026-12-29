@@ -7,6 +7,7 @@ Work in this order. Each step needs only what the step before found; do not open
 | Status in `result.txt` | Meaning | Next |
 |---|---|---|
 | `license_error`, `sim_setup_error` | the host or the flow, not the test | stop, report (`vcs.md` "Execution"); no fix in the verification code |
+| oEDA: a build or run that fails for want of a library, compiler or constraint solver | the host, shown as `compile_error` or `FAIL` | compare with `oeda.md` "Environment, not the test" first; stop, report |
 | `compile_error` | first error of the compile log | the case's own edit, a missing file in the filelist (`.claude/rules/filelists.md`), a form the simulator rejects (`.claude/rules/oeda-verilator.md`), an unguarded property |
 | `compile_timeout`, `sim_timeout` | stopped by `-timeout` | license queue or slow host: the log has not started or still grows. Hang: simulated time stands still, or an objection is never dropped |
 | `FAIL` without a UVM report summary | the simulator ended early | the last lines of `sim.log`: fatal, null object, bad plusarg, crash |
@@ -22,7 +23,7 @@ The first `UVM_ERROR` / `UVM_FATAL` counts, later ones are usually its consequen
 
 ## 4. Reproduce
 
-- Rerun that one case with its seed and a waveform: the command is in `fail_rerun.txt` / `fail_wave.txt` (oEDA: `-c <case> -seed <n>` dumps FST; VCS: `-fsdb`).
+- Rerun that one case with its seed and a waveform: the command is in `fail_rerun.txt` / `fail_wave.txt` (oEDA: `-c <case> -seed <n>` dumps FST; VCS: `-fsdb`). Reading an FST without a viewer: `oeda.md` "Waveform on the command line".
 - It passes with the same seed: something changed since (`run_scope.py -m <mod>` names it), or the result depends on event order or an uninitialized value. Find out which; a failure that went away is not fixed.
 
 ## 5. Follow the wrong value back

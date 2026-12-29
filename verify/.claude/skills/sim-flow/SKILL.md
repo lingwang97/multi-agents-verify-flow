@@ -1,12 +1,13 @@
 ---
 name: sim-flow
-description: How to run and judge simulations in this verify environment - which flow (oEDA = Verilator, VCS), which cases after an edit, seeds, waiting for a run, pass criterion, result files, oEDA coverage; with vcs.md (approval tiers, concurrency, coverage merge, license errors) and triage.md (localizing a failure). Use before dispatching, proposing or starting simulation runs, and when a run failed or its result has to be judged.
+description: How to run and judge simulations in this verify environment - which flow (oEDA = Verilator, VCS), which cases after an edit, seeds, waiting for a run, pass criterion, result files; with oeda.md (environment faults, waveforms on the command line, coverage, limits of Verilator), vcs.md (approval tiers, concurrency, coverage merge, license errors) and triage.md (localizing a failure). Use before dispatching, proposing or starting simulation runs, and when a run failed or its result has to be judged.
 ---
 
 # Simulation flow
 
-Canonical home of running and judging simulations. debug_agent runs all of them, on both flows; other agents hand their cases over (ops §2 "Handover"). Read the other two files when their moment comes:
+Canonical home of running and judging simulations. debug_agent runs all of them, on both flows; other agents hand their cases over (ops §2 "Handover"). Read the other files when their moment comes:
 
+- `.claude/skills/sim-flow/oeda.md` - before oEDA coverage is collected, before the first waveform, when a build fails for a reason outside the test: environment faults, limits of the flow.
 - `.claude/skills/sim-flow/vcs.md` - before a VCS run is proposed or started: who may start what, how many at a time, coverage collection and merge, license errors.
 - `.claude/skills/sim-flow/triage.md` - when a run did not pass: from the status to the root cause.
 
@@ -15,7 +16,7 @@ Options are not listed here: `./wsim -h`, `./wsim_oeda -h`, `<tool>.py -h`. Mach
 ## Two flows
 
 - **oEDA** (`wsim_oeda`, Verilator, FST waves): develop and debug here first. **VCS** (`wsim`): confirms and converges.
-- Loop: a case on oEDA until it is stable -> the same case on VCS -> VCS regressions and coverage. A case that oEDA cannot run or judge goes to VCS directly; what oEDA cannot do: `.claude/rules/oeda-verilator.md` "Limits of the oEDA flow".
+- Loop: a case on oEDA until it is stable -> the same case on VCS -> VCS regressions and coverage. A case that oEDA cannot run or judge goes to VCS directly; what oEDA cannot do: `oeda.md` "Limits of the oEDA flow".
 - **An oEDA PASS is necessary but never sufficient: sign-off is VCS only, and the user's decision.**
 - The flows are compared by pass/fail and coverage (conv-report skill), never cycle by cycle: their random streams differ.
 
@@ -25,7 +26,7 @@ From the repo-root `sim/`, after `bash ../verify/script/file_manage.sh` when som
 
 ```bash
 ./wsim_oeda -c <case>                    # one case, waves on; several in one call: -c <case>,<case>,... (waves off)
-./wsim_oeda -m <mod> [-covrpt]           # module regression; groups: -smoke | -stage1 | -stage2 | -full
+./wsim_oeda -m <mod> [-covrpt]           # module regression, with coverage (read it with cov_gaps.py: oeda.md); groups: -smoke | -stage1 | -stage2 | -full
 ./wsim -c <case> [-fsdb]                 # VCS, the same selection options
 ```
 
@@ -75,10 +76,6 @@ One dir per invocation, `sim/uvm_scratch_oeda_<target>_<timestamp>/` or `sim/uvm
 - Statuses other than PASS: `FAIL`, `compile_error`, and on VCS `sim_timeout` / `compile_timeout` (stopped by `-timeout`), `license_error`, `sim_setup_error`. What to do with each: `triage.md`.
 - `pass rate is: 0%. no run: <reason>` with exit status 1: nothing was selected or started; the reason is a wrong name, group or option, not a test result.
 - The `pass rate is:` line counts the runs of that one invocation. The **passrate of a module** is counted by case: take it from `python3 script/env_tools/progress.py --text`, never from your own count (definition: ops §3).
-
-## oEDA coverage
-
-Line, branch and toggle coverage are the feedback of development, never a sign-off number: once per case batch `./wsim_oeda -m <mod> -covrpt`, then `python3 script/env_tools/cov_gaps.py -t <mod>` (from `verify/`). It lists zero-hit DUT points and stuck bits - a field that only ever held one value. A planned value that never occurred is an open gap in `docs/features/<mod>/PROGRESS.md` and the feature point stays `partial` (`docs/features/README.md`). The totals `-covrpt` prints mix testbench and DUT; use `cov_gaps.py`.
 
 ## Report
 

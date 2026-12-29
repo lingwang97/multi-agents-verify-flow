@@ -44,4 +44,4 @@ First collection of a module, or a new VCS version: recommend `all`, then run `p
 
 ## Convergence
 
-A case has converged when it passes on both flows: `python3 .claude/skills/conv-report/conv_report.py`. Before a sign-off, go through `.claude/rules/oeda-verilator.md` "Limits of the oEDA flow": what oEDA never checked must have run on VCS, and check the derived register width once the real register table is in use (`.claude/rules/ral.md`).
+A case has converged when it passes on both flows: `python3 .claude/skills/conv-report/conv_report.py`. Before a sign-off, go through `oeda.md` "Limits of the oEDA flow": what oEDA never checked must have run on VCS, and check the derived register width once the real register table is in use (`.claude/rules/ral.md`).

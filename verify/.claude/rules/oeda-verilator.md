@@ -18,17 +18,7 @@ Every SV source must compile on both flows: VCS (sign-off) and oEDA (Verilator, 
 - Keep constraints simple; tests that need complex constraints must pass on VCS.
 - Dequeue only with `pop_front()` / `pop_back()` (or `delete(i)`), never by re-assigning a slice of the queue to itself (`q = q[1:$];`, `q = q[0:$-1];`): Verilator does not handle the self-slice as a dequeue the way VCS does, and the slice copies the whole queue on every call. Check `size()` before popping.
 - Never start a comment with `verilator` (`// verilator ...` is parsed as a lint pragma → `%Error-BADVLTPRAGMA`).
-- Covergroups are fine to write: Verilator parses them.
-
-## Limits of the oEDA flow
-
-What an oEDA result cannot show; each item must have run on VCS before a sign-off:
-
-- functional coverage: covergroups (`*_coverage.sv`) are collected on VCS only (`WSIM_OEDA_COV=none` regenerates the RAL without covergroups for the oEDA build);
-- SVA and its covers: VCS only, dual-tracked as below;
-- complex constraints: only simple ones are solved;
-- gate / post-layout level and DPO: `wsim` only;
-- X propagation: Verilator is two-state.
+- Covergroups are fine to write: Verilator parses them, VCS collects them. All limits of an oEDA result: `sim-flow` skill, `oeda.md`.
 
 ## Property checks are dual-tracked
 
