@@ -14,7 +14,7 @@ VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a licen
 ```bash
 ./wsim -c <case>                         # run one test case; several: -c <case>,<case>,...
 ./wsim -c <case> -fsdb                   # + dump FSDB waveform (forces iteration=1)
-./wsim -c <case> -seed 12345             # fixed seed (default: random)
+./wsim -c <case> -seed <n>               # repeat a run with its seed (default: random)
 ./wsim -m <mod>                          # run all tests of module <mod>
 ./wsim -smoke | -stage1 | -stage2 | -full   # regression groups (from case JSON flags)
 ./wsim -l gate|post -corner typ|bst|wst  # gate/post-layout sim with SDF
@@ -37,12 +37,13 @@ Local fast-iteration flow, run natively on Linux: Verilator (>= 5.054; OSS CAD S
 # from the repo-root sim/
 bash ../verify/script/file_manage.sh     # deploys sim/wsim_oeda next to sim/wsim
 ./wsim_oeda -c <case>                    # build + run one case (FST dump on by default); several: -c <case>,<case>,... (waves off)
-./wsim_oeda -c <case> -seed 1            # fixed seed (iteration forced to 1, like wsim)
+./wsim_oeda -c <case> -seed <n>          # repeat a run with its seed, 1 or higher (iteration forced to 1, like wsim; default: random)
 ./wsim_oeda -m <mod>                     # all cases of a module (waves off; -wave to dump)
 ./wsim_oeda -smoke | -stage1 | -stage2 | -full   # regression groups (same selection as wsim)
 ./wsim_oeda -m <mod> -j 4                # parallel simulations (default 2; builds run one at a time)
 ./wsim_oeda ... -nowave | -covrpt        # no waves / + verilator_coverage report
 ./wsim_oeda ... -tag <t> | -nopostfix    # name added to the dir / no timestamp (fixed name; rerun starts clean)
+python3 ../verify/script/env_tools/run_scope.py -m <mod> [--vcs]   # after an edit: the affected cases and the command to run (ops §3)
 python3 ../verify/script/env_tools/cov_gaps.py -t <mod>   # holes of the newest -covrpt run: zero-hit DUT points, stuck bits
 python3 ../verify/script/env_tools/progress.py [--watch 60]   # progress of every module: text summary + sim/progress/index.html
 ```

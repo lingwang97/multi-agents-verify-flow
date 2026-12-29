@@ -152,10 +152,10 @@ When you add a real test, use only the macros/plusargs the case really needs, an
 From the repo-root `sim/` (full option lists: `CLAUDE.md` Commands and oEDA sections):
 
 ```bash
-./wsim_oeda -c <key> -seed 1 [-covrpt]    # local oEDA run (Verilator; no functional coverage)
+./wsim_oeda -c <key> [-covrpt]            # local oEDA run (Verilator; no functional coverage)
 ./wsim -c <key>                           # VCS run
 ./wsim -c <key> -fsdb                     # + waveform (forces iteration=1)
-./wsim -c <key> -seed 12345               # fixed seed for debugging a failure
+./wsim -c <key> -seed <n>                 # repeat a failure with its seed (both flows); otherwise no -seed
 ./wsim -m <mod>                           # all tests of a module
 ./wsim -smoke | -stage1 | -stage2 | -full # regression groups
 ```

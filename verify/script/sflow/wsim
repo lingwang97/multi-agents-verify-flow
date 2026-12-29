@@ -147,7 +147,7 @@ function usage()
     echo "    -l   |--level               :   Set level(rtl/gate/post_max/post_min)"
     echo "    -corner + corner_type       :   Set corner(typ/bst/wst)"
     echo "    -simv|--simv|simv           :   Execute the simv executable file with not compiling progress"
-    echo "    -seed| + seed_num           :   Set the random seed number, default is 1"
+    echo "    -seed| + seed_num           :   Repeat a run with its seed (fail_wave.txt, sim.log); forces iteration 1. Default: random"
     echo "    -cm                         :   Collect coverage (code, assertions, covergroups) of the cases with"
     echo "                                    codecoverage true in the case JSON; with -m / a regression group the"
     echo "                                    databases of the passing cases are merged with urg into cov_<design>/"
@@ -1075,6 +1075,14 @@ function parse_list()
 
     cov_configs "$outputfile"
     share_plan "$outputfile"
+
+    # what each case is built from, for run_scope.py (which cases an edit affects); a problem here never stops the run
+    rm -f ./scope.json
+    if [[ $OPTS_LEVEL != "gate" && $OPTS_LEVEL != "post" ]]; then
+        timeout 120 $WSIM_PYTHON $database_path/verify/script/env_tools/run_scope.py --snapshot "$sim_dir" "--plusargs=$OPTS_CMD_PLUSARGS" \
+            --cases "$(sed -n 's/^testname=\([^ ]*\).*/\1/p' "$outputfile" | paste -sd,)" ||
+            log 2 "WARNING: scope.json not written - run_scope.py will not know what these cases were built from"
+    fi
 
     #exit
 	log 3 "start to build uvm cases"

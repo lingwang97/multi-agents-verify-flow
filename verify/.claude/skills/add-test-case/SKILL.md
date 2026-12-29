@@ -57,7 +57,7 @@ The script refuses (clear error, no partial edits) if: the module is not in `jso
 The generated seq's `body()` is a `// TODO: real stimulus...` stub. Fill it in, then from the repo-root `sim/`:
 
 ```bash
-./wsim_oeda -c <mod>_<function>_test -seed 1     # local oEDA run
+./wsim_oeda -c <mod>_<function>_test             # local oEDA run
 ./wsim -c <mod>_<function>_test                  # VCS (sign-off flow)
 ```
 

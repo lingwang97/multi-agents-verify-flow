@@ -322,7 +322,7 @@ endclass : %(seq_class)s
     print("  2. Wire real protocol signals/checks if this test needs them "
           "(interface/driver/monitor/scoreboard).")
     print("  3. Review VCS_MACRO_OPT/VCS_PLUSARGS_OPT in the new JSON entry.")
-    print("  4. Run (from sim/): ./wsim_oeda -c %s -seed 1   (local oEDA), then ./wsim -c %s on VCS"
+    print("  4. Run (from sim/): ./wsim_oeda -c %s   (local oEDA), then ./wsim -c %s on VCS"
           % (test_class, test_class))
 
 

@@ -76,6 +76,7 @@ Sub-agents cannot ask the user mid-run, so file confirmation is tiered:
 - **Development-time coverage (oEDA)**: code + toggle coverage (`wsim_oeda -m <mod> -covrpt`) is the feedback loop of development, read per case batch with `python3 script/env_tools/cov_gaps.py -t <mod>` (zero-hit DUT points, stuck bits - a field that only ever held one value); it guides the next batch and is evidence for a feature's `done` (`docs/features/README.md`), never a sign-off number.
 - **Coverage ownership**: function coverage (covergroups, and the SVA in the ASSERT column of the urg report) runs and converges on VCS only (`-cm`; a case takes part when its `codecoverage` is `"true"`); property checks are dual-track — VCS runs the `<mod>_if_pc.sv` SVA (`` `ifndef OPEN_EDA `` guard), oEDA runs the logic-equivalent procedural checks in monitor/scoreboard (`` `ifdef OPEN_EDA `` guard, counted in the oEDA passrate); both sides are convergence-compared and any one-side change must be mirrored on the other.
 - **Scope before a run** (both flows, every agent and the leader): before starting more than one case, name what changed since the last result and run the smallest set that can show an effect. Never start a regression only because an edit was made.
+  - `python3 script/env_tools/run_scope.py -m <mod>` (`--vcs` for the VCS results) names them: it compares the classes, modules, macros and plusargs each case uses with those of its last result (`scope.json` in the invocation dir) and prints the command, and whether a module regression is needed because of the edit. Follow it. The table is the fallback where it cannot tell: run-time data files, a tool or flow change, results older than `scope.json`.
 
   | Changed since the last result | Run now | One module regression at the end of the round |
   |---|---|---|
@@ -85,6 +86,7 @@ Sub-agents cannot ask the user mid-run, so file confirmation is tiered:
   | driver, monitor, scoreboard, interface, config of a UVC | the failing cases and a few cases of different feature points | yes |
   | RTL, filelist, top, register table | the failing cases, then `-smoke` | yes |
 
+  - Seeds: runs take a new random seed each, in both flows. `-seed <n>` is only for repeating a run: a failure with its seed from `result.txt` / `fail_wave.txt` until it passes, then again without `-seed`. A result with a fixed seed is no evidence for the other values of a random stimulus.
   - Several cases go into one call: `-c <case>,<case>,...` (shared builds, one invocation dir). A failing case is rerun with its failing seed first; the set grows only after it passes.
   - VCS compiles every case by default. `wsim` prints how many compiles `-share_comp` would save: use it for a list or regression of cases with the same macros while developing. Sharing stays inside one invocation, so no compile is older than the run. A sign-off regression runs without it until the user has compared both ways on this project (same results, same coverage).
   - A round = the edits made for one goal (a batch of new cases, a group of bugs). It ends with at most one module regression, not one per edit.

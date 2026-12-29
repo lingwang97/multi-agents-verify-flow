@@ -83,7 +83,7 @@ cd <repo>/sim
 | Goal | oEDA (local, Verilator) | VCS (Linux host) |
 |---|---|---|
 | one case | `./wsim_oeda -c <case>` | `./wsim -c <case>` |
-| fixed seed | `./wsim_oeda -c <case> -seed 1` | `./wsim -c <case> -seed 1` |
+| repeat a failure with its seed (default: a new random seed per run) | `./wsim_oeda -c <case> -seed <n>` | `./wsim -c <case> -seed <n>` |
 | waveform | FST by default for `-c`, off for regressions (`-wave` / `-nowave`) | `-fsdb` |
 | coverage | `-covrpt` (line/toggle; merged for a regression); holes: `cov_gaps.py -t <mod>` (section 7) | `-cm` (code coverage, SVA and covergroups); a regression with `-cm` is merged by urg into `cov_<design>/` (`urgReport/`); when the cases of a design were compiled with different macros, `-cm_merge modules|split|all` decides how |
 | several cases | `-c <case>,<case>,...`; which cases a change needs: ops §3 "Scope before a run" | `-c <case>,<case>,...` |
@@ -192,6 +192,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `/conv-report` | oEDA vs VCS convergence report |
 | `python3 script/env_tools/progress.py [--watch 60] [--text] [--check [<mod>]]` | progress of every module: page `sim/progress/index.html` + text summary; format check of the feature / PROGRESS / debug files (section 6) |
 | `python3 script/env_tools/cov_gaps.py -t <mod>` | holes of the newest `-covrpt` run: zero-hit DUT points, stuck bits |
+| `python3 script/env_tools/run_scope.py -m <mod> [--vcs]` | after an edit: the cases whose classes, modules or options changed since their last result, why, and the command to run (ops §3 "Scope before a run"); `--uses <class|module|file>`: the cases that use it |
 | `python3 script/env_tools/cov_merge_check.py -d <wsim -cm run>` | compares the `urg` merge modes on the databases of a finished run and names the compile macros that change the merged design (ops §3) |
 | `/doctor prompt-audit [docs/]` | check instruction files / docs for stale or conflicting text |
 | `python3 script/new_project/new_project.py status` | which project values are set, deferred, pending |

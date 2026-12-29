@@ -34,7 +34,7 @@
 ## script/file_manage.sh. Run from the repo-root sim/ directory:
 ##
 ##   ./wsim_oeda -c <case>                # build + run one case (FST dump on)
-##   ./wsim_oeda -c <case> -seed 1        # fixed seed (iteration forced to 1, like wsim)
+##   ./wsim_oeda -c <case> -seed <n>      # repeat a run with its seed (iteration forced to 1, like wsim)
 ##   ./wsim_oeda -m <mod>                 # all cases of a module (no waves; -wave to dump)
 ##   ./wsim_oeda -smoke | -stage1 | -stage2 | -full   # regression groups
 ##   ./wsim_oeda -m <mod> -j 4            # 4 simulations in parallel (default 2)
@@ -82,7 +82,7 @@ function usage() {
     echo "    -smoke | -stage1 | -stage2 | -full"
     echo "                              : Run a regression group (case JSON flags)"
     echo "                                (priority like wsim: group > -m > -c)"
-    echo "    -seed + seed_num          : Fixed seed; forces iteration 1 (default: random seeds)"
+    echo "    -seed + seed_num          : Repeat a run with its seed (result.txt); forces iteration 1. Default: a new random seed per run"
     echo "    -j + N                    : Parallel simulations (default 2; builds run one at a time)"
     echo "    -wave | -nowave           : FST dump on/off (default: on for one case, off for -m/groups/lists)"
     echo "    -covrpt                   : verilator_coverage annotated report (per case; merged for -m/groups) of the"
@@ -139,7 +139,11 @@ else
     echo "missing -c <case>, -m <module> or a regression group"; usage; exit 1
 fi
 [[ "$OPTS_JOBS" =~ ^[1-9][0-9]*$ ]] || die "-j needs a positive integer, got '$OPTS_JOBS'"
-[ -z "$OPTS_SEED_VALUE" ] || [[ "$OPTS_SEED_VALUE" =~ ^[0-9]+$ ]] || die "-seed needs a number, got '$OPTS_SEED_VALUE'"
+# 0 means "pick one yourself" to Verilator: the seed in result.txt would not repeat the run
+if [ -n "$OPTS_SEED_VALUE" ]; then
+    [[ "$OPTS_SEED_VALUE" =~ ^[1-9][0-9]{0,9}$ ]] && (( OPTS_SEED_VALUE <= 2147483647 )) || die "-seed needs a number from 1 to 2147483647, got '$OPTS_SEED_VALUE'"
+    [ "$RUN_MODE" == "case" ] || echo "****$me****: every case runs once with seed $OPTS_SEED_VALUE - without -seed each run gets a new random seed"
+fi
 [ "$OPTS_TAG_GIVEN" == "0" ] || [[ "$OPTS_TAG" =~ ^[A-Za-z0-9._-]+$ ]] || die "-tag '$OPTS_TAG': expected a name of letters, digits, '.', '_' or '-'"
 if [ -z "$OPTS_DUMPWAVE" ]; then
     if [ "$RUN_MODE" == "case" ]; then OPTS_DUMPWAVE="TRUE"; else OPTS_DUMPWAVE="FALSE"; fi
@@ -527,6 +531,10 @@ mkdir -p "$INV_DIR" || die "cannot create invocation dir $INV_DIR"
         echo "$listed $iters"
     done
 } > "$INV_DIR/case_list.txt"
+# what each case is built from, for run_scope.py (which cases an edit affects); a problem here never stops the run
+timeout 120 python3 "$database_path/verify/script/env_tools/run_scope.py" --snapshot "$INV_DIR" "--plusargs=${CMD_PLUSARGS[*]}" \
+    --cases "$(printf '%s\n' "${CASE_LINES[@]}" | sed -n 's/^testname=\([^ ]*\).*/\1/p' | paste -sd,)" \
+    || echo "****$me****: WARNING: scope.json not written - run_scope.py will not know what these cases were built from"
 
 for line in "${CASE_LINES[@]}"; do
     parse_case_line "$line"
@@ -551,7 +559,7 @@ for line in "${CASE_LINES[@]}"; do
         CASE_BUILDS[$CASE_NAME]="$BUILD_DIR"
         for ((iter = 0; iter < iters; iter++)); do
             if [ -n "$OPTS_SEED_VALUE" ]; then seed=$OPTS_SEED_VALUE
-            else seed=$((RANDOM * 32768 + RANDOM)); fi
+            else seed=$((RANDOM * 32768 + RANDOM + 1)); fi      # never 0
             Q_CASE+=("$CASE_NAME"); Q_ITER+=("$iter"); Q_SEED+=("$seed")
             Q_DIR+=("$INV_DIR/sim_${CASE_NAME}_iter${iter}"); Q_SIMV+=("$BUILD_DIR/obj_dir/simv")
             Q_TEST+=("$WL_TESTNAME"); Q_ARGS+=("$WL_PLUSARGS")
