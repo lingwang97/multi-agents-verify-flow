@@ -86,6 +86,7 @@ Sub-agents cannot ask the user mid-run, so file confirmation is tiered:
   | RTL, filelist, top, register table | the failing cases, then `-smoke` | yes |
 
   - Several cases go into one call: `-c <case>,<case>,...` (shared builds, one invocation dir). A failing case is rerun with its failing seed first; the set grows only after it passes.
+  - VCS compiles every case by default. `wsim` prints how many compiles `-share_comp` would save: use it for a list or regression of cases with the same macros while developing. Sharing stays inside one invocation, so no compile is older than the run. A sign-off regression runs without it until the user has compared both ways on this project (same results, same coverage).
   - A round = the edits made for one goal (a batch of new cases, a group of bugs). It ends with at most one module regression, not one per edit.
   - Before a sign-off, a reported passrate or a reported coverage total, the module regression must be newer than the last change of UVC, test, sequence, JSON and RTL: a partial run can miss a side effect, and coverage totals exist for whole modules only. The progress page marks results older than the verification code; it does not look at the RTL.
   - The report names the scope and its reason ("scoreboard changed: 4 failing cases, then `-m <mod>`").

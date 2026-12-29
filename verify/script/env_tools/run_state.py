@@ -5,6 +5,7 @@ Used by progress.py ("Running now"). Reads only what the flows leave on disk:
 
   selected cases   case_list.txt (wsim_oeda) or <case|mod|group>.list (wsim), else the case JSON
   not started      no comp_<case>/ yet
+  (a VCS case with comp_<case>/shared_with uses the compile of another case, -share_comp: it has that build's state)
   submitted        VCS: comp_<case>/ or the run dir is there, its log is not (LSF queue, job slot)
   building         oEDA: comp_<case>/ without build_dir; VCS: compile.log without cstatus.log
   queued           built, the run dir is not there yet
@@ -255,13 +256,16 @@ def look(inv, plan, opts, case_of_dir, case_mod, now, times):
             row['log'] = log if os.path.isfile(log) else ''
             out.append(row)
             continue
+        owner = '' if oeda or os.path.isfile(os.path.join(comp, 'cstatus.log')) else read(os.path.join(comp, 'shared_with')).strip()
+        if owner:                                           # -share_comp: waits for the compile of another case
+            comp = os.path.join(d, owner)
         if not os.path.isdir(comp):
             build = 'notstarted'
         elif oeda:
             build = '' if os.path.isfile(os.path.join(comp, 'build_dir')) else 'building'
         else:
             build = '' if os.path.isfile(os.path.join(comp, 'cstatus.log')) else 'building' if os.path.isfile(os.path.join(comp, 'compile.log')) else 'submitted'
-        bkey = '%s|build|%s' % (flow, mod if oeda else case)
+        bkey = '%s|build|%s' % (flow, mod if oeda else owner[5:] or case)
         if build and not dirs:
             usual = times.usual(bkey)[0]
             if build != 'notstarted':

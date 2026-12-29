@@ -88,6 +88,7 @@ cd <repo>/sim
 | coverage | `-covrpt` (line/toggle; merged for a regression); holes: `cov_gaps.py -t <mod>` (section 7) | `-cm` (code coverage, SVA and covergroups); a regression with `-cm` is merged by urg into `cov_<design>/` (`urgReport/`); when the cases of a design were compiled with different macros, `-cm_merge modules|split|all` decides how |
 | several cases | `-c <case>,<case>,...`; which cases a change needs: ops §3 "Scope before a run" | `-c <case>,<case>,...` |
 | regression | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N` parallel runs, default 2) | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N`: local jobs at a time without LSF) |
+| fewer compiles | always: cases with the same options share a build | `-share_comp` (default off): the cases of one run with the same macros use one compile; when: ops §3 |
 | runtime plusarg | `./wsim_oeda -c <case> +NAME=value` | `./wsim -c <case> +NAME=value` (no `+` inside a value) |
 | guard a license wait | — | `-timeout <seconds>` |
 
