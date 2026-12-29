@@ -47,7 +47,7 @@ All rules below are enforced by the generator (`config_errors`; `config_view.py`
 
 1. Commit (or be ready to `git checkout --`) before regenerating.
 2. Run `--guvc`; for a module or subsystem that left the config then `--prune [--yes]`. Module/subsystem add/remove: json2env_agent charter; only the state docs change with it (`.claude/rules/maintenance.md` R1/R2).
-3. Check `git diff` + one smoke run (`./wsim_oeda -c <mod>_smoke_block_test` for a block-capable module, `-c <ss>_smoke_subsys_test` when the config carries subsystems) and, when a baseline exists, the structure check (ops §2 "Structure baseline"). `--guvc` also emits inert `<mod>_smoke_test`/`_seq` - a runnable starting point, not a real test.
+3. Check `git diff` + one smoke run, in the agent flow by debug_agent (`./wsim_oeda -c <mod>_smoke_block_test` for a block-capable module, `-c <ss>_smoke_subsys_test` when the config carries subsystems) and, when a baseline exists, the structure check (ops §2 "Structure baseline"). `--guvc` also emits inert `<mod>_smoke_test`/`_seq` - a runnable starting point, not a real test.
 
 ```bash
 # from verify/ (the tools live in script/env_tools/, the config in script/); all options: <tool> -h

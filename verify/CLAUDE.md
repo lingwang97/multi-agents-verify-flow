@@ -9,50 +9,20 @@ UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly g
 
 ## Commands
 
-VCS flow — the golden reference (Linux host with VCS/Verdi on PATH and a license - machine setup: `docs/ops/eda_setup.md`; LSF dispatch optional). Run from the repo-root `sim/` (sibling of `verify/`; `wsim` is deployed there by `file_manage.sh`):
+Two flows, both run from the repo-root `sim/` (sibling of `verify/`; machine setup: `docs/ops/eda_setup.md`):
 
 ```bash
-./wsim -c <case>                         # run one test case; several: -c <case>,<case>,...
-./wsim -c <case> -fsdb                   # + dump FSDB waveform (forces iteration=1)
-./wsim -c <case> -seed <n>               # repeat a run with its seed (default: random)
-./wsim -m <mod>                          # run all tests of module <mod>
-./wsim -smoke | -stage1 | -stage2 | -full   # regression groups (from case JSON flags)
-./wsim -l gate|post -corner typ|bst|wst  # gate/post-layout sim with SDF
-./wsim -m <mod> -cm                      # coverage (code, SVA, covergroups); -m / groups merge it with urg into cov_<design>/
-./wsim -m <mod> -cm -cm_merge modules|split|all|list   # cases of a design compiled with different macros: how to merge them (ops §3) | only list them
-./wsim -gui                              # launch Verdi GUI
-./wsim -m <mod> -j 4                     # local run (no LSF): at most 4 compile/sim jobs at a time (default WSIM_LOCAL_MAX_JOBS)
-./wsim -m <mod> -share_comp              # compile once for the cases with the same compile options (default off; when: ops §3)
-./wsim -h                                # full option list
-```
-
-- One directory per invocation: `sim/uvm_scratch_<case|mod|group>_<timestamp>_<mtm>_<corner>_<level>/` (`-tag <t>` adds `_<t>` after the timestamp; `-nopostfix` drops the timestamp, and `-nopostfix -tag <t>` gives the fixed name `uvm_scratch_<case|mod|group>_<t>`) with `comp_<case>/` (compile; `simv.vdb` with `-cm`; with `-share_comp` links to the compile named in its `shared_with`), one `sim.log` per run, `result.txt` (every run + pass rate), `fail_wave.txt` (rerun commands for failures) and, when a `-fsdb` dump failed, `wave_error.txt` (a warning, the result does not change). With `-cm`, a `-m`/group run also merges the coverage databases per compiled design (`<mod>` block level, `<ss>` subsystem, `top` system level) into `cov_<design>/` (`cov_<design>.cfg<N>/` with `-cm_merge split`; who chooses the mode: ops §3): `merged.vdb`, `urgReport/`, `merge_list.txt` - only cases whose runs all passed are merged, the excluded ones are listed; a urg problem is a warning and never changes the pass rate.
-- Pass = no `UVM_ERROR`/`UVM_FATAL` in `sim.log`; other `result.txt` statuses: `FAIL`, `compile_error`, `sim_timeout`/`compile_timeout` (stopped by `-timeout`), `license_error`, `sim_setup_error`. An invocation with nothing to run also closes `result.txt` (`pass rate is: 0%. no run: ...`) and exits 1. Runtime plusargs: `./wsim -c <case> +NAME=value ...` (also `wsim_oeda`; placed before the case JSON plusargs, so they win).
-
-## Open-source EDA flow (oEDA: `wsim_oeda`, Verilator)
-
-Local fast-iteration flow, run natively on Linux: Verilator (>= 5.054; OSS CAD Suite or a standalone install) + UVM-1.2 + FST waves + `verilator_coverage`. Machine setup: `docs/ops/eda_setup.md`.
-
-```bash
-# from the repo-root sim/
-bash ../verify/script/file_manage.sh     # deploys sim/wsim_oeda next to sim/wsim
-./wsim_oeda -c <case>                    # build + run one case (FST dump on by default); several: -c <case>,<case>,... (waves off)
-./wsim_oeda -c <case> -seed <n>          # repeat a run with its seed, 1 or higher (iteration forced to 1, like wsim; default: random)
-./wsim_oeda -m <mod>                     # all cases of a module (waves off; -wave to dump)
-./wsim_oeda -smoke | -stage1 | -stage2 | -full   # regression groups (same selection as wsim)
-./wsim_oeda -m <mod> -j 4                # parallel simulations (default 2; builds run one at a time)
-./wsim_oeda ... -nowave | -covrpt        # no waves / + verilator_coverage report
-./wsim_oeda ... -tag <t> | -nopostfix    # name added to the dir / no timestamp (fixed name; rerun starts clean)
-python3 ../verify/script/env_tools/run_scope.py -m <mod> [--vcs]   # after an edit: the affected cases and the command to run (ops §3)
-python3 ../verify/script/env_tools/cov_gaps.py -t <mod>   # holes of the newest -covrpt run: zero-hit DUT points, stuck bits
+bash ../verify/script/file_manage.sh     # deploy the flow scripts into sim/ after a change under script/
+./wsim_oeda -c <case>                    # oEDA: Verilator, local, FST waves - develop and debug here
+./wsim -c <case>                         # VCS (Verdi, LSF, DPO): the golden reference and sign-off flow
+./wsim_oeda -h ; ./wsim -h               # all options: -m <mod>, regression groups, coverage, seed, plusargs, ...
 python3 ../verify/script/env_tools/progress.py [--watch 60]   # progress of every module: text summary + sim/progress/index.html
 ```
 
-- Limits: covergroups are parsed but not collected (`*_coverage.sv` converges on VCS only); only simple constraints; no SVA (dual-track rule: `.claude/rules/oeda-verilator.md`); no gate/post level. VCS stays the sign-off flow (`.claude/rules/two-flow.md`).
-- Builds are shared: cases with the same filelist, defines and wave/coverage flags use one Verilator build in `sim/oeda_build/`, rebuilt automatically when a source changes (`WSIM_OEDA_COV=none` regenerates the RAL without covergroups). One invocation dir per run, like wsim: `sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/` (`-tag <t>` adds `_<t>`, `-nopostfix` drops the timestamp; a rerun of a fixed name starts clean) holding `comp_<case>/` (build link into `oeda_build/` + `build_dir` pointer), `sim_<case>_iterN/` (one dir per run), `result.txt` (every run, closed by the `pass rate is:` line - its presence marks a finished invocation, in both flows), `fail_rerun.txt` (rerun commands, groups), `case_list.txt` (the selected cases and their runs, written first), and with `-covrpt` `cov_report_<case>/` (+ merged `cov_<mod|group>/` for groups) - nothing is written outside the invocation dir, so concurrent invocations never collide. Exit status 0 only when every run passed.
-- Pass = simv exit 0 and no `UVM_ERROR`/`UVM_FATAL` in `sim_<case>_iterN/sim.log`. The `-covrpt` summary mixes TB+UVC+DUT; DUT-only numbers are in the annotated `cov_report_<case>/<dut>.v` (`%000000` = zero-hit, `~` = partial).
-- **Block-level flow**: a case whose `VCS_MACRO_OPT` carries `+<MOD>_BLOCK_TEST` makes both flows compile `tb_top/filelist/uvm_blk_<mod>.f` with top `tb_top/tb_top/tb_top_<mod>.sv` instead of `uvm.f` (supported modules: arch §0). Block tests also use their own register-init config. The system-level flow (`tb_top_chip.sv` + `uvm.f`) is not runnable until the system bring-up instantiates the design's DUT in that top (arch §1) - RTL in the design root alone is not enough.
-- **Subsystem-level flow**: a case whose `VCS_MACRO_OPT` carries `+<SS>_SUBSYS_TEST` makes both flows compile `tb_top/filelist/uvm_subsys_<ss>.f` with top `tb_top_<ss>.sv` the same way (config `subsystems` entries; structure: `.claude/rules/uvm-architecture.md` "Subsystem level"). It shares the block branches of the Makefile (tb-relative filelists, RTL source lists, `+vcs+initreg+random` register init). Like the system top, `tb_top_<ss>.sv` needs the DUT instance hand-wired before real cases run; the inert `<ss>_smoke_subsys_test` validates compile + UVM phases without it.
+- **Pass** = simulator exit 0 and no `UVM_ERROR`/`UVM_FATAL` in the `sim.log` of the run; the results of an invocation are in `sim/uvm_scratch[_oeda]_<target>_<timestamp>.../result.txt`.
+- **debug_agent runs every simulation, oEDA and VCS**; no other agent starts one, the main session only in a task the user assigned to it directly.
+- **Load the `sim-flow` skill** before you dispatch, propose or start runs, or judge or debug a result: which cases an edit needs, seeds, waiting, result files, approval tiers, coverage, triage. debug_agent has it from the start.
+- The system-level flow (`tb_top_chip.sv` + `uvm.f`) is not runnable until the system bring-up instantiates the design's DUT in that top (arch §1); block and subsystem cases select their own top by a macro (`sim-flow`).
 - Per-module DUT facts, case macros and quirks: `docs/modules/<mod>.md`. Campaign reports: `docs/reports/`.
 
 ## Regenerating the environment
@@ -79,6 +49,6 @@ python3 ../verify/script/env_tools/progress.py [--watch 60]   # progress of ever
 
 ## Multi-agent verification flow
 
-- The main session is the **leader**: it schedules the `.claude/agents/` subagents (spec2json/json2env/dev/debug/deliver/review; one editing dev/debug instance per module) and edits files itself only for verification-flow code and for tasks the user assigns to it directly; other module verification work goes to the agents (scope and approvals: ops §0). debug_agent runs VCS within the ops §3 tiers (auto / proposed / confirm). Rules (roles, tiered confirmation, scheduling, passrate/coverage, hooks, doc map): `docs/ops/multi_agent_ops.md` - the leader reads its §1-§3 before the first sub-agent dispatch or VCS run of a session, and again after a context compaction.
+- The main session is the **leader**: it schedules the `.claude/agents/` subagents (spec2json/json2env/dev/debug/deliver/review; one editing dev/debug instance per module) and edits files itself only for verification-flow code and for tasks the user assigns to it directly; other module verification work goes to the agents (scope and approvals: ops §0). debug_agent runs VCS within the approval tiers of the `sim-flow` skill (`vcs.md`). Rules (roles, tiered confirmation, scheduling, passrate/coverage, hooks, doc map): `docs/ops/multi_agent_ops.md` - the leader reads its §1-§3 before the first sub-agent dispatch or VCS run of a session, and `vcs.md` of the `sim-flow` skill before it proposes, dispatches or starts a VCS run; both again after a context compaction.
 - Hard rails (path_guard hook, ops §6): agents write only under `verify/`, `deliver_bridge/`, `sim/`; sub-agent edits of source-of-truth files and new reference models need the user (prompt in default mode, blocked in auto mode); only the leader commits, with a `COMMIT_APPROVED=1` prefix after user approval; in doc mode sub-agents read the design RTL only with a per-dispatch grant the user approved (ops §1 RTL access).
 - On a brand-new verification request the leader runs the intake procedure (`/new-verification` skill). A new chip project is bootstrapped by `script/new_project/bootstrap.sh` and parameterized with `/new-project` first; later framework versions come in with `/new-project sync <framework-repo>`.

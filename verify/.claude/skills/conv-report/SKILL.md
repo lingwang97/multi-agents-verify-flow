@@ -29,11 +29,11 @@ The script resolves the repo-root `sim/` from its own location, so it runs from 
 
 The post-sim cases (`gate_post_sim`) follow in a list of their own with a summary line of their own: `gate` / `post` = status at `-l gate` / `-l post`, PASS only when the newest run of every corner the case ran at passed; the corners with that status stand behind it. A gate or post-layout run never replaces an RTL result.
 
-A status over several iterations is PASS only when every iteration passed, otherwise the first non-PASS status (`FAIL`, `compile_error`, `license_error`, `compile_timeout`, `sim_timeout`, `sim_setup_error`); `-` = the flow has not run the case. `license_error` is an environment blocker, not a test result (ops §3).
+A status over several iterations is PASS only when every iteration passed, otherwise the first non-PASS status (`FAIL`, `compile_error`, `license_error`, `compile_timeout`, `sim_timeout`, `sim_setup_error`); `-` = the flow has not run the case. `license_error` is an environment blocker, not a test result (`sim-flow` skill, `vcs.md`).
 
 A case is **converged** only when it shows PASS in both `oEDA` and `VCS` columns;
 the summary line counts those. Functional-coverage closure (covergroups in the `-cm` report) is a separate
-VCS step and is not in this report (sign-off rules: `verify/.claude/rules/two-flow.md`).
+VCS step and is not in this report (sign-off: `sim-flow` skill).
 
 ## Notes
 

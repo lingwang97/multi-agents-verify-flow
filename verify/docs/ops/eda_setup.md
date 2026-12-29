@@ -1,6 +1,6 @@
 # EDA machine setup (Linux) - oEDA and VCS flows
 
-> Division of labor: day-to-day commands and the pass criterion are canonized in `verify/CLAUDE.md` (VCS and oEDA sections), the Verilator/OPEN_EDA coding rules in `.claude/rules/oeda-verilator.md`, what agents do when a run hits a license or environment error in `docs/ops/multi_agent_ops.md` §3; this file covers only how a Linux machine is set up for the two flows. What one project's machine has - versions, variables, the rc file - is recorded in `docs/memory/arch_memory.md` §3, not here.
+> Division of labor: running and judging simulations is canonized in the `sim-flow` skill (`.claude/skills/sim-flow/`, with what agents do when a run hits a license or environment error), the Verilator/OPEN_EDA coding rules in `.claude/rules/oeda-verilator.md`; this file covers only how a Linux machine is set up for the two flows. What one project's machine has - versions, variables, the rc file - is recorded in `docs/memory/arch_memory.md` §3, not here.
 
 ## Recommended toolchain
 

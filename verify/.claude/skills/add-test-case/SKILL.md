@@ -54,7 +54,7 @@ The script refuses (clear error, no partial edits) if: the module is not in `jso
 
 ## After running
 
-The generated seq's `body()` is a `// TODO: real stimulus...` stub. Fill it in, then from the repo-root `sim/`:
+The generated seq's `body()` is a `// TODO: real stimulus...` stub. Fill it in. In the agent flow the case is then handed over to debug_agent, which runs every simulation; by hand, from the repo-root `sim/`:
 
 ```bash
 ./wsim_oeda -c <mod>_<function>_test             # local oEDA run

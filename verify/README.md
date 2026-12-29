@@ -86,15 +86,15 @@ cd <repo>/sim
 | repeat a failure with its seed (default: a new random seed per run) | `./wsim_oeda -c <case> -seed <n>` | `./wsim -c <case> -seed <n>` |
 | waveform | FST by default for `-c`, off for regressions (`-wave` / `-nowave`) | `-fsdb` |
 | coverage | `-covrpt` (line/toggle; merged for a regression); holes: `cov_gaps.py -t <mod>` (section 7) | `-cm` (code coverage, SVA and covergroups); a regression with `-cm` is merged by urg into `cov_<design>/` (`urgReport/`); when the cases of a design were compiled with different macros, `-cm_merge modules|split|all` decides how |
-| several cases | `-c <case>,<case>,...`; which cases a change needs: ops §3 "Scope before a run" | `-c <case>,<case>,...` |
+| several cases | `-c <case>,<case>,...`; which cases a change needs: `run_scope.py -m <mod>` (section 7) | `-c <case>,<case>,...` |
 | regression | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N` parallel runs, default 2) | `-m <mod>`, `-smoke`, `-stage1`, `-stage2`, `-full` (`-j N`: local jobs at a time without LSF) |
-| fewer compiles | always: cases with the same options share a build | `-share_comp` (default off): the cases of one run with the same macros use one compile; when: ops §3 |
+| fewer compiles | always: cases with the same options share a build | `-share_comp` (default off): the cases of one run with the same macros use one compile; when: `sim-flow` skill, `vcs.md` |
 | runtime plusarg | `./wsim_oeda -c <case> +NAME=value` | `./wsim -c <case> +NAME=value` (no `+` inside a value) |
 | guard a license wait | — | `-timeout <seconds>` |
 
 **Pass** = simulator exit 0 and no `UVM_ERROR` / `UVM_FATAL` in `sim.log`. Results: inside the invocation dir - VCS `sim/uvm_scratch_<case|mod|group>_<timestamp>_.../` (`result.txt` + rerun commands in `fail_wave.txt`), oEDA `sim/uvm_scratch_oeda_<case|mod|group>_<timestamp>/` (`case_list.txt` = the selected cases, written first; `result.txt` closed by the pass-rate line, `fail_rerun.txt` for regressions; `-tag <t>`/`-nopostfix` fix the name like wsim).
 
-- A **block-level case** carries `+<MOD>_BLOCK_TEST` in its `VCS_MACRO_OPT` (any position); both flows then compile `tb_top/filelist/uvm_blk_<mod>.f` with the top `tb_top_<mod>.sv`. A **subsystem-level case** carries `+<SS>_SUBSYS_TEST` and selects `uvm_subsys_<ss>.f` with `tb_top_<ss>.sv` the same way (config `subsystems` entries; details: `verify/CLAUDE.md` "Subsystem-level flow").
+- A **block-level case** carries `+<MOD>_BLOCK_TEST` in its `VCS_MACRO_OPT` (any position); both flows then compile `tb_top/filelist/uvm_blk_<mod>.f` with the top `tb_top_<mod>.sv`. A **subsystem-level case** carries `+<SS>_SUBSYS_TEST` and selects `uvm_subsys_<ss>.f` with `tb_top_<ss>.sv` the same way (config `subsystems` entries; structure: `.claude/rules/uvm-architecture.md`).
 - `wsim_oeda` **shares one Verilator build** between cases with the same filelist, defines and wave/coverage flags (`sim/oeda_build/`) and **rebuilds by itself when a source changes** — a module regression usually compiles once or twice.
 
 ```mermaid
@@ -105,7 +105,7 @@ flowchart LR
   D -. "a case that needs VCS,<br/>at any passrate" .-> C["single case on VCS"] -.-> D
 ```
 
-An oEDA pass is **necessary, never sufficient**: functional coverage, SVA and gate-level runs exist only on VCS. Full option list: `./wsim -h`, `CLAUDE.md` → Commands.
+An oEDA pass is **necessary, never sufficient**: functional coverage, SVA and gate-level runs exist only on VCS. Full option list: `./wsim -h`, `./wsim_oeda -h`; how to choose, judge and debug runs: the `sim-flow` skill (`/sim-flow`).
 
 ## 5. Quick start C — daily work
 
@@ -123,16 +123,17 @@ An oEDA pass is **necessary, never sufficient**: functional coverage, SVA and ga
 
 ## 6. The multi-agent flow
 
-The main Claude session is the **leader**: it plans, dispatches the agents and asks you; it does not write verification code (it edits the framework only when you ask and approve). Each agent handles one stage. Modules run in parallel, with one editing dev/debug instance per module; more debug_agent instances may analyze failing cases of the same module without editing.
+The main Claude session is the **leader**: it plans, dispatches the agents and asks you; it does not write verification code (it edits the framework only when you ask and approve). Each agent handles one stage. Only debug_agent runs simulations: dev_agent writes a batch of cases and hands it over, debug_agent brings it to PASS and reports the coverage holes back. Modules run in parallel, with one editing dev/debug instance per module; more debug_agent instances may analyze failing cases of the same module without editing.
 
 ```mermaid
 flowchart LR
   R(["requirement"]) --> I["intake<br/>inputs + plan"]
   I --> S1["1 spec2json<br/>levels + config"]
-  S1 --> S2["2 json2env<br/>--guvc · deploy · smoke"]
+  S1 --> S2["2 json2env<br/>--guvc · deploy"]
   S2 --> S2b["2b design inputs<br/>scan → file lists"]
   S2b --> S3["3 dev<br/>features · UVC · tests"]
-  S3 --> S4["4 debug<br/>oEDA → VCS"]
+  S3 -->|case batch| S4["4 debug<br/>all simulations: oEDA → VCS"]
+  S4 -->|coverage holes| S3
   S4 --> S5["5 review"]
   S5 --> S6["6 deliver<br/>→ design team"]
 ```
@@ -150,7 +151,7 @@ flowchart LR
 | RTL access | in doc mode, an agent may read RTL only for spec ambiguity / suspected issue / gray-box checks — per task, with your approval |
 | commit | every commit (agents never commit) |
 
-**VCS runs by agents** (canon: ops §3): debug_agent runs single cases on its own, at any passrate, when a case needs VCS (it passes on oEDA, fails only on VCS, or oEDA cannot run or judge it); regressions and everything bigger wait for your approval - 80% oEDA passrate is the recommended point to start them, not a condition. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
+**VCS runs by agents** (canon: `sim-flow` skill, `vcs.md`): debug_agent runs single cases on its own, at any passrate, when a case needs VCS (it passes on oEDA, fails only on VCS, or oEDA cannot run or judge it); regressions and everything bigger wait for your approval - 80% oEDA passrate is the recommended point to start them, not a condition. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
 
 Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `docs/ops/multi_agent_ops.md`.
 
@@ -189,11 +190,12 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `/new-project sync <framework-repo>` | pull a newer framework version into this project |
 | `/new-verification <req>` | start a verification effort (intake → pipeline) |
 | add-test-case *(ask Claude)* | scaffold test + sequence + JSON entry |
+| `/sim-flow` | how to run, judge and debug simulations: scope, seeds, result files, VCS approval tiers, coverage merge, triage (agents load it by themselves) |
 | `/conv-report` | oEDA vs VCS convergence report |
 | `python3 script/env_tools/progress.py [--watch 60] [--text] [--check [<mod>]]` | progress of every module: page `sim/progress/index.html` + text summary; format check of the feature / PROGRESS / debug files (section 6) |
 | `python3 script/env_tools/cov_gaps.py -t <mod>` | holes of the newest `-covrpt` run: zero-hit DUT points, stuck bits |
-| `python3 script/env_tools/run_scope.py -m <mod> [--vcs]` | after an edit: the cases whose classes, modules or options changed since their last result, why, and the command to run (ops §3 "Scope before a run"); `--uses <class|module|file>`: the cases that use it |
-| `python3 script/env_tools/cov_merge_check.py -d <wsim -cm run>` | compares the `urg` merge modes on the databases of a finished run and names the compile macros that change the merged design (ops §3) |
+| `python3 script/env_tools/run_scope.py -m <mod> [--vcs]` | after an edit: the cases whose classes, modules or options changed since their last result, why, and the command to run; `--uses <class|module|file>`: the cases that use it |
+| `python3 script/env_tools/cov_merge_check.py -d <wsim -cm run>` | compares the `urg` merge modes on the databases of a finished run and names the compile macros that change the merged design (`sim-flow` skill, `vcs.md`) |
 | `/doctor prompt-audit [docs/]` | check instruction files / docs for stale or conflicting text |
 | `python3 script/new_project/new_project.py status` | which project values are set, deferred, pending |
 | `python3 script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |
@@ -238,7 +240,8 @@ flowchart LR
 | Question | Look at |
 |---|---|
 | Which document holds what | `docs/ops/multi_agent_ops.md` §4 (doc map) |
-| Commands, generation, conventions | `CLAUDE.md` |
+| Basic commands, generation, conventions | `CLAUDE.md` |
+| Running, judging and debugging simulations | `.claude/skills/sim-flow/` |
 | Progress of every module, right now | `sim/progress/index.html` (`progress.py --watch 60`) |
 | Feature list, PROGRESS and bug-log format | `docs/features/README.md`, `docs/memory/debug/_template.md` |
 | Current modules, open gaps, machine and tools | `docs/memory/arch_memory.md` (§0, §2, §3) |

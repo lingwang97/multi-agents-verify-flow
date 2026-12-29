@@ -382,7 +382,7 @@ def report(env, mods, flow, limit):
         print('  run:     %s %s' % (script, '-m ' + mod if len(first) == len(cases) else '-c ' + ','.join(first)))
         rest = len(run) - len(first)
         print('  after:   ' + ('one module regression at the end of the round, %d affected case(s) are not in this run: %s -m %s' % (rest, script, mod) if rest else
-                               'no module regression because of these changes; sign-off, passrate and coverage: ops §3'))
+                               'no module regression because of these changes; sign-off, passrate and coverage: sim-flow skill'))
 
 
 def missing(env, cases):
