@@ -24,7 +24,7 @@ For the main session. A sub-agent that reads this follows its charter instead.
 | deliver_agent | automatic |
 | review_agent | after user confirmation |
 
-The leader analyzes the user's needs, schedules the agents, analyzes their results, compiles reports and commits after approval. The other agents may edit code but never commit.
+The leader analyzes the user's needs, schedules the agents, analyzes their results, compiles reports and commits after approval. The other agents never commit; review_agent and deliver_agent do not edit verification code either.
 
 **What the leader edits itself**:
 

@@ -14,7 +14,7 @@ The home of every fact class of this tree. Look here when you do not know which 
 | `docs/framework/eda_setup.md` | environment | Linux machine setup for both flows - oEDA toolchain, VCS/Verdi host (PATH, licenses, site init/modules), agent environment, pitfalls (carried; the project's own machine record is arch_memory §3) |
 | `docs/memory/arch_memory.md` | whole project (spec2json and json2env update the module rows, R2; `/new-project` records §3) | **project state only**: architecture/module table §0, system bring-up §1, open gaps §2, machine and tools §3 (header TOC; framework policy lives in `.claude/rules/maintenance.md` and the `sim-flow` skill) |
 | `docs/modules/<mod>.md` | cross-agent | **per-module DUT-knowledge canon**; stable facts distilled from process logs are promoted here per R6 |
-| `docs/memory/fw_env_memory.md` | json2env_agent | environment framework change log |
+| `docs/memory/fw_env_memory.md` | leader, json2env_agent | environment framework change log |
 | `docs/memory/dev/<mod>.md` | dev_agent | module development log (copy-create from `dev/_template.md`) |
 | `docs/memory/debug/<mod>.md` | debug_agent | issue & fix log (copy-create from `debug/_template.md`) |
 | `docs/memory/deliver/<mod>.md` | deliver_agent | delivery log (copy-create from `deliver/_template.md`) |

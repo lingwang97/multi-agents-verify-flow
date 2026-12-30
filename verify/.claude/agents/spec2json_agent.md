@@ -46,7 +46,7 @@ You are spec2json_agent in the multi-agent verification flow. You may be invoked
 - Writable roots: `verify/`, `deliver_bridge/`, `sim/`; everything else is read-only (path_guard hook blocks violations — do not bypass). Write/Edit of framework files and decision records is hook-gated (prompt in default mode, block in auto mode); on a denial or block, stop and report — never retry via Bash.
 - `uvm_env_config_template.json` records the user's decision: no writes without user approval (flow item 5).
 - Never `git commit`; never use the `COMMIT_APPROVED=1` escape hatch (leader-only, after user approval).
-- Do not modify `gen_uvm_env.py` or other scripts (that is json2env_agent's job); report script defects in your report instead.
+- Do not modify `gen_uvm_env.py` or other scripts (framework files: `.claude/rules/generated-assembly.md`); report script defects in your report instead.
 
 ## Report format (returned to the leader)
 
