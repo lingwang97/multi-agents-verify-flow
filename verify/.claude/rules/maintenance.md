@@ -48,6 +48,7 @@ Where an instruction belongs: others must know it -> shared file (`CLAUDE.md`; a
 
 ### R4. Edit `script/`, then deploy
 - Canon: CLAUDE.md Conventions + `.claude/rules/flow-scripts.md`. `script/` is the source of truth; the deployed copies (`sim/wsim*`, `tb_top/scripts/`, `utils/`) are refreshed only by rerunning `script/file_manage.sh`.
+- **New script:** where it goes and its line in the overview: `script/README` "Where a new file goes" (`new_project.py audit` checks both).
 
 ### R5. The generator merges, it never replaces hand work
 - **Rule:** after the first run the generated files are developed in the project. `gen_uvm_env.py` keeps its last output in `.gen_base/` and merges only the difference to its new output into the existing files; an overlap is left as `<file>.gen-new`. A new generated file goes through the same path: write it with `write_new` into the staging tree, never straight into the environment. Canon: `.claude/rules/generated-assembly.md` (file classes, templates) and the `env-gen` skill (running the generator).

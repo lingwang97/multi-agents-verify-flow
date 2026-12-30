@@ -295,7 +295,7 @@ def snapshot(env, inv, cases, plusargs):
 
 def last_results(env, flow):
     """{case: (state, invocation, snapshot units or None, failing seeds)} of the last finished run of each case at RTL"""
-    sys.path.insert(0, HERE)
+    sys.path[:0] = [os.path.join(HERE, 'lib'), HERE]
     import case_history
     import progress
     case_mod = {c: v['mod'] for c, v in env.cases.items()}

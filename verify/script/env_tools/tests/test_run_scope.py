@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scenario test of run_scope.py: python3 script/env_tools/test_run_scope.py  (prints FAILS: <n>, exit 1 on a failure)
+"""Scenario test of run_scope.py: python3 script/env_tools/tests/test_run_scope.py  (prints FAILS: <n>, exit 1 on a failure)
 
 Generates an environment of two modules in a temporary directory, records results there the way the flows
 do, edits one thing at a time and compares the cases run_scope.py names with the ones that use it. Runs no
@@ -15,7 +15,8 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.dirname(HERE)
+TOOLS = os.path.dirname(HERE)                             # verify/script/env_tools
+SCRIPT = os.path.dirname(TOOLS)
 sys.path.insert(0, HERE)
 import test_gen_uvm_env as gen_test          # noqa: E402  (config and generator call)
 
@@ -38,7 +39,7 @@ class Copy:
     def __init__(self, work):
         self.verify, self.sim, self.runs = os.path.join(work, "verify"), os.path.join(work, "sim"), 0
         tools = os.path.join(self.verify, "script", "env_tools")
-        shutil.copytree(HERE, tools, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(TOOLS, tools, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(os.path.join(SCRIPT, "utils"), os.path.join(self.verify, "utils"))
         os.makedirs(self.sim)
         cfg = gen_test.config()

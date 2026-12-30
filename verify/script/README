@@ -23,37 +23,49 @@ Layout
     |-- utils/                          common SV / DPI / RAL base files
     `-- new_project/                    bootstrap, parameterize and sync a chip project
 
-env_tools/ - keep the files together: they import and call each other
+env_tools/ - commands; run them as python3 script/env_tools/<name>.py
+  Generate
     gen_uvm_env.py    generates the UVM environment from the config (--guvc), lists or deletes
                       files of removed modules (--prune), writes a default config (--gcfg)
     gen_uvc.py        generates one UVC; called by gen_uvm_env.py, also usable alone
+  Structure
     config_view.py    level diagram of a config and its rule check (text, SVG, Mermaid)
     envdiag.py        env structure extracted from the generated code; freezes and compares
                       the structure baseline (docs/structure/)
+  Runs and coverage
+    run_scope.py      cases that have to run again after an edit, or that use a class or file;
+                      wsim and wsim_oeda call it to record what each case was built from
     cov_gaps.py       coverage holes of a wsim_oeda -covrpt run (zero-hit points, stuck bits)
-    ops_watch.py      completion check of one dispatched task (DONE / ALIVE / STALLED)
+    cov_merge_check.py  compares the urg merge modes on a finished wsim -cm run
+  Progress
     progress.py       progress of every module from the files on disk: text summary and the
                       dashboard sim/progress/index.html; --check lints the feature / PROGRESS /
                       debug files the agents write
-    wave_cfg.py       viewer files (GTKWave, Verdi) that open a failed run at its error;
-                      used by progress.py
-    src_view.py       source pages with the changes marked (against the generated file and the
-                      last commit); used by progress.py
+    ops_watch.py      completion check of one dispatched task (DONE / ALIVE / STALLED)
+
+env_tools/lib/ - only imported, no command line
     run_state.py      state and remaining time of every run of an unfinished wsim / wsim_oeda
-                      invocation; used by progress.py
-    agent_log.py      the sub-agents, their tasks and actions from the activity log of the
-                      hook .claude/hooks/activity_log.py; used by progress.py
+                      invocation; used by progress.py and the conv-report skill
     case_history.py   results of the cases over time: history, unstable cases, regression
                       comparison, oEDA / VCS mismatches, feature points against their cases;
-                      used by progress.py
+                      used by progress.py and run_scope.py
+    agent_log.py      the sub-agents, their tasks and actions from the activity log of the
+                      hook .claude/hooks/activity_log.py; used by progress.py
     struct_links.py   source line of an entry of the structure check; used by progress.py
     urg_groups.py     covergroups and uncovered bins of a urg text report; used by progress.py
+    src_view.py       source pages with the changes marked (against the generated file and the
+                      last commit); used by progress.py
+    wave_cfg.py       viewer files (GTKWave, Verdi) that open a failed run at its error;
+                      used by progress.py
+
+env_tools/tests/ - test_<tool>.py, all run by new_project.py audit --tests
 
 sflow/
     wsim              VCS flow                          (deployed to sim/)
     wsim_oeda         Verilator flow                    (deployed to sim/)
     flow_env.sh       project-level flow settings       (sourced in place, not deployed)
-    Makefile*         VCS compile / run / debug rules   (deployed to tb_top/scripts/)
+    Makefile          VCS compile / run / debug rules   (deployed to tb_top/scripts/, with
+                      Makefile.run.tcl and Makefile.rtdbg.tcl)
     testjson2lst.py   case JSON -> run list             (deployed to tb_top/scripts/)
 
 utils/ (deployed to verify/utils/)
@@ -66,6 +78,12 @@ new_project/
     new_project.py    status / set / check / audit / resync of the project values
     vars.json         registry of every project value
     manifest.txt      which files a new project carries, resets or generates
+
+Where a new file goes (checked by the audit)
+    1. A command goes to the directory of its area; only imported by others: env_tools/lib/;
+       a test: test_<tool>.py in env_tools/tests/, or next to a tool of another directory.
+    2. Every file gets its line in this README (tests and utils/ do not need one).
+    3. When one group of env_tools/ reaches four commands, consider a directory of its own.
 
 Common commands (from verify/)
     python3 script/env_tools/config_view.py

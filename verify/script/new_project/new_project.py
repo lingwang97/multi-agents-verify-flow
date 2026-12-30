@@ -2242,6 +2242,32 @@ def _agent_name_errors(verify, texts):
     return out
 
 
+def _script_layout_errors(verify, files):
+    """[(file, detail)]: files under script/ that break script/README "Where a new file goes" or have no line there, and names
+    it lists that do not exist. files = verify-relative paths."""
+    files = [f for f in files if f.startswith("script/") and f != "script/README"]
+    p = os.path.join(verify, "script", "README")
+    readme = read_text(p)[0] if os.path.isfile(p) else ""
+    out, known = [], {os.path.basename(f) for f in files}
+    for f in files:
+        name, tests = os.path.basename(f), os.path.basename(f).startswith("test_")
+        if not tests and not f.startswith("script/utils/") and not re.search(r"(?<![\w.-])%s(?![\w-]|\.\w)" % re.escape(name), readme):
+            out.append((f, "has no line in script/README"))
+        if not (f.startswith("script/env_tools/") and f.endswith(".py")):
+            continue
+        d, main = f[len("script/env_tools/"):].rpartition("/")[0], re.search(r"(?m)^if __name__ == ", read_text(os.path.join(verify, f))[0])
+        if tests != (d == "tests"):
+            out.append((f, "tests are test_<tool>.py in script/env_tools/tests/, and nothing else is there"))
+        elif not tests and d == "" and not main:
+            out.append((f, "has no command line - a module that is only imported goes to script/env_tools/lib/"))
+        elif d == "lib" and main:
+            out.append((f, "has a command line - a command goes to script/env_tools/, lib/ is for modules that are only imported"))
+    for name in re.findall(r"(?m)^ {4}([\w-]+\.(?:py|sh|json|txt|c|sv|svh))\b", readme):
+        if name not in known:
+            out.append(("script/README", "lists %s - no such file under script/" % name))
+    return out
+
+
 # sections every new project receives as they are and then fills: (repo path, heading, placeholder marker)
 PLACEHOLDER_SECTIONS = (("verify/docs/memory/arch_memory.md", "## 3. Machine and tools", "To be filled in"),)
 
@@ -2327,6 +2353,9 @@ def audit(repo):
         cited["docs/memory/arch_memory.md"] = read_text(os.path.join(verify, "docs", "memory", "arch_memory.md"))[0].split("\n")
     for f, n, why in _section_ref_errors(verify, cited):
         res.append(("FAIL", "section-ref", "%s:%d %s (maintenance.md R6)" % (f, n, why)))
+    # layout of script/ and its README
+    for f, why in _script_layout_errors(verify, [f[len("verify/"):] for f in files if f.startswith("verify/script/")]):
+        res.append(("FAIL", "script-layout", "%s %s" % (f, why)))
     # names of the flow's agents: a charter behind every name, written in full
     for f, n, why in _agent_name_errors(verify, vtexts):
         res.append(("FAIL", "agent-name", "%s%s %s" % (f, ":%d" % n if n else "", why)))
@@ -2512,7 +2541,7 @@ def _resync_selftest(repo):
     head = head.strip()
     m = _manifest(full=True)
     _, dirty = _run(["git", "-C", repo, "status", "--porcelain"])
-    dirty = {l[3:].strip().strip('"') for l in dirty.splitlines()}
+    dirty = {p.strip().strip('"') for l in dirty.splitlines() for p in l[3:].split(" -> ")}      # a rename names both files
 
     def show(c, f):
         r, b = _git_bytes(repo, ["show", "%s:%s" % (c, f)])

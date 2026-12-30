@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Test of the text checks of `new_project.py audit`: python3 script/new_project/test_audit.py  (prints FAILS: <n>, exit 1 on a failure)
 
-Feeds wrong and right lines to the checks of citations and agent names; a wrong line must be reported, a right one not.
+Feeds wrong and right samples to the checks of citations, agent names and the layout of script/; a wrong one must be
+reported, a right one not.
 """
 import os
 import shutil
@@ -73,7 +74,34 @@ def agents():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def layout():
+    main = "x = 1\nif __name__ == \"__main__\":\n    pass\n"
+    files = {"script/README": "env_tools/\n    tool.py    x\n    part.py    x\nother/\n    run.sh     x\n", "script/env_tools/tool.py": main,
+             "script/env_tools/lib/part.py": "x = 1\n", "script/env_tools/tests/test_tool.py": main, "script/other/run.sh": "", "script/other/test_run.py": main,
+             "script/utils/base.sv": ""}
+    work = tempfile.mkdtemp(prefix="audit_test_")
+    try:
+        for f, text in files.items():
+            write(work, f, text)
+        got = np._script_layout_errors(work, list(files))
+        check("accepted: the layout", not got, got)
+        for name, f, text, want in (("command without a README line", "script/env_tools/new.py", main, "no line"),
+                                    ("longer name does not count as the line", "script/other/un.sh", "", "no line"),
+                                    ("module among the commands", "script/env_tools/part.py", "x = 1\n", "goes to script/env_tools/lib/"),
+                                    ("command in lib/", "script/env_tools/lib/tool.py", main, "has a command line"),
+                                    ("test among the commands", "script/env_tools/test_new.py", main, "tests are"),
+                                    ("tool in tests/", "script/env_tools/tests/tool.py", main, "tests are")):
+            write(work, f, text)
+            got = np._script_layout_errors(work, list(files) + [f])
+            check("reported: %s" % name, len(got) == 1 and got[0][0] == f and want in got[0][1], got)
+        got = np._script_layout_errors(work, [f for f in files if f != "script/other/run.sh"])
+        check("reported: README line of a file that is gone", len(got) == 1 and "run.sh" in got[0][1], got)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 citations()
 agents()
+layout()
 print("FAILS: %d" % fails)
 sys.exit(1 if fails else 0)

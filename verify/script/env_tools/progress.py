@@ -99,7 +99,7 @@ import zlib
 from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))          # verify/script/env_tools
-sys.path.insert(0, HERE)
+sys.path[:0] = [os.path.join(HERE, 'lib'), HERE]
 import cov_gaps      # noqa: E402  (coverage.dat parser, DUT/TB source filter)
 import ops_watch     # noqa: E402  (process list)
 import agent_log     # noqa: E402  (the sub-agents and what they do)

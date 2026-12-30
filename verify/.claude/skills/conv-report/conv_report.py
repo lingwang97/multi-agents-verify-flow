@@ -45,7 +45,7 @@ SIM = os.path.join(REPO, 'sim')
 VERIFY = os.path.join(REPO, 'verify')
 OEDA_PREFIX = 'uvm_scratch_oeda_'
 VCS_PREFIX = 'uvm_scratch_'
-sys.path.insert(0, os.path.join(VERIFY, 'script', 'env_tools'))
+sys.path.insert(0, os.path.join(VERIFY, 'script', 'env_tools', 'lib'))
 import run_state  # noqa: E402  (level of a wsim invocation, case selection)
 GROUPS = ('smoke', 'stage1', 'stage2', 'full')
 

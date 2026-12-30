@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scenario test of gen_uvm_env.py: python3 script/env_tools/test_gen_uvm_env.py  (prints FAILS: <n>, exit 1 on a failure)
+"""Scenario test of gen_uvm_env.py: python3 script/env_tools/tests/test_gen_uvm_env.py  (prints FAILS: <n>, exit 1 on a failure)
 
 Generates small environments in a temporary directory and checks what the generator promises: hand edits
 survive every rerun, template changes arrive, overlaps are left as .gen-new, prune removes all of a module.
@@ -14,8 +14,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERIFY = os.path.dirname(os.path.dirname(HERE))
-GEN = os.path.join(HERE, "gen_uvm_env.py")
+TOOLS = os.path.dirname(HERE)                             # verify/script/env_tools
+VERIFY = os.path.dirname(os.path.dirname(TOOLS))
+GEN = os.path.join(TOOLS, "gen_uvm_env.py")
 HAND = b"\n// HAND\n"
 OLD_LINE = "// line of an older template"
 # template lines the "older" generator gets an extra line in front of: (file, text that is there once)
@@ -233,7 +234,7 @@ def older_generator(work):
     """A copy of the generator whose templates have one line more each"""
     os.makedirs(work)
     for f in ("gen_uvm_env.py", "gen_uvc.py"):
-        with open(os.path.join(HERE, f), encoding="utf-8", newline="") as fh:
+        with open(os.path.join(TOOLS, f), encoding="utf-8", newline="") as fh:
             text = fh.read()
         for name, mark in OLD_TEMPLATES:
             if name == f:
