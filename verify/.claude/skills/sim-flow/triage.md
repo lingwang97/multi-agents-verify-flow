@@ -6,7 +6,7 @@ Work in this order. Each step needs only what the step before found; do not open
 
 | Status in `result.txt` | Meaning | Next |
 |---|---|---|
-| `license_error`, `sim_setup_error` | the host or the flow, not the test | stop, report (`vcs.md` "Execution"); no fix in the verification code |
+| `license_error`, `sim_setup_error` | the host or the flow, not the test | stop, report (`vcs.md` "Environment, not the test"); no fix in the verification code |
 | oEDA: a build or run that fails for want of a library, compiler or constraint solver | the host, shown as `compile_error` or `FAIL` | compare with `oeda.md` "Environment, not the test" first; stop, report |
 | `compile_error` | first error of the compile log | the case's own edit, a missing file in the filelist (`.claude/rules/filelists.md`), a form the simulator rejects (`.claude/rules/oeda-verilator.md`), an unguarded property |
 | `compile_timeout`, `sim_timeout` | stopped by `-timeout` | license queue or slow host: the log has not started or still grows. Hang: simulated time stands still, or an objection is never dropped |
@@ -38,7 +38,7 @@ From the check towards the stimulus, stop at the first point that is wrong:
 | All of it right? | the DUT behaves differently from the spec | DUT: stop |
 
 - **Testbench**: who fixes what is in section 7.
-- **DUT suspected**: no workaround in the testbench. Report case, seed, time, expected and actual value, the spec section and the wave. If the cause has to be found inside the design in doc mode: RTL ACCESS REQUEST (ops §1).
+- **DUT suspected**: no workaround in the testbench. Report case, seed, time, expected and actual value, the spec section and the wave. If the cause has to be found inside the design in doc mode: RTL ACCESS REQUEST (`docs/framework/approvals.md` "RTL access").
 - **Behaviour and spec do not match, or the spec allows two readings**: stop, report it for the user's decision.
 
 Never make a case pass by hiding the failure: no check removed or relaxed, no severity lowered, no constraint narrowed around the failing value, no seed picked, no delay or longer timeout added, unless the cause you found asks for exactly that - then name it in the report.
@@ -56,7 +56,7 @@ Reproduce on each flow with its own failing seed: the same number gives another 
 
 ## 7. Fix and confirm
 
-**Who fixes what** (approval tiers of the files: ops §1):
+**Who fixes what** (which files without asking: `.claude/rules/generated-assembly.md`):
 
 | The fix changes | Who |
 |---|---|

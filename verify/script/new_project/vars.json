@@ -288,12 +288,6 @@
           "pattern": "options, previews) is in {v};"
         },
         {
-          "files": [
-            "docs/ops/multi_agent_ops.md"
-          ],
-          "pattern": "AskUserQuestion — is in {v};"
-        },
-        {
           "files": [],
           "pattern": "are written in {v};"
         },
@@ -317,12 +311,6 @@
             "CLAUDE.md"
           ],
           "pattern": "into the project is in {v}."
-        },
-        {
-          "files": [
-            "docs/ops/multi_agent_ops.md"
-          ],
-          "pattern": "(this one included) is in {v}."
         },
         {
           "files": [],
@@ -550,7 +538,7 @@
     ".claude/rules/*.md",
     ".claude/agents/*.md",
     ".claude/skills/*/SKILL.md",
-    "docs/ops/multi_agent_ops.md"
+    "docs/framework/*.md"
   ],
   "fixed_config_keys": [
     "seq_name",

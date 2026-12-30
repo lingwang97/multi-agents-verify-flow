@@ -11,7 +11,7 @@ Canonical home of running and judging simulations. debug_agent runs all of them,
 - `.claude/skills/sim-flow/vcs.md` - before a VCS run is proposed or started: who may start what, how many at a time, coverage collection and merge, license errors.
 - `.claude/skills/sim-flow/triage.md` - when a run did not pass: from the status to the root cause.
 
-Options are not listed here: `./wsim -h`, `./wsim_oeda -h`, `<tool>.py -h`. Machine setup: `docs/ops/eda_setup.md`.
+Options are not listed here: `./wsim -h`, `./wsim_oeda -h`, `<tool>.py -h`. Machine setup: `docs/framework/eda_setup.md`.
 
 ## Two flows
 

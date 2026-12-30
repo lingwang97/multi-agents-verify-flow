@@ -4,7 +4,7 @@ Scheduling board maintained by the leader (main session); updated on every dispa
 
 | Date | Task | Module/Scope | Owner/Agent | Invocation | Status | Notes / Trigger |
 |---|---|---|---|---|---|---|
-| 2026-11-17 | Multi-agent flow deployment | global | leader | — | done | see `docs/ops/multi_agent_ops.md` |
+| 2026-11-17 | Multi-agent flow deployment | global | leader | — | done | see the `lead-flow` skill |
 | 2026-11-18 | Linux VCS flow validation | global | user | — | done | real VCS cases and a module regression pass on the Linux host, no missing compile outputs, no broken links (user report). LSF dispatch is not tested: task H |
 | 2026-11-18 | oEDA runtime environment update | global | leader+json2env | leader dispatch | done | user decision 2026-11-26: oEDA runs natively on Linux only; WSL support and descriptions removed |
 | 2026-11-18 | oEDA↔VCS closed-loop handshake update | global | leader+debug_agent | leader dispatch | done | user decision 2026-11-26: debug_agent runs VCS per the VCS tiers (max 3 concurrent runs); conv-report reads `sim/` directly |

@@ -170,7 +170,7 @@ def main():
         sys.stderr.write('cov_merge_check: no merged case in %s/cov_*/merge_list.txt - needs a finished wsim -cm run of a module or group\n' % inv)
         return 2
     if not shutil.which('urg'):
-        sys.stderr.write('cov_merge_check: urg is not on PATH (docs/ops/eda_setup.md)\n')
+        sys.stderr.write('cov_merge_check: urg is not on PATH (docs/framework/eda_setup.md)\n')
         return 2
     for design, cases in designs.items():
         lines = check(inv, design, cases, args)

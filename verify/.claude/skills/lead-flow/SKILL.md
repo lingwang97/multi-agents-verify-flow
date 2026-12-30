@@ -9,7 +9,7 @@ For the main session. A sub-agent that reads this follows its charter instead.
 
 | Read | When |
 |---|---|
-| `docs/ops/multi_agent_ops.md` §1 | before a change of a framework file or decision record, an RTL access request or a commit: who approves what |
+| `docs/framework/approvals.md` | before a change of a framework file or decision record, an RTL access request or a commit: who approves what |
 | `sim-flow` skill, with `vcs.md` | before the first debug dispatch of a session; `vcs.md` before every VCS proposal or dispatch, again after a context compaction |
 | `structure-baseline.md` (next to this file) | when a baseline is frozen or a structure check reports an open item |
 | `new-verification` skill | a brand-new verification request |
@@ -32,7 +32,7 @@ The leader analyzes the user's needs, schedules the agents, analyzes their resul
 - verification-flow code - generators, flow scripts, new_project, hooks, instruction files and docs - in the framework repo or a project;
 - any task the user assigns to the leader directly, module verification code included - not while a dev/debug instance is working on that module, and logged in the module's dev/debug memory like an agent's change.
 
-Other module verification work goes to the owning agent. The approvals of ops §1 apply to the leader too: a framework file, a decision record or a new reference model needs a plan the user approved. The generated environment needs none (classes and who works when: `.claude/rules/generated-assembly.md`). The leader starts a simulation itself only in a task the user assigned to it directly.
+Other module verification work goes to the owning agent. The approvals of `docs/framework/approvals.md` apply to the leader too: a framework file, a decision record or a new reference model needs a plan the user approved. The generated environment needs none (classes and who works when: `.claude/rules/generated-assembly.md`). The leader starts a simulation itself only in a task the user assigned to it directly.
 
 ## Dispatch
 
@@ -102,7 +102,7 @@ In default mode the user is asked in the main session, even when the leader has 
 
 | Trigger | Handling |
 |---|---|
-| RTL access needed in doc mode | the agent stops with an RTL ACCESS REQUEST → ops §1 "RTL access" |
+| RTL access needed in doc mode | the agent stops with an RTL ACCESS REQUEST → `docs/framework/approvals.md` "RTL access" |
 | Feature point contradicts the spec | the agent stops and reports → AskUserQuestion → proceed only on the user's decision |
 | oEDA/VCS flow or script defect | propose → user approval → fix (sources in `script/`) |
 | Suspected design issue | AskUserQuestion → on approval deliver_agent files `deliver_bridge/design_issue_<mod>_<date>.md` |

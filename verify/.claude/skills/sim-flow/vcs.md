@@ -23,9 +23,24 @@ debug_agent runs `wsim`, the leader schedules it:
 
 - At most `WSIM_AGENT_VCS_MAX_JOBS` (`script/sflow/flow_env.sh`) concurrent `wsim` invocations across all agents - the leader gives each dispatch its share - and at most one regression (`-m`, `-smoke`, `-stage1`, `-stage2`, `-full`) at a time. `wsim` runs the cases of a group in parallel itself: through LSF when enabled, else at most `WSIM_LOCAL_MAX_JOBS` / `-j <N>` jobs.
 - Start it in the background with `-timeout <seconds>`, so a license queue cannot hang the agent.
-- `license_error` in `result.txt`, `vcs` not on PATH or another host-setup failure is an environment blocker, not a test result: stop the VCS work of this dispatch - no retry, no loop - and report it with the invocation dir. The leader relays it to the user (fix: `docs/ops/eda_setup.md`, then a Claude Code restart).
+- A host or license problem is no test result: "Environment, not the test" below.
 - No `vcs` on the host: write the `wsim` command list into the report; the user runs it into the same `sim/`.
 - Every case is compiled on its own. `wsim` prints how many compiles `-share_comp` would save: use it while developing, for a list or regression of cases with the same macros (`comp_<case>/shared_with` names the shared compile). Sharing stays inside one invocation, so no compile is older than the run. A sign-off regression runs without it until the user has compared both ways on this project - same results, same coverage.
+
+## Environment, not the test
+
+These are no result of the case. Do not change verification code and do not retry in a loop: stop the VCS work of this dispatch and report the finding with the invocation dir. The leader relays it to the user (fix: `docs/framework/eda_setup.md` "VCS / Verdi host", then a Claude Code restart).
+
+| Seen | Finding |
+|---|---|
+| `license_error` in `result.txt`; `compile.log` or `sim.log`: `Cannot find license file`, `Failed to obtain license`, `Licensed number of users already reached` | no license configured or obtainable, for the compile or at run time |
+| `vcs: Command not found` | `vcs` not on PATH |
+| `-dpo`: `wsim` stops before the compile, `WSIM_DPO_DB` empty, missing or not writable | the DPO database directory |
+
+These look like a problem and are none - go on:
+
+- **License messages in the log of a compile that produced `simv`**: the compile waited in the license queue (`-licqueue`, simv: `+vcs+lic+wait`) and went through. Judge the case as usual. A wait is bounded by `-timeout`; when it runs out the status is `compile_timeout` / `sim_timeout` and the log has not started.
+- **A failed FSDB dump** (`WARNING` of `wsim`, a line in `wave_error.txt` of the invocation dir): the result of the case stands, only the wave is missing or incomplete. Report it when the wave was the reason for the run.
 
 ## Coverage (`-cm`)
 

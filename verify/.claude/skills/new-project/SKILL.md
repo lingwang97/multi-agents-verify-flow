@@ -29,7 +29,7 @@ The leader (main session) runs this. Every value lives in the registry `script/n
 
 ### P2 machine tools
 
-What each tool is for, how to install it and what breaks without it: `docs/ops/eda_setup.md`. What this machine has and how to fix it: the findings of `NP detect --stage project` (`status`, `advice`) and `NP check --stage project`. Quote those; do not explain the tools from memory.
+What each tool is for, how to install it and what breaks without it: `docs/framework/eda_setup.md`. What this machine has and how to fix it: the findings of `NP detect --stage project` (`status`, `advice`) and `NP check --stage project`. Quote those; do not explain the tools from memory.
 
 1. **Report the check-only tools** - `uvm_home`, `verilator`, `lz4`, `wave_viewer`, `graphviz_dot`, `vcs`, `verdi_home`, and from `check` also `cxx_coroutines`, `solver`, `vcs_license`: what was found, with versions.
    - READY → recommend using it. WARN → give the risk from the finding and offer "follow the advice" / "fix later".
@@ -58,7 +58,7 @@ What each tool is for, how to install it and what breaks without it: `docs/ops/e
 
 ## 2. Confirm and apply
 
-1. Show one summary table: phase, variable, new value, current value, deferred items. AskUserQuestion: apply / revise a phase / stop. These targets are framework files; this confirmation is the user approval (ops §1).
+1. Show one summary table: phase, variable, new value, current value, deferred items. AskUserQuestion: apply / revise a phase / stop. These targets are framework files; this confirmation is the user approval (`docs/framework/approvals.md`).
 2. `NP apply --stage project --dry-run`, show the planned changes, then `NP apply --stage project`. A `WARN ... snippet not found` line means an expected text was edited by hand - show it and fix that spot with the user.
 3. `NP check --stage project`. FAIL items must be resolved; PENDING and WARN items are reported, not blockers. A `source-value` WARN is an identity value of the source project (recorded at bootstrap) left outside the rewrite files, a `source-module` WARN a module name of the source project - reword the spot generically (maintenance.md R1) and, in the framework repo, add the file to that variable's rewrite files.
 
@@ -70,7 +70,7 @@ What each tool is for, how to install it and what breaks without it: `docs/ops/e
 
 ## 4. Next stage
 
-First ask the user to run `/doctor prompt-audit` (user-typed - Claude cannot invoke it), with the scope spelled out: `verify/CLAUDE.md` and all of `verify/.claude/` including the reference files under `.claude/skills/*/` (manuals, templates): `apply` rewrote CLAUDE.md (and the ops runbook when a language changed), and this is the cheapest moment to catch leftovers of the old project (`check` already covers the source project's identity values and its module names). Fix its findings with the user's approval.
+First ask the user to run `/doctor prompt-audit` (user-typed - Claude cannot invoke it), with the scope spelled out: `verify/CLAUDE.md` and all of `verify/.claude/` including the reference files under `.claude/skills/*/` (manuals, templates): `apply` rewrote CLAUDE.md, and this is the cheapest moment to catch leftovers of the old project (`check` already covers the source project's identity values and its module names). Fix its findings with the user's approval.
 
 Then ask (AskUserQuestion) whether to start the verification intake now: yes → invoke the `new-verification` skill with the chip as the requirement; no → stop and say `/new-verification` starts it later. Tell the user what comes there: specification/RTL inputs, module partition and config (spec2json), register table, `--guvc`, then the design-input step that scans the design root and proposes the file lists for confirmation. Do not continue without the answer.
 

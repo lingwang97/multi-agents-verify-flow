@@ -22,8 +22,9 @@ carry verify/CLAUDE.md
 carry verify/README.md
 carry verify/.claude/**
 carry verify/script/**
-carry verify/docs/ops/multi_agent_ops.md
-carry verify/docs/ops/eda_setup.md
+carry verify/docs/framework/approvals.md
+carry verify/docs/framework/doc_map.md
+carry verify/docs/framework/eda_setup.md
 carry verify/docs/reports/README.md
 carry verify/docs/reports/report_template.md
 carry verify/docs/features/README.md

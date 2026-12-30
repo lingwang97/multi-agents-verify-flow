@@ -41,7 +41,7 @@ Three transaction classes, one per direction: `<mod>_sequence_item` from sequenc
 
 ## Expected values come from the specification
 
-Never derive them from the RTL, not in a scoreboard, a reference model or an assertion: a check copied from the design cannot find its bugs. Where the specification is silent or allows two readings, stop and report it. In doc mode reading the RTL needs an approved request (ops §1 "RTL access").
+Never derive them from the RTL, not in a scoreboard, a reference model or an assertion: a check copied from the design cannot find its bugs. Where the specification is silent or allows two readings, stop and report it. In doc mode reading the RTL needs an approved request (`docs/framework/approvals.md` "RTL access").
 
 ## Reference model
 

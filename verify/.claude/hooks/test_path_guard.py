@@ -92,7 +92,7 @@ def scope_cases():
         run("deliver: design/ mode=%s" % m, "deny", "Edit", W(os.path.join(db, "design", "spec.md")), True, m, dl)
         run("deliver: uvc driver mode=%s" % m, "deny", "Edit", W(drv), True, m, dl)
     run("review: look-alike dir docs/review_x", "deny", "Write", W(os.path.join(V, "docs", "review_x", "r.md")), True, "auto", rv)
-    run("review: ../ out of docs/review", "deny", "Write", W(os.path.join(V, "docs", "review", "..", "ops", "x.md")), True, "auto", rv)
+    run("review: ../ out of docs/review", "deny", "Write", W(os.path.join(V, "docs", "review", "..", "framework", "x.md")), True, "auto", rv)
     run("review: relative path", "allow", "Write", W("docs/review/r.md"), True, "auto", dict(rv, cwd=V))
     run("review: deliver_bridge", "deny", "Write", W(os.path.join(db, "r.md")), True, "auto", rv)
     run("review: session state", "allow", "Write", W(state), True, "auto", rv)
@@ -146,7 +146,7 @@ tb_top/config/xprop.cfg tb_top/filelist/uvm.f tb_top/filelist/tb_top_x.f tb_top/
 tb_top/filelist/rtl_file_lst.f tb_top/filelist/include.f docs/memory/arch_memory.md docs/memory/debug/mod_a.md docs/modules/mod_a.md
 docs/features/mod_a/mod_a_features.md docs/reports/r.md docs/structure/plan.json""".split()
 # framework files, their deployed copies and the records of the user's decisions
-GATED = """script/uvm_env_config_template.json script/sflow/flow_env.sh .claude/agents/dev_agent.md docs/ops/eda_setup.md
+GATED = """script/uvm_env_config_template.json script/sflow/flow_env.sh .claude/agents/dev_agent.md docs/framework/eda_setup.md
 utils/global_pkg.sv tb_top/scripts/Makefile docs/structure/baseline/facts.txt docs/structure/accepted.json
 ../sim/wsim ../sim/wsim_oeda""".split()
 

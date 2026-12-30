@@ -11,7 +11,7 @@ flowchart LR
   OEDA -- "regressions: from passrate ≥ 80%<br/>single cases: when needed" --> VCS
 ```
 
-This page is the map. The rules themselves live in `CLAUDE.md` (commands, generation, conventions) and `docs/ops/multi_agent_ops.md` (process); every section below points there.
+This page is the map. The rules themselves live in `CLAUDE.md` (commands, generation, conventions) and the files `docs/framework/doc_map.md` lists; every section below points there.
 
 **Framework repo vs. project.** The framework repository carries no chip: its config lists no modules and nothing generated is committed. A chip project is bootstrapped from it, gets its modules through `/new-verification`, and pulls later framework versions with `/new-project sync`.
 
@@ -27,7 +27,7 @@ This page is the map. The rules themselves live in `CLAUDE.md` (commands, genera
 | bash | `wsim`, `wsim_oeda`, `file_manage.sh` |
 | Claude Code, **started from `verify/`** | multi-agent flow (hooks, agents, skills live in `verify/.claude/`) |
 
-- Older Verilator releases or a simulator-bundled UVM still run, with known incompatibilities: `/new-project` (P2) and `new_project.py check --stage project` report what this machine has, and `wsim_oeda` warns on every run. Setup and the reasons: `docs/ops/eda_setup.md`.
+- Older Verilator releases or a simulator-bundled UVM still run, with known incompatibilities: `/new-project` (P2) and `new_project.py check --stage project` report what this machine has, and `wsim_oeda` warns on every run. Setup and the reasons: `docs/framework/eda_setup.md`.
 - **csh/tcsh users:** the flow scripts are bash and do not see variables set only in `~/.cshrc` — export `UVM_HOME` and source the OSS CAD Suite `environment` where bash sees them (`~/.bashrc` / `~/.profile`).
 
 ## 2. Layout
@@ -41,7 +41,7 @@ This page is the map. The rules themselves live in `CLAUDE.md` (commands, genera
 │   ├── intf/                ← DUT ↔ interface signal connection per module              │ after the first
 │   ├── tb_top/              ← tb tops, filelists, macros, configs                       │ --guvc
 │   ├── json/                ← test-case definitions (json/case/<mod>.json)              ┘
-│   ├── docs/                ← approvals and doc map (ops), memories, features, reports
+│   ├── docs/                ← framework documents (framework/), memories, features, reports
 │   └── .claude/             ← agents, skills, rules, hooks
 ├── sim/                     ← deployed wsim / wsim_oeda + scratch runs; progress/ = the progress page
 ├── deliver_bridge/          ← exchange with the design team
@@ -153,7 +153,7 @@ flowchart LR
 
 **VCS runs by agents** (canon: `sim-flow` skill, `vcs.md`): debug_agent runs single cases on its own, at any passrate, when a case needs VCS (it passes on oEDA, fails only on VCS, or oEDA cannot run or judge it); regressions and everything bigger wait for your approval - 80% oEDA passrate is the recommended point to start them, not a condition. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
 
-Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; edits of framework files, the environment config and the structure baseline by agents need your approval, the generated environment they develop freely; agents cannot commit; doc-mode RTL reads need a grant; only debug_agent starts simulations, and its VCS regressions, coverage, gate-level and DPO runs need a grant that the leader records after you approved. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `.claude/skills/lead-flow/SKILL.md` (how the leader works) and `docs/ops/multi_agent_ops.md` (approvals, document map).
+Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; edits of framework files, the environment config and the structure baseline by agents need your approval, the generated environment they develop freely; agents cannot commit; doc-mode RTL reads need a grant; only debug_agent starts simulations, and its VCS regressions, coverage, gate-level and DPO runs need a grant that the leader records after you approved. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `.claude/skills/lead-flow/SKILL.md` (how the leader works) and `docs/framework/approvals.md` (who approves what, RTL access).
 
 ### Progress page
 
@@ -214,7 +214,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 ```mermaid
 flowchart LR
   subgraph FW["framework: you confirm every change"]
-    A["script/ · .claude/ · CLAUDE.md · docs/ops/<br/>environment config · structure baseline"]
+    A["script/ · .claude/ · CLAUDE.md · docs/framework/<br/>environment config · structure baseline"]
   end
   subgraph ENV["generated environment: developed freely"]
     M["module files<br/>uvc/&lt;mod&gt; · tests · tb_top_&lt;mod&gt; · intf/&lt;mod&gt;_if_conn<br/>one agent per module"]
@@ -243,7 +243,8 @@ flowchart LR
 
 | Question | Look at |
 |---|---|
-| Which document holds what | `docs/ops/multi_agent_ops.md` §4 (doc map) |
+| Which document holds what | `docs/framework/doc_map.md` |
+| Who approves what, how an agent gets RTL access | `docs/framework/approvals.md` |
 | Basic commands, generation, conventions | `CLAUDE.md` |
 | Generating the environment, config keys | `.claude/skills/env-gen/` |
 | Writing UVC components and test cases | `.claude/skills/env-dev/` |
@@ -252,7 +253,7 @@ flowchart LR
 | Feature list, PROGRESS and bug-log format | `docs/features/README.md`, `docs/memory/debug/_template.md` |
 | Current modules, open gaps, machine and tools | `docs/memory/arch_memory.md` (§0, §2, §3) |
 | Framework maintenance rules | `.claude/rules/maintenance.md` (R1–R9) |
-| Machine setup (oEDA toolchain, VCS/Verdi licenses and site environment) | `docs/ops/eda_setup.md` |
+| Machine setup (oEDA toolchain, VCS/Verdi licenses and site environment) | `docs/framework/eda_setup.md` |
 | A module's DUT facts and quirks | `docs/modules/<mod>.md` |
 | Framework change history | `docs/memory/fw_env_memory.md` |
 | Campaign reports | `docs/reports/` |
@@ -262,7 +263,7 @@ flowchart LR
 | Symptom | Fix |
 |---|---|
 | `register table not found` | set it in `/new-verification` (register-table step); RAL cases need it |
-| `WARNING: Verilator x.y is older than the recommended 5.054` | install a recent OSS CAD Suite; until then isolate each incompatible form with `OPEN_EDA` (`docs/ops/eda_setup.md`) |
+| `WARNING: Verilator x.y is older than the recommended 5.054` | install a recent OSS CAD Suite; until then isolate each incompatible form with `OPEN_EDA` (`docs/framework/eda_setup.md`) |
 | `WARNING: <dir> is not UVM-1.2` / UVM parse errors on Verilator | point `UVM_HOME` at an Accellera UVM-1.2 tree, not a simulator-bundled one |
 | Verilator syntax error at `uvm_config_db #(<pkg>::<type>)::get/set`, or a function without a return type | an older module generated before the fix: isolate it like the current templates do (class-scope `typedef` / `function void` under `` `ifdef OPEN_EDA ``) |
 | oEDA keeps running old code after an edit | redeploy (`file_manage.sh`) — the current `wsim_oeda` rebuilds on source changes; to force a rebuild delete `sim/oeda_build/` |

@@ -1,6 +1,6 @@
 # arch_memory
 
-Project state for this verify tree: the architecture/module table (in a chip project this section holds the chip's module table), the system bring-up checklist, the open development gaps and the machine and tools the flows run on. Read before structural changes and append project state here - not policy: framework rules live in the carried rule files (`.claude/rules/maintenance.md` and the other canons of the ops §4 doc map) and history lives in the logs. Renumbering rule: `.claude/rules/maintenance.md` R6. Last updated 2026-12-29. Change history: `git log -- docs/memory/arch_memory.md` (framework changes: `docs/memory/fw_env_memory.md`).
+Project state for this verify tree: the architecture/module table (in a chip project this section holds the chip's module table), the system bring-up checklist, the open development gaps and the machine and tools the flows run on. Read before structural changes and append project state here - not policy: framework rules live in the carried rule files (`.claude/rules/maintenance.md` and the other canons of `docs/framework/doc_map.md`) and history lives in the logs. Renumbering rule: `.claude/rules/maintenance.md` R6. Last updated 2026-12-30. Change history: `git log -- docs/memory/arch_memory.md` (framework changes: `docs/memory/fw_env_memory.md`).
 
 **TOC**: §0 architecture state → §1 system bring-up checklist → §2 open development gaps → §3 machine and tools.
 
@@ -33,6 +33,6 @@ No open gaps.
 
 ## 3. Machine and tools
 
-What this project's flows run on, at most 10 lines, updated when a tool or the rc file changes. Recorded by `/new-project` (P2); setup steps and recommended versions: `docs/ops/eda_setup.md`. Tool paths as `$EDA_ROOT/...` or shared-root absolutes, user-level paths as `$HOME/...`; license variables by name only, never their values.
+What this project's flows run on, at most 10 lines, updated when a tool or the rc file changes. Recorded by `/new-project` (P2); setup steps and recommended versions: `docs/framework/eda_setup.md`. Tool paths as `$EDA_ROOT/...` or shared-root absolutes, user-level paths as `$HOME/...`; license variables by name only, never their values.
 
 - To be filled in: the rc file that holds the tool variables; license variable names (set or not); confirmed tool versions with the date (Verilator, UVM, VCS, Verdi, compiler, lz4/zlib, waveform viewer); site init script and modules; findings of `new_project.py check --stage project` accepted as they are, with the reason.

@@ -231,7 +231,7 @@ function print_result()
         log 1 "simulation stopped by -timeout $OPTS_TIMEOUT"
     elif [[ -z $uvm_error ]] && grep -qE "$LICENSE_ERR_RE" sim.log; then
         result="license_error"      # simv got no runtime license: no UVM report summary
-        log 1 "VCS runtime license error (sim.log) - an environment problem, not a test failure (docs/ops/eda_setup.md)"
+        log 1 "VCS runtime license error (sim.log) - an environment problem, not a test failure (docs/framework/eda_setup.md)"
     fi
 	echo "$1			$result" >> ${sim_dir}/result.txt
 
@@ -679,7 +679,7 @@ function buildUvmCase()
             log 1 "compile failed before vcs wrote compile.log (make exit $mrc) - see the wsim output above"
         elif [[ $mrc -ne 0 || ! -e simv ]] && grep -qE "$LICENSE_ERR_RE" compile.log; then
             creason="license_error"
-            log 1 "VCS license error (compile.log) - an environment problem, not a test failure: check SNPSLMD_LICENSE_FILE / LM_LICENSE_FILE (docs/ops/eda_setup.md)"
+            log 1 "VCS license error (compile.log) - an environment problem, not a test failure: check SNPSLMD_LICENSE_FILE / LM_LICENSE_FILE (docs/framework/eda_setup.md)"
         elif [[ $mrc -eq 124 ]]; then
             creason="compile_timeout"
             log 1 "compile stopped by -timeout $OPTS_TIMEOUT"

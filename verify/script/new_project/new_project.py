@@ -861,7 +861,7 @@ def write_shell_setup(entries, shell_override, doit, replace=False):
 
 
 # ------------------------------------------------------------- oEDA toolchain
-# Recommended versions: docs/ops/eda_setup.md "Recommended toolchain" (single home).
+# Recommended versions: docs/framework/eda_setup.md "Recommended toolchain" (single home).
 VERILATOR_RECOMMENDED = (5, 54)
 VERILATOR_GUESS = ("~/tools/oss-cad-suite/bin/verilator", "/opt/oss-cad-suite/bin/verilator",
                    "/tools/oss-cad-suite/bin/verilator", "/usr/local/oss-cad-suite/bin/verilator")
@@ -1195,7 +1195,7 @@ def toolchain_findings(root=None, probe_license=False):
         if os.path.isfile(fe):
             lsf_on = _sh_get(read_text(fe)[0], "WSIM_LSF_ENABLE") == "TRUE"
     rec = "%d.%03d" % VERILATOR_RECOMMENDED
-    doc = "docs/ops/eda_setup.md"
+    doc = "docs/framework/eda_setup.md"
     out = {}
     v = verilator_info()
     if not v:
@@ -1318,7 +1318,7 @@ def toolchain_findings(root=None, probe_license=False):
         else:
             out["vcs_license"] = ("WARN", "neither %s is set in this session - VCS compiles then fail with 'Cannot find "
                                   "license file' unless the site environment sets them; put them (or the site init) in "
-                                  "the rc, restart Claude Code, confirm with `check --probe-license` (docs/ops/eda_setup.md)"
+                                  "the rc, restart Claude Code, confirm with `check --probe-license` (docs/framework/eda_setup.md)"
                                   % " nor ".join(LICENSE_VARS))
     else:
         out["vcs"] = ("WARN", "vcs not found (PATH, $VCS_HOME, installs next to Verilator or Verdi) - the VCS flow then runs as "
@@ -1777,7 +1777,7 @@ def _hook_loaded(root, repo):
             "with a leading ! do not pass the hooks: let Claude run the check.)" % _posix(root))
 
 
-CLAUDE_CODE_MIN = (2, 1, 295)   # onFailure on hooks; home of the reason: docs/ops/eda_setup.md "Agent environment"
+CLAUDE_CODE_MIN = (2, 1, 295)   # onFailure on hooks; home of the reason: docs/framework/eda_setup.md "Agent environment"
 
 
 def _claude_code_finding():
@@ -1791,7 +1791,7 @@ def _claude_code_finding():
     if tuple(int(x) for x in m.groups()) < CLAUDE_CODE_MIN:
         return ("WARN", "claude_code", "%s.%s.%s is older than %s: `onFailure` of the write guard has no documented effect "
                 "there, so a guard that fails to run may let calls through - update Claude Code "
-                "(docs/ops/eda_setup.md \"Agent environment\")" % (m.groups() + (need,)))
+                "(docs/framework/eda_setup.md \"Agent environment\")" % (m.groups() + (need,)))
     return ("READY", "claude_code", "%s.%s.%s (needed: %s or later)" % (m.groups() + (need,)))
 
 
@@ -2128,9 +2128,12 @@ def module_name_re(mods):
     return re.compile(r"\b(?:%s)_(?:%s)\w*|(?<!`)`(?:%s)`(?!`)" % (alt, sfx, alt))
 
 
-def _doc_map_globs(ops_text):
-    """First-column backticked paths of the ops §4 doc-map table, as fnmatch globs."""
-    m = re.search(r"(?ms)^## 4\..*?(?=^## |\Z)", ops_text)
+DOC_MAP = "docs/framework/doc_map.md"
+
+
+def _doc_map_globs(text):
+    """First-column backticked paths of the doc map's table "Documents", as fnmatch globs."""
+    m = re.search(r"(?ms)^## Documents\s*$.*?(?=^## |\Z)", text)
     out = []
     for line in (m.group(0) if m else "").split("\n"):
         if not line.startswith("|"):
@@ -2148,14 +2151,14 @@ def _doc_map_globs(ops_text):
 
 # documents cited by section number: how a citation names them, and the file
 SECTION_DOCS = (
-    (r"(?:\bops|multi_agent_ops(?:\.md)?`?)", "docs/ops/multi_agent_ops.md"),
     (r"(?:\barch|arch_memory(?:\.md)?`?)", "docs/memory/arch_memory.md"),
 )
 
 
 def _section_ref_errors(verify, texts):
     """[(file, line, detail)] of citations whose section does not exist. texts = {verify-relative path: lines}.
-    Checked: <doc> §N[.M] with its /, - and `and` lists, a quoted name behind it, and `<file>.md` "<name>"."""
+    Checked: <doc> §N[.M] with its /, - and `and` lists, a quoted name behind it, `<file>.md` "<name>", every .md path
+    below .claude/, docs/framework/ and its old name docs/ops/, and the numbered sections of the retired operations runbook ("ops" plus a number)."""
     def body(rel):
         p = os.path.join(verify, *rel.split("/"))
         return read_text(p)[0] if os.path.isfile(p) else None
@@ -2166,6 +2169,7 @@ def _section_ref_errors(verify, texts):
             parts = re.split(r"(?m)^#{2,3} (\d+(?:\.\d+)?)\.? ", t)
             secs = dict(zip(parts[1::2], parts[2::2]))
             docs.append((re.compile(rx + r" \(?§(\d+(?:\.\d+)?)((?:(?:/|-|–|, | and )§\d+(?:\.\d+)?)*)(?: \"([^\"]+)\")?"), rel, t, secs))
+    path_rx = re.compile(r"(?<![\w./<-])(?:verify/)?((?:\.claude|docs/framework|docs/ops)/[\w./-]+\.md)\b")
     file_rx = re.compile(r"`((?:verify/)?(?:\.claude|docs)/[\w./-]+\.md|(?:verify/)?CLAUDE\.md)`,? \(?\"([^\"]+)\"")
     out, cache = [], {}
     for f, lines in texts.items():
@@ -2177,6 +2181,11 @@ def _section_ref_errors(verify, texts):
                             out.append((f, n, "cites §%s of %s - no such section" % (num, rel)))
                     if m.group(3) and m.group(1) in secs and m.group(3) not in secs[m.group(1)]:
                         out.append((f, n, "cites \"%s\" in §%s of %s - not there" % (m.group(3), m.group(1), rel)))
+            if re.search(r"\bops §\d", line):
+                out.append((f, n, "cites a numbered ops section - retired: docs/framework/approvals.md or %s" % DOC_MAP))
+            for m in path_rx.finditer(line):
+                if not os.path.isfile(os.path.join(verify, *m.group(1).split("/"))):
+                    out.append((f, n, "names %s - no such file" % m.group(1)))
             for m in file_rx.finditer(line):
                 rel = m.group(1)[len("verify/"):] if m.group(1).startswith("verify/") else m.group(1)
                 if rel not in cache:
@@ -2253,14 +2262,16 @@ def audit(repo):
                         res.append(("FAIL", "rewrite", "%s:%d holds '%s' but is not in the %s rewrite files of vars.json (maintenance.md R7)"
                                     % (f, n, needle, v["id"])))
     # doc-map coverage of carried .md files
-    ops = os.path.join(verify, "docs", "ops", "multi_agent_ops.md")
-    globs = _doc_map_globs(read_text(ops)[0]) if os.path.isfile(ops) else []
+    dm = os.path.join(verify, *DOC_MAP.split("/"))
+    globs = _doc_map_globs(read_text(dm)[0]) if os.path.isfile(dm) else []
+    if not globs:
+        res.append(("FAIL", "doc-map", "%s is missing or has no table under '## Documents'" % DOC_MAP))
     for f in carried:
-        if not f.endswith(".md"):
+        if not f.endswith(".md") or not globs:
             continue
         rel = f[len("verify/"):] if f.startswith("verify/") else f
         if not any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(f, g) for g in globs):
-            res.append(("FAIL", "doc-map", "%s is carried but not in the ops section 4 doc map" % f))
+            res.append(("FAIL", "doc-map", "%s is carried but not in %s" % (f, DOC_MAP)))
     # citations of a section: number and quoted name must exist (maintenance.md R6). The framework log cites
     # sections as they were at its time
     cited = dict(vtexts)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rtl_access.py - leader-side helper for the RTL-access grants (ops §1 "RTL access").
+"""rtl_access.py - leader-side helper for the RTL-access grants (docs/framework/approvals.md "RTL access").
 
   mode                       show the RTL-access mode (doc / pre-research) and the design root
   list                       list the active grants

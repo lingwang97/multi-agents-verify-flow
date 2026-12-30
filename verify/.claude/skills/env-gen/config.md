@@ -2,7 +2,7 @@
 
 Home of the config keys. The generator enforces the rules (`config_errors` in `gen_uvm_env.py`); `python3 script/env_tools/config_view.py -c <cfg>` runs the same check and draws the levels. `gen_uvm_env.py --gcfg -o <dir>` writes an example config with one module per typical combination to `<dir>/script/`; it never replaces an existing config.
 
-The config records a decision of the user: every change needs their approval first (ops §1).
+The config records a decision of the user: every change needs their approval first (`docs/framework/approvals.md`).
 
 ## Top level
 

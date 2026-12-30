@@ -23,7 +23,7 @@ paths:
 
 | Class | Files | Who changes it | User asked first |
 |---|---|---|---|
-| **Framework** | `script/`, `.claude/`, `CLAUDE.md`, `README.md`, `docs/ops/`, the templates and READMEs under `docs/` and `deliver_bridge/`; the deployed copies `utils/`, `tb_top/scripts/`, `sim/wsim*` | the leader, or the agent it dispatches with the user's approval; the copies only through `script/file_manage.sh` | **yes** |
+| **Framework** | `script/`, `.claude/`, `CLAUDE.md`, `README.md`, `docs/framework/`, the templates and READMEs under `docs/` and `deliver_bridge/`; the deployed copies `utils/`, `tb_top/scripts/`, `sim/wsim*` | the leader, or the agent it dispatches with the user's approval; the copies only through `script/file_manage.sh` | **yes** |
 | **Decision records** | `script/uvm_env_config_template.json`, `docs/structure/baseline/`, `docs/structure/accepted.json` | whoever records the decision of the user | **yes** |
 | **Module and subsystem files** | list below | dev_agent develops them, debug_agent fixes them; each only its own module or subsystem | no |
 | **Shared environment files** | list below | dev_agent, the files its dispatch names; debug_agent for a fix, under the same condition | no |

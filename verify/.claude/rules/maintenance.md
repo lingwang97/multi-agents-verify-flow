@@ -7,7 +7,7 @@ paths:
   - ".claude/skills/**/SKILL.md"
   - ".claude/skills/**/*.py"
   - ".claude/skills/new-project/**"
-  - "docs/ops/**"
+  - "docs/framework/doc_map.md"
   - "docs/memory/fw_env_memory.md"
   - "script/env_tools/**"
   - "script/new_project/**"
@@ -18,7 +18,7 @@ paths:
 
 # Maintenance rules (R1-R9)
 
-Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a framework file is opened: `CLAUDE.md`, `.claude/`, `docs/ops/`, the framework log or the tools under `script/` (not the environment config). Project records (`docs/memory/arch_memory.md`, `docs/modules/`, `docs/features/`, the agent logs), case JSON and the reference files of the skills do not load them - every dev/debug dispatch reads those; read this file yourself before an R2 change there.
+Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a framework file is opened: `CLAUDE.md`, `.claude/`, the doc map, the framework log or the tools under `script/` (not the environment config). Project records (`docs/memory/arch_memory.md`, `docs/modules/`, `docs/features/`, the agent logs), case JSON, the reference files of the skills and the other files of `docs/framework/` do not load them - agents and people read those during their work; read this file yourself before you change one of them.
 
 ### Criteria for a framework change
 
@@ -29,7 +29,7 @@ Weigh every proposal against these four and name the trade-off:
 - **Extensible**: does a new module, agent or project need no edit of it?
 - **Maintainable**: how many places does the next change touch, and does a check (audit, hook, test) find a missed one?
 
-Where an instruction belongs: others must know it -> shared file (`CLAUDE.md`, ops §1); it holds when a file is opened -> rule; it starts with a task or has several readers -> skill; one agent needs it every time -> its charter.
+Where an instruction belongs: others must know it -> shared file (`CLAUDE.md`; a procedure only some need: a file it points to, like `docs/framework/approvals.md`); it holds when a file is opened -> rule; it starts with a task or has several readers -> skill; one agent needs it every time -> its charter.
 
 ### R1. Instruction files stay module-agnostic
 - **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the skills) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.
@@ -55,17 +55,17 @@ Where an instruction belongs: others must know it -> shared file (`CLAUDE.md`, o
 - **History (framework lifts):** the **framework repo's** `fw_env_memory.md` and its git log (R6) - a project's `fw_env_memory.md` starts at its bootstrap and holds none of it.
 
 ### R6. Documentation governance: canonical homes, summary+link, citation sweeps
-- **Rule:** every fact class has ONE canonical home; other docs keep a short summary plus a pointer, never a full restatement. The canonical map - the home of every fact class - is the doc map in `docs/ops/multi_agent_ops.md` §4; keep it there, not a second list here. Rule/doc change history is the **framework repo's** git log - a project's log starts at its bootstrap, so history questions route to the framework repository (arch_memory keeps only a Last-updated date).
+- **Rule:** every fact class has ONE canonical home; other docs keep a short summary plus a pointer, never a full restatement. The canonical map - the home of every fact class - is `docs/framework/doc_map.md`; keep it there, not a second list here. Rule/doc change history is the **framework repo's** git log - a project's log starts at its bootstrap, so history questions route to the framework repository (arch_memory keeps only a Last-updated date).
 - **Promotion:** per-agent logs (`fw_env_memory`, `dev/`, `debug/`, `deliver/`, taskboard) record *what happened*; a stable fact distilled from a log is **promoted** into `docs/modules/<mod>.md` and the log entry marked "promoted" — never copy canon into logs.
 - **Carried vs project files:** a carried file (`manifest.txt` class `carry`) never points into the content of a reset or state file - a fw_env entry, a deployment record, a taskboard row: in a project those files start fresh and the pointer dangles. Point at the canon instead.
 - **Anchors:** arch_memory holds only project state; renumbering it requires a grep-guided citation sweep over every `arch §N` reference in every spelling (e.g. `arch_memory.md` §N, "§0 ... and §N"). When a policy changes: edit the canonical home first, then sync the summaries.
 - **Why:** a policy restated in several files needs synchronized edits on every change, and §-number references drift when sections move.
-- **Check:** before editing a rule, find its canonical home via the doc map (ops §4); grep the old wording afterwards to catch missed summaries. `new_project.py audit` fails on a reference to a section that does not exist (`ops §N`, `arch §N`, the test-case manual, a quoted section name behind a file or § reference).
+- **Check:** before editing a rule, find its canonical home via the doc map; grep the old wording afterwards to catch missed summaries. `new_project.py audit` fails on a reference to something that does not exist: `arch §N`, a quoted section name behind a file or § reference, a `.md` path under `.claude/` or `docs/framework/`, and the retired `ops` section numbers. Cite a section by file and quoted name; only `arch_memory` keeps numbers.
 
 ### R7. New project values are registered in `script/new_project/vars.json`
 - **Rule:** any new value a project must define (a `flow_env.sh` setting, a top-level config knob, a filelist the user fills, an identity token in docs) is added to `vars.json` in the same change, with its `stage` (project → `/new-project`, verification → `/new-verification`), target, prompt, validation and deferrability; files a new chip must carry or reset go into `manifest.txt`.
 - **Why:** `/new-project` interviews exactly what the registry lists - an unregistered value is silently skipped and the new project inherits the old chip's value.
-- **Check:** `python3 script/new_project/new_project.py audit` before committing any framework change (every tracked file classified in `manifest.txt`, no module names in carried text, every carried `.md` in the ops §4 doc map, every `flow_env.sh` variable / config key registered, every occurrence of a registered value inside its rewrite files; bootstrap refuses to run while it fails). For bigger changes also bootstrap into a scratch dir under `sim/`, `new_project.py set/apply/check`, `--guvc` one module, one oEDA smoke.
+- **Check:** `python3 script/new_project/new_project.py audit` before committing any framework change (every tracked file classified in `manifest.txt`, no module names in carried text, every carried `.md` in the doc map, every `flow_env.sh` variable / config key registered, every occurrence of a registered value inside its rewrite files; bootstrap refuses to run while it fails). For bigger changes also bootstrap into a scratch dir under `sim/`, `new_project.py set/apply/check`, `--guvc` one module, one oEDA smoke.
 
 ### R8. A framework change that existing projects must finish by hand gets an `Existing projects:` line
 - **Rule:** when a framework change needs a hand step in projects bootstrapped earlier - a template change the generator cannot merge by itself (a file split, renamed or moved), an edit to a reset or state file (arch_memory, taskboard), a one-time sync conflict - its `docs/memory/fw_env_memory.md` entry carries one line starting exactly `- Existing projects:` that names the action.

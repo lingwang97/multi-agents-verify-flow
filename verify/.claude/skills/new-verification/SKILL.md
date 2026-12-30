@@ -6,7 +6,7 @@ argument-hint: "<requirement>"
 
 # New-requirement intake (leader)
 
-The leader runs this procedure on every brand-new verification request, for the requirement at the end. This skill is the canon of the intake; roles, tiers and gates are in `docs/ops/multi_agent_ops.md`.
+The leader runs this procedure on every brand-new verification request, for the requirement at the end. This skill is the canon of the intake; roles and dispatch are in the `lead-flow` skill, approvals in `docs/framework/approvals.md`.
 
 `NP` = `python3 script/new_project/new_project.py`, run from `verify/`. Every value the procedure needs is a registry variable of stage `verification` (`script/new_project/vars.json`), read with `NP detect|scan`, recorded with `NP set` and written with `NP apply --stage verification` only after the user confirms. Interview style everywhere: AskUserQuestion, at most 4 questions per call, options = detected/scanned candidates (with where they came from), "keep current", default, "defer"; free text through "Other". Questions to the user follow the reply language of the CLAUDE.md Language rule (`reply_language`), whatever language the skill text, the registry prompts and the `NP` output are in: translate the variable prompts, option labels and table headers; variable ids, paths, commands and values stay verbatim.
 
@@ -20,7 +20,7 @@ In a bootstrapped repo (`script/new_project/answers.json` has `bootstrapped_from
 
 ## Step 1 - verification inputs
 
-`NP detect --stage verification`; ask `spec_dir` (architecture/design/plan documents, or `none` = pre-research mode on reference RTL) and `rtl_dir` (inside the design database; design root: `verify/CLAUDE.md`); `NP set`. `spec_dir` sets the RTL-access mode (ops §1); both go into the plan table and the spec2json task.
+`NP detect --stage verification`; ask `spec_dir` (architecture/design/plan documents, or `none` = pre-research mode on reference RTL) and `rtl_dir` (inside the design database; design root: `verify/CLAUDE.md`); `NP set`. `spec_dir` sets the RTL-access mode (`docs/framework/approvals.md` "RTL access"); both go into the plan table and the spec2json task.
 
 ## Step 2 - plan table and decision
 
@@ -36,7 +36,7 @@ Present the stages as a plan table personalized to the requirement; per stage st
 | 5 | review_agent | code review, P0/P1/P2 report | optional — user decides |
 | 6 | deliver_agent | status feedback to the design side | optional — user decides |
 
-Ask via AskUserQuestion: (a) adopt the full pipeline; (b) adopt with named stages skipped; (c) custom instructions. The pipeline is an entry suggestion only - **it never bypasses existing gates** (spec2json/json2env invocation approvals, feature-list confirmation, approvals of framework files and decision records all still apply, per ops §1 and the charters). Write the decision and the final plan to `docs/memory/leader_taskboard.md` and update it at every stage transition.
+Ask via AskUserQuestion: (a) adopt the full pipeline; (b) adopt with named stages skipped; (c) custom instructions. The pipeline is an entry suggestion only - **it never bypasses existing gates** (spec2json/json2env invocation approvals, feature-list confirmation, approvals of framework files and decision records all still apply, per `docs/framework/approvals.md` and the charters). Write the decision and the final plan to `docs/memory/leader_taskboard.md` and update it at every stage transition.
 
 ## After stage 1 - partition, config and register table
 
@@ -59,7 +59,7 @@ The R2 sync rewrote the state docs (arch §0/§2, `docs/modules/`): ask the user
 
 The scan WARN lines (modules, packages or macros used but defined nowhere in the scan, each with a location and its `ifdef branch) and the `ifdef switches it lists are design questions for the user - a missing IP/package file, or a macro/target switch that belongs in `rtl_define.f`; ask, do not guess.
 
-Summary table → confirm → `NP apply --stage verification` → `NP check --stage verification --lint [--define NAME[=VAL]]` (Verilator lint of the lists, `--define` for a target switch not yet in `rtl_define.f`; where Verilator is not on PATH, run the printed command where it is) → deferred items: one taskboard row for all of them, pointing at `NP status --stage verification` (`answers.json` holds the list); one fw_env entry. Later `--guvc` runs keep them. The scan reads structure only (file, module, package, include names); it is not RTL behaviour reading, so the ops §1 RTL-access rule does not apply - in doc mode its hierarchy output feeds the file lists and the tb_top DUT wiring, not the spec analysis.
+Summary table → confirm → `NP apply --stage verification` → `NP check --stage verification --lint [--define NAME[=VAL]]` (Verilator lint of the lists, `--define` for a target switch not yet in `rtl_define.f`; where Verilator is not on PATH, run the printed command where it is) → deferred items: one taskboard row for all of them, pointing at `NP status --stage verification` (`answers.json` holds the list); one fw_env entry. Later `--guvc` runs keep them. The scan reads structure only (file, module, package, include names); it is not RTL behaviour reading, so the rule of `docs/framework/approvals.md` "RTL access" does not apply - in doc mode its hierarchy output feeds the file lists and the tb_top DUT wiring, not the spec analysis.
 
 ## New chip
 

@@ -11,7 +11,7 @@ What goes beyond the everyday commands of `SKILL.md`: builds, environment faults
 
 ## Environment, not the test
 
-These look like a failure of the case. Do not change verification code: stop, report the finding with the invocation dir; the fix is the row of the same name in `docs/ops/eda_setup.md` "oEDA one-time setup". `python3 script/new_project/new_project.py check --stage project` names it too.
+These look like a failure of the case. Do not change verification code: stop, report the finding with the invocation dir; the fix is the row of the same name in `docs/framework/eda_setup.md` "oEDA one-time setup". `python3 script/new_project/new_project.py check --stage project` names it too.
 
 | Seen | Finding |
 |---|---|

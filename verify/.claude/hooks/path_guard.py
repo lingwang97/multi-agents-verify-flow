@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse guard for the multi-agent verification flow (2026-11-17).
 
-Enforces the rules from docs/ops/multi_agent_ops.md §1 (what the hook does: .claude/rules/hooks.md):
+Enforces the rules from docs/framework/approvals.md (what the hook does: .claude/rules/hooks.md):
 
 1. Write/Edit/MultiEdit/NotebookEdit may only touch files under the
    writable roots: verify/ (the project dir), deliver_bridge/, sim/.
@@ -19,7 +19,7 @@ Enforces the rules from docs/ops/multi_agent_ops.md §1 (what the hook does: .cl
    gate (verified live 2026-11-23: auto mode let it through), so the call
    is blocked instead. The main session is not affected.
 
-4. RTL access (2026-11-24, ops §1): in doc mode (the intake's spec_dir is a
+4. RTL access (2026-11-24, approvals.md): in doc mode (the intake's spec_dir is a
    real directory) a subagent Read/Grep/Glob of the design database -
    the design root, anything inside it, or a search rooted above it - is
    blocked unless the leader recorded a per-task grant for that agent and
@@ -59,7 +59,7 @@ import time
 
 # Gated paths, relative to the repo root with the project dir as verify/. The other framework files are the
 # `carry` lines of the framework's file list (carried(): instruction files, templates and READMEs under docs/).
-GATED_PREFIXES = ("verify/script/", "verify/.claude/", "verify/docs/ops/",
+GATED_PREFIXES = ("verify/script/", "verify/.claude/", "verify/docs/framework/",
                   "verify/utils/", "verify/tb_top/scripts/",   # deployed copies of script/
                   "verify/docs/structure/baseline/")           # changed only by a re-baseline the user approved
 GATED_FILES = {"verify/claude.md", "sim/wsim", "sim/wsim_oeda",
@@ -254,7 +254,7 @@ def _check_rtl_read(target, data):
                 return
     sys.stderr.write(
         "[path_guard] BLOCKED: %s reading the design database (%s) - doc mode, no RTL-access grant.\n"
-        "Stop and put an RTL ACCESS REQUEST in your report (ops §1): category (spec ambiguity / "
+        "Stop and put an RTL ACCESS REQUEST in your report (docs/framework/approvals.md): category (spec ambiguity / "
         "suspected issue / gray-box), the exact question, the smallest file/module scope, how the answer "
         "is used, and the no-RTL alternative (ask the design side). The leader asks the user.%s\n"
         % (agent, rel, " A search rooted above the design root also needs a grant - narrow the path to verify/." if above else ""))
