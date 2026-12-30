@@ -56,7 +56,7 @@ changed config, is DRIFT. An added fact is planned (a structured planned item ma
 (accepted.json) or UNPLANNED. A structured planned item without a match is NOT FOUND, a free-text item a manual
 check until accepted.json closes it. A schema error stops the check. A changed generator hash is noted only.
 
-Overlay JSON (all keys optional; spec2json writes one per proposal):
+Overlay JSON (all keys optional; spec2json_agent writes one per proposal):
   {"planned":   {"<mod>|_test|_test:<lvl>": ["hand-built item"]}, # dashed orange boxes; _test = every level
    "checks":    {"<mod>": [["<vplan id>", "<component>", "what"]]}, # notes on UVC components: instance name
                                                                # or its short form ("monitor" = <mod>_monitor_h)
@@ -67,7 +67,7 @@ Overlay JSON (all keys optional; spec2json writes one per proposal):
 A planned item is free text (manual check in --compare) or structured, the
 plan.json schema below (mod/level come from the overlay key when omitted).
 
-docs/structure/plan.json (planned items added after the freeze; dev_agent / spec2json):
+docs/structure/plan.json (planned items added after the freeze; dev_agent / spec2json_agent):
   {"planned": [
     {"id": "A1", "mod": "<mod>", "class": "<class>", "inst": "<inst>", "under": "<inst>", "desc": "..."},
     {"id": "A2", "mod": "<mod>", "connect": ["<src>", "<dst>"], "desc": "..."},

@@ -71,7 +71,7 @@ cd <new-repo> && git init && cd verify && claude          # start Claude Code he
 - Every value is **proposed from what the tools detect, then confirmed by you** — nothing is written before you approve the summary. Answers are recorded in `script/new_project/answers.json` (commit it).
 - P2 checks the toolchain against the recommended versions; P3 sets the server values in `script/sflow/flow_env.sh` (LSF, python, DPO, and `agent_vcs_max_jobs`, the agents' concurrent VCS runs, default 3).
 
-**Later framework updates** — in the project, run `/new-project sync <framework-repo>`: each carried file is compared three ways (the framework version the project last took, the framework's latest commit, the project's file) with the project's own values applied first. Untouched files take the update, edits on both sides are merged, a real conflict leaves the framework version in `<file>.fw-new` for you to resolve, and every file the framework deleted is confirmed one by one. Generated files and chip state are never touched — after a sync that changed the generators or flow scripts, redeploy (`bash script/file_manage.sh`) and let json2env rerun `--guvc`: it merges the template changes into your generated files and keeps your edits.
+**Later framework updates** — in the project, run `/new-project sync <framework-repo>`: each carried file is compared three ways (the framework version the project last took, the framework's latest commit, the project's file) with the project's own values applied first. Untouched files take the update, edits on both sides are merged, a real conflict leaves the framework version in `<file>.fw-new` for you to resolve, and every file the framework deleted is confirmed one by one. Generated files and chip state are never touched — after a sync that changed the generators or flow scripts, redeploy (`bash script/file_manage.sh`) and let json2env_agent rerun `--guvc`: it merges the template changes into your generated files and keeps your edits.
 
 ## 4. Quick start B — run a case
 
@@ -118,24 +118,24 @@ An oEDA pass is **necessary, never sufficient**: functional coverage, SVA and ga
 | See where every module stands | `python3 script/env_tools/progress.py --watch 60`, then open `sim/progress/index.html` (section 6, "Progress page") |
 | Debug a failed case | progress page → `Failing cases` or the module's case table: first error in its context, log, seed, rerun command, `Open at the error` (waveform) |
 | Compare the two flows | `/conv-report`; at a glance: `oEDA and VCS disagree` on the progress page |
-| Add / remove a module | via `/new-verification` (spec2json → json2env) — never by hand |
+| Add / remove a module | via `/new-verification` (spec2json_agent → json2env_agent) — never by hand |
 | New design files arrived | rerun `/new-verification` → design-input step shows what changed |
 
 ## 6. The multi-agent flow
 
-The main Claude session is the **leader**: it plans, dispatches the agents and asks you; it does not write verification code (it edits the framework only when you ask and approve). Each agent handles one stage. Only debug_agent runs simulations: dev_agent writes a batch of cases and hands it over, debug_agent brings it to PASS and reports the coverage holes back. Modules run in parallel, with one editing dev/debug instance per module; more debug_agent instances may analyze failing cases of the same module without editing.
+The main Claude session is the **leader**: it plans, dispatches the agents and asks you; it does not write verification code (it edits the framework only when you ask and approve). Each agent handles one stage. Only debug_agent runs simulations: dev_agent writes a batch of cases and hands it over, debug_agent brings it to PASS and reports the coverage holes back. Modules run in parallel, with one editing instance (dev_agent or debug_agent) per module; more debug_agent instances may analyze failing cases of the same module without editing.
 
 ```mermaid
 flowchart LR
   R(["requirement"]) --> I["intake<br/>inputs + plan"]
-  I --> S1["1 spec2json<br/>levels + config"]
-  S1 --> S2["2 json2env<br/>--guvc · deploy"]
+  I --> S1["1 spec2json_agent<br/>levels + config"]
+  S1 --> S2["2 json2env_agent<br/>--guvc · deploy"]
   S2 --> S2b["2b design inputs<br/>scan → file lists"]
-  S2b --> S3["3 dev<br/>features · UVC · tests"]
-  S3 -->|case batch| S4["4 debug<br/>all simulations: oEDA → VCS"]
+  S2b --> S3["3 dev_agent<br/>features · UVC · tests"]
+  S3 -->|case batch| S4["4 debug_agent<br/>all simulations: oEDA → VCS"]
   S4 -->|coverage holes| S3
-  S4 --> S5["5 review"]
-  S5 --> S6["6 deliver<br/>→ design team"]
+  S4 --> S5["5 review_agent"]
+  S5 --> S6["6 deliver_agent<br/>→ design team"]
 ```
 
 **You decide at these points** (the leader asks; nothing proceeds without your answer):
@@ -143,7 +143,7 @@ flowchart LR
 | ✋ Checkpoint | What you confirm |
 |---|---|
 | intake | which stages run; spec location (doc mode) or none (pre-research on RTL) |
-| after spec2json | module partition (each proposal shown as a level diagram of its config - text side by side, SVG in the browser), config, register-table location |
+| after spec2json_agent | module partition (each proposal shown as a level diagram of its config - text side by side, SVG in the browser), config, register-table location |
 | design inputs | RTL / include / IP / macro lists proposed from a scan of the design root |
 | feature list | the module's feature points before development starts |
 | reference model | the plan before any model code is written |
@@ -201,7 +201,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `/doctor prompt-audit [docs/]` | check instruction files / docs for stale or conflicting text |
 | `python3 script/new_project/new_project.py status` | which project values are set, deferred, pending |
 | `python3 script/new_project/new_project.py check --stage project` | readiness: project values, toolchain versions, leftovers of the source project |
-| `python3 script/new_project/new_project.py audit` | framework repo only: run before committing a framework change |
+| `python3 script/new_project/new_project.py audit --tests` | framework repo only: run before committing a framework change; `--tests` also runs every `test_*.py` under `.claude/` and `script/` |
 | `python3 .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
 | `python3 .claude/hooks/vcs_access.py list` | VCS runs you approved that agents may start now |
 | `python3 script/env_tools/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
@@ -234,7 +234,7 @@ flowchart LR
 
 ## 9. Maintaining the framework (framework repo)
 
-- Change generators, flow scripts, `new_project`, hooks or instruction files in the framework repo, then run `python3 script/new_project/new_project.py audit` (every file classified in `manifest.txt`, no module names in carried text, doc map and value registry complete) before committing.
+- Change generators, flow scripts, `new_project`, hooks or instruction files in the framework repo, then run `python3 script/new_project/new_project.py audit --tests` (every file classified in `manifest.txt`, no module names in carried text, agent names in full and with a charter, doc map and value registry complete, all self-tests pass) before committing.
 - A new project-level value is registered in `script/new_project/vars.json` in the same change (`.claude/rules/maintenance.md` R7) — otherwise `/new-project` never asks for it.
 - Smoke-test on the **local test fixture** — a chip environment kept on disk but never committed (`.git/info/exclude`); how to regenerate or restore it: `docs/memory/arch_memory.md` §0.
 - Projects take the change with `/new-project sync`; a template change is then merged into their generated files by `--guvc`, hand edits stay.
@@ -275,7 +275,7 @@ flowchart LR
 | `[path_guard] BLOCKED: this wsim run needs the user's approval` | the agent proposes the run in its report; after your approval the leader records the grant |
 | `[path_guard] BLOCKED … permission mode 'auto'` | switch to default mode (Shift+Tab) to approve the edit of a framework file, then re-dispatch |
 | oEDA compile fails after a regeneration | check `git diff` on the merged files; template escapes (`\\n`) in `gen_uvm_env.py` |
-| Edited a hook | run `python3 .claude/hooks/test_path_guard.py` and `python3 .claude/hooks/test_activity_log.py` before committing |
+| Edited a hook | run `python3 script/new_project/new_project.py audit --tests` before committing |
 | Progress page: `This data is … old: progress.py is not running` | start `python3 script/env_tools/progress.py --watch 60` from `verify/`; after a sync restart a running one |
 | Progress page: `total taken from the case JSON` under `Running now` | the deployed `wsim_oeda` is older than `case_list.txt`: `bash script/file_manage.sh` |
 | Progress page: no running call under `Agents at work`, or agents only estimated (`~`) | `.claude/settings.json` needs the `activity_log.py` entries PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart and SubagentStop; restart Claude Code after adding them |

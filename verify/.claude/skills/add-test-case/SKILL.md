@@ -70,9 +70,9 @@ The script prepends `+<MOD>_BLOCK_TEST` to a block-level `VCS_MACRO_OPT` itself 
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `ERROR: --module must be a module of json/module.json` | module not in the generated index | check the name; a new module needs the config + `--guvc` first (json2env) |
-| `ERROR: Module '<mod>' has no block-level base yet` | `--level block` for a module without block support | regenerate with `has_tb_top: true` (json2env), or use `--level system` |
-| `ERROR: Subsystem '<ss>' has no subsys base yet` | `--level subsys` for a name that is a module, or a subsystem whose base pair is not generated yet | pass the subsystem's name from the config `subsystems` entry; regenerate with `--guvc` (json2env) |
+| `ERROR: --module must be a module of json/module.json` | module not in the generated index | check the name; a new module needs the config + `--guvc` first (json2env_agent) |
+| `ERROR: Module '<mod>' has no block-level base yet` | `--level block` for a module without block support | regenerate with `has_tb_top: true` (json2env_agent), or use `--level system` |
+| `ERROR: Subsystem '<ss>' has no subsys base yet` | `--level subsys` for a name that is a module, or a subsystem whose base pair is not generated yet | pass the subsystem's name from the config `subsystems` entry; regenerate with `--guvc` (json2env_agent) |
 | `ERROR: Cannot find the member env-create lines in <file>` | the target name is a module, not a subsystem (its `<mod>_subsys_base_test.sv` was hand-created) | use the config `subsystems` entry's name, or `--level block`/`system` |
 | `ERROR: Class <name> already exists in <file>` | re-ran with the same `--module`/`--function`/`--level` | pick a different `--function`, or edit the existing test |
 | `ERROR: Test key <name> already exists in <json file>` | same, JSON side | same fix |

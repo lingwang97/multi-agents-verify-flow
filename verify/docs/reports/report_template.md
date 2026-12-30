@@ -14,20 +14,20 @@ Compiled by the leader at campaign milestones (convergence/sign-off or a user-de
 | Simulator(s) | oEDA (Verilator) / VCS |
 | Report date | |
 | Compiled by | leader |
-| Contributing agents | spec2json / json2env / dev / debug / review / deliver |
+| Contributing agents | spec2json_agent / json2env_agent / dev_agent / debug_agent / review_agent / deliver_agent |
 | Intake pipeline | stages run & skipped (per `docs/memory/leader_taskboard.md`) |
 
-## 1. Scope & intake [leader + spec2json]
+## 1. Scope & intake [leader + spec2json_agent]
 
 Requirement summary; spec basis (doc paths or a pre-research RTL-mode declaration); levels covered.
 
-## 2. DUT analysis [spec2json]
+## 2. DUT analysis [spec2json_agent]
 
 Ports / parameters / behavior summary; the full DUT canon lives in `docs/modules/<mod>.md` — summarize here, point there.
 
-## 3. Verification environment [json2env + leader design inputs]
+## 3. Verification environment [json2env_agent + leader design inputs]
 
-Env structure per level (json2env); design file lists and register table (leader, `/new-verification` stage 2b; `script/new_project/answers.json`); config-knob state (history ref `docs/memory/fw_env_memory.md`).
+Env structure per level (json2env_agent); design file lists and register table (leader, `/new-verification` stage 2b; `script/new_project/answers.json`); config-knob state (history ref `docs/memory/fw_env_memory.md`).
 
 ## 4. Feature points & verification mapping [dev_agent]
 

@@ -1,4 +1,4 @@
-# debug memory: <module>
+# debug_agent log: <module>
 
 Per-module debug log of debug_agent. One file per module (`<mod>.md`), copy-created from this template. Entry format:
 

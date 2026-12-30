@@ -16,7 +16,7 @@
 
 # Register-table CSV consumed by RalGen. Only read when the selected filelist
 # compiles the RAL model (i.e. enable_ral is on somewhere); its location is
-# confirmed with the user through the spec2json intake gate before RAL is used.
+# confirmed with the user through the spec2json_agent intake gate before RAL is used.
 WSIM_REG_TABLE=""
 
 # ------------------------------------------------------------------------------

@@ -62,7 +62,7 @@ The config must be the one the environment was generated from; a config change c
 
 ## After a run
 
-1. **Structure check**, when `docs/structure/baseline/` exists: `python3 script/env_tools/envdiag.py --compare docs/structure/baseline -o docs/structure/current --log "json2env <change>"`. Exit 2 = DRIFT (a baseline fact removed or changed without a user decision, or the config changed since the freeze): stop and report the diff; the user decides (`.claude/skills/lead-flow/structure-baseline.md`).
+1. **Structure check**, when `docs/structure/baseline/` exists: `python3 script/env_tools/envdiag.py --compare docs/structure/baseline -o docs/structure/current --log "json2env_agent <change>"`. Exit 2 = DRIFT (a baseline fact removed or changed without a user decision, or the config changed since the freeze): stop and report the diff; the user decides (`.claude/skills/lead-flow/structure-baseline.md`).
 2. **`git diff`**: every changed line belongs to the change you made and no hand edit is gone.
 3. **Smoke case for debug_agent**: `<mod>_smoke_block_test` for a block-capable module, `<ss>_smoke_subsys_test` for a subsystem.
 4. **Log** every structure change (date / change / reason / impact) in `docs/memory/fw_env_memory.md`; a step that projects bootstrapped earlier must do by hand gets a `- Existing projects:` line of its own (`maintenance.md` R8).

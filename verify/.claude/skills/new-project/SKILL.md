@@ -72,7 +72,7 @@ What each tool is for, how to install it and what breaks without it: `docs/frame
 
 First ask the user to run `/doctor prompt-audit` (user-typed - Claude cannot invoke it), with the scope spelled out: `verify/CLAUDE.md` and all of `verify/.claude/` including the reference files under `.claude/skills/*/` (manuals, templates): `apply` rewrote CLAUDE.md, and this is the cheapest moment to catch leftovers of the old project (`check` already covers the source project's identity values and its module names). Fix its findings with the user's approval.
 
-Then ask (AskUserQuestion) whether to start the verification intake now: yes → invoke the `new-verification` skill with the chip as the requirement; no → stop and say `/new-verification` starts it later. Tell the user what comes there: specification/RTL inputs, module partition and config (spec2json), register table, `--guvc`, then the design-input step that scans the design root and proposes the file lists for confirmation. Do not continue without the answer.
+Then ask (AskUserQuestion) whether to start the verification intake now: yes → invoke the `new-verification` skill with the chip as the requirement; no → stop and say `/new-verification` starts it later. Tell the user what comes there: specification/RTL inputs, module partition and config (spec2json_agent), register table, `--guvc`, then the design-input step that scans the design root and proposes the file lists for confirmation. Do not continue without the answer.
 
 Commit only after the user approves (leader, `COMMIT_APPROVED=1`), including `answers.json` - the project's record of these values.
 

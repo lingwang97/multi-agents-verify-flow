@@ -84,20 +84,20 @@ def scope_cases():
     rv, dl, db = {"agent_type": "review_agent"}, {"agent_type": "deliver_agent"}, os.path.join(R, "deliver_bridge")
     state = os.path.join(os.path.expanduser("~"), ".claude", "projects", "p", "m.md")
     for m in ("default", "auto"):
-        run("review: own report mode=%s" % m, "allow", "Write", W(os.path.join(V, "docs", "review", "r.md")), True, m, rv)
-        run("review: uvc driver mode=%s" % m, "deny", "Edit", W(drv), True, m, rv)
-        run("review: script/ mode=%s" % m, "deny", "Edit", W(os.path.join(V, "script", "x.py")), True, m, rv)
-        run("deliver: status report mode=%s" % m, "allow", "Write", W(os.path.join(db, "deliver_status_m_d.md")), True, m, dl)
-        run("deliver: own log mode=%s" % m, "allow", "Edit", W(os.path.join(V, "docs", "memory", "deliver", "m.md")), True, m, dl)
-        run("deliver: design/ mode=%s" % m, "deny", "Edit", W(os.path.join(db, "design", "spec.md")), True, m, dl)
-        run("deliver: uvc driver mode=%s" % m, "deny", "Edit", W(drv), True, m, dl)
-    run("review: look-alike dir docs/review_x", "deny", "Write", W(os.path.join(V, "docs", "review_x", "r.md")), True, "auto", rv)
-    run("review: ../ out of docs/review", "deny", "Write", W(os.path.join(V, "docs", "review", "..", "framework", "x.md")), True, "auto", rv)
-    run("review: relative path", "allow", "Write", W("docs/review/r.md"), True, "auto", dict(rv, cwd=V))
-    run("review: deliver_bridge", "deny", "Write", W(os.path.join(db, "r.md")), True, "auto", rv)
-    run("review: session state", "allow", "Write", W(state), True, "auto", rv)
-    run("deliver: other agent's log", "deny", "Edit", W(os.path.join(V, "docs", "memory", "debug", "m.md")), True, "auto", dl)
-    run("debug: uvc driver (no scope)", "allow", "Edit", W(drv), True, "auto", {"agent_type": "debug_agent"})
+        run("review_agent: own report mode=%s" % m, "allow", "Write", W(os.path.join(V, "docs", "review", "r.md")), True, m, rv)
+        run("review_agent: uvc driver mode=%s" % m, "deny", "Edit", W(drv), True, m, rv)
+        run("review_agent: script/ mode=%s" % m, "deny", "Edit", W(os.path.join(V, "script", "x.py")), True, m, rv)
+        run("deliver_agent: status report mode=%s" % m, "allow", "Write", W(os.path.join(db, "deliver_status_m_d.md")), True, m, dl)
+        run("deliver_agent: own log mode=%s" % m, "allow", "Edit", W(os.path.join(V, "docs", "memory", "deliver", "m.md")), True, m, dl)
+        run("deliver_agent: design/ mode=%s" % m, "deny", "Edit", W(os.path.join(db, "design", "spec.md")), True, m, dl)
+        run("deliver_agent: uvc driver mode=%s" % m, "deny", "Edit", W(drv), True, m, dl)
+    run("review_agent: look-alike dir docs/review_x", "deny", "Write", W(os.path.join(V, "docs", "review_x", "r.md")), True, "auto", rv)
+    run("review_agent: ../ out of docs/review", "deny", "Write", W(os.path.join(V, "docs", "review", "..", "framework", "x.md")), True, "auto", rv)
+    run("review_agent: relative path", "allow", "Write", W("docs/review/r.md"), True, "auto", dict(rv, cwd=V))
+    run("review_agent: deliver_bridge", "deny", "Write", W(os.path.join(db, "r.md")), True, "auto", rv)
+    run("review_agent: session state", "allow", "Write", W(state), True, "auto", rv)
+    run("deliver_agent: other agent's log", "deny", "Edit", W(os.path.join(V, "docs", "memory", "debug", "m.md")), True, "auto", dl)
+    run("debug_agent: uvc driver (no scope)", "allow", "Edit", W(drv), True, "auto", {"agent_type": "debug_agent"})
 
 
 def config_dir_cases():
@@ -160,10 +160,10 @@ def class_cases():
                 p = w[1].replace("**", "new_file")
                 carried.append(p[len("verify/"):] if p.startswith("verify/") else "../" + p)
     for f in FREE:
-        run("dev: %s" % f, "allow", "Write", W(os.path.join(V, *f.split("/"))), True, "auto")
+        run("dev_agent: %s" % f, "allow", "Write", W(os.path.join(V, *f.split("/"))), True, "auto")
     for f in GATED + [f for f in carried if not f.startswith("../.git")]:
-        run("dev: %s" % f, "deny", "Write", W(os.path.join(V, *f.split("/"))), True, "auto")
-    run("dev: docs template, default mode", "ask", "Edit", W(os.path.join(V, "docs", "memory", "dev", "_template.md")), True, "default")
+        run("dev_agent: %s" % f, "deny", "Write", W(os.path.join(V, *f.split("/"))), True, "auto")
+    run("dev_agent: docs template, default mode", "ask", "Edit", W(os.path.join(V, "docs", "memory", "dev", "_template.md")), True, "default")
     run("main: CLAUDE.md", "allow", "Edit", W(os.path.join(V, "CLAUDE.md")), False, "auto")
 
 

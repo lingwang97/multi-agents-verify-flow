@@ -1,6 +1,6 @@
 ---
 name: lead-flow
-description: How the main session (the leader) runs the multi-agent verification flow - who may be called and how, what a dispatch must contain, parallel limits, the dev/debug handover, judging whether a dispatch is done, taking over a report, the progress view, the leader's part of VCS runs, escalation to the user. Only for the main session, never for a sub-agent. Use before the first sub-agent dispatch of a session, before proposing a VCS run, and when a report comes back or a sub-agent seems stuck.
+description: How the main session (the leader) runs the multi-agent verification flow - who may be called and how, what a dispatch must contain, parallel limits, the handover from dev_agent to debug_agent, judging whether a dispatch is done, taking over a report, the progress view, the leader's part of VCS runs, escalation to the user. Only for the main session, never for a sub-agent. Use before the first sub-agent dispatch of a session, before proposing a VCS run, and when a report comes back or a sub-agent seems stuck.
 ---
 
 # Leading the multi-agent flow
@@ -10,7 +10,7 @@ For the main session. A sub-agent that reads this follows its charter instead.
 | Read | When |
 |---|---|
 | `docs/framework/approvals.md` | before a change of a framework file or decision record, an RTL access request or a commit: who approves what |
-| `sim-flow` skill, with `vcs.md` | before the first debug dispatch of a session; `vcs.md` before every VCS proposal or dispatch, again after a context compaction |
+| `sim-flow` skill, with `vcs.md` | before the first debug_agent dispatch of a session; `vcs.md` before every VCS proposal or dispatch, again after a context compaction |
 | `structure-baseline.md` (next to this file) | when a baseline is frozen or a structure check reports an open item |
 | `new-verification` skill | a brand-new verification request |
 
@@ -30,7 +30,7 @@ The leader analyzes the user's needs, schedules the agents, analyzes their resul
 
 - registry values, through `new_project.py apply` / `resync` after the user confirmed them;
 - verification-flow code - generators, flow scripts, new_project, hooks, instruction files and docs - in the framework repo or a project;
-- any task the user assigns to the leader directly, module verification code included - not while a dev/debug instance is working on that module, and logged in the module's dev/debug memory like an agent's change.
+- any task the user assigns to the leader directly, module verification code included - not while a dev_agent or debug_agent instance is working on that module, and logged in `docs/memory/dev/<mod>.md` or `docs/memory/debug/<mod>.md` like an agent's change.
 
 Other module verification work goes to the owning agent. The approvals of `docs/framework/approvals.md` apply to the leader too: a framework file, a decision record or a new reference model needs a plan the user approved. The generated environment needs none (classes and who works when: `.claude/rules/generated-assembly.md`). The leader starts a simulation itself only in a task the user assigned to it directly.
 
@@ -48,11 +48,11 @@ The description names the module and the goal (the progress view shows it as the
 
 Every dispatch and every report gets its row in `docs/memory/leader_taskboard.md`.
 
-**Limits**: at most 6 agents in parallel; one **editing** dev/debug instance per module, other modules in parallel. **Shared environment files** (list: `generated-assembly.md`): one instance at a time may edit them, dev or debug, and no generator run meanwhile. Every module compiles them, so ask `run_scope.py` without `-m` which cases such a change affects.
+**Limits**: at most 6 agents in parallel; one **editing** instance (dev_agent or debug_agent) per module, other modules in parallel. **Shared environment files** (list: `generated-assembly.md`): one instance at a time may edit them, dev_agent or debug_agent, and no generator run meanwhile. Every module compiles them, so ask `run_scope.py` without `-m` which cases such a change affects.
 
 **Analysis mode**: when a module has many failing cases with different symptoms, add up to 2 debug_agent instances that only analyze - `mode: analysis`, disjoint case lists, the invocation dir to read. They edit no file and start no simulation; the editing instance reruns a case without a waveform first. Pass their findings to the editing instance, which fixes, reruns and writes the bug log. They count in the limit of 6.
 
-## Handover dev → debug
+## Handover dev_agent → debug_agent
 
 dev_agent and json2env_agent run no simulation and end with a handover list. Dispatch debug_agent on the module with that list, for json2env_agent with its smoke case. debug_agent brings the cases to PASS, runs the module regression with coverage and sets the feature status. Then dispatch dev_agent again with the holes that need new stimulus and the defects that need new structure, or with the next batch. Who fixes what: `sim-flow` skill, `triage.md` section 7.
 
@@ -64,7 +64,7 @@ Completion is judged on disk: a completion notification is one signal among four
 
 - DONE: read the outputs and take over.
 - ALIVE: check again later.
-- STALLED: read what is on disk, then re-dispatch from the last checkpoint (`docs/features/<mod>/PROGRESS.md` for dev, `docs/memory/debug/<mod>.md` for debug).
+- STALLED: read what is on disk, then re-dispatch from the last checkpoint (`docs/features/<mod>/PROGRESS.md` for dev_agent, `docs/memory/debug/<mod>.md` for debug_agent).
 
 Run the same check before a session ends with sub-agents still running - they end with it - and put the unfinished ones on the taskboard.
 

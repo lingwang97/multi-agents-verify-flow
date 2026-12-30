@@ -1370,8 +1370,8 @@ def collect(active_min=15):
             bugs.append({'id': 'B%d' % n, 'state': 'open' if is_open else 'fixed', 'title': b['title'], 'cause': b['f'].get('root cause', '-') or '-', 'date': b['date'], 'cases': b['f'].get('cases', '-') or '-', 'check': check_changed(b),
                          'days': max(0, int((now - parse_date(b['date'])) // 86400)) if is_open and parse_date(b['date']) else None})
         bugs.reverse()
-        ev = [(d, 'dev', t) for d, t in checkpoints(prog_path)] + [(d, 'debug', t) for d, t in checkpoints(dbgm)]
-        ev += [(x['date'], 'dev', x['title']) for x in parse_memory(devm)] + [(x['date'], 'debug', 'bug: ' + x['title']) for x in parse_memory(dbgm)]
+        ev = [(d, 'dev_agent', t) for d, t in checkpoints(prog_path)] + [(d, 'debug_agent', t) for d, t in checkpoints(dbgm)]
+        ev += [(x['date'], 'dev_agent', x['title']) for x in parse_memory(devm)] + [(x['date'], 'debug_agent', 'bug: ' + x['title']) for x in parse_memory(dbgm)]
         ev += [(stamp(i['end'], '%Y-%m-%d %H:%M'), 'sim', '%s %s %s: %d of %d passed' % (
             i['flow'], i['target'], i['state'], [s for _, s in i['runs']].count('PASS'), len(i['runs']))) for i in mine if i['state'] != 'running']
         ev += [(stamp(i['start'] or i['end'], '%Y-%m-%d %H:%M'), 'sim', '%s %s started' % (i['flow'], i['target'])) for i in mine if i['state'] == 'running']
@@ -1772,8 +1772,8 @@ def demo():
                  {'id': 'B2', 'state': 'fixed', 'title': 'monitor samples one cycle late', 'cause': 'sampled on ready, not valid && ready', 'date': '2026-12-22'}],
         'gaps': ['narrow transfers (size < 4) never sent - FP06', 'prescaler values other than 0 - FP04'],
         
-        'events': [['2026-12-23 14:31', 'sim', 'oEDA mod_a finished: 4 of 6 passed'], ['2026-12-23', 'debug', 'bug: FIFO overflow: expected data differs after full'],
-                   ['2026-12-22', 'dev', 'case batch 2 written (size_rand, fifo_stress)']]}
+        'events': [['2026-12-23 14:31', 'sim', 'oEDA mod_a finished: 4 of 6 passed'], ['2026-12-23', 'debug_agent', 'bug: FIFO overflow: expected data differs after full'],
+                   ['2026-12-22', 'dev_agent', 'case batch 2 written (size_rand, fifo_stress)']]}
     mod_b = {
         'name': 'mod_b', 'level': 'block',
         'agent': {'type': 'dev_agent', 'state': 'running', 'age_min': 1, 'since': '2026-12-23', 'activity': ['%s %s', 'Edit', 'verify/uvc/mod_b/src/mod_b_driver.sv'],
@@ -1790,7 +1790,7 @@ def demo():
         'cases': [case('mod_b_smoke_block_test', 'filled', 'pass', 1)],
         'runs': [{'when': '12-23 14:22', 'flow': 'oEDA', 'target': 'mod_b_smoke_block_test', 'state': 'finished', 'pass': 1, 'fail': 0, 'total': 1, 'min': 6, 'dir': 'sim/uvm_scratch_oeda_mod_b_smoke_block_test_2026_12_23_14_22_10'}],
         'bugs': [], 'gaps': [], 
-        'events': [['2026-12-23', 'dev', 'ref-model assessment: needed - plan submitted']]}
+        'events': [['2026-12-23', 'dev_agent', 'ref-model assessment: needed - plan submitted']]}
     mod_c = {
         'name': 'mod_c', 'level': 'block',
         'agent': {'type': 'dev_agent', 'state': 'waiting', 'age_min': 47, 'since': '2026-12-23', 'activity': ['feature list proposed - waiting for your confirmation'], 'source': 'file times + sim dirs'},

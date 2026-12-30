@@ -10,7 +10,7 @@ Subcommands (run from anywhere; --root selects the target verify/ dir):
   set id=value ... [--defer id] [--from answers.json]   record answers (validated)
   apply    [--stage S] [--dry-run]   write the answers into their target files (idempotent)
   check    [--stage S] [--markdown] [--lint [--top T] [--define N[=V]]] [--probe-license]   readiness report
-  audit    [--markdown]         framework self-audit (run in the framework repo)
+  audit    [--markdown] [--tests]   framework self-audit (run in the framework repo); --tests: also every test_*.py
   resync   [--dry-run] [--delete F] [--base SHA]   pull this framework's HEAD into the
                                 project at --root (3-way per carried file, conflicts -> .fw-new)
 
@@ -1985,7 +1985,7 @@ def cmd_check(root, stage, markdown, lint, top, defines=(), probe_license=False)
                 res.append(("FAIL", "config", "top-level enable_ral=false but a module keeps RAL/adapter"))
             res.append(("READY" if cfg.get("modules") else "PENDING", "modules",
                         "%d module(s) in the config" % len(cfg["modules"]) if cfg.get("modules")
-                        else "no modules yet - spec2json proposes them, json2env runs --guvc"))
+                        else "no modules yet - spec2json_agent proposes them, json2env_agent runs --guvc"))
         except (OSError, ValueError) as e:
             res.append(("FAIL", "config", str(e)))
         if lint:
@@ -2195,6 +2195,53 @@ def _section_ref_errors(verify, texts):
     return out
 
 
+# agent short names that are ordinary words: found only in a list ("<a>/<b>"); every other short name is found anywhere
+AGENT_WORDS = ("dev", "debug", "deliver", "review")
+UVM_AGENTS = ("base_agent", "uvm_agent")        # UVM classes, no agents of the flow
+AUDIT_SAMPLES = "script/new_project/test_audit.py"      # holds wrong citations and names on purpose
+CALL_TABLE = (".claude/skills/lead-flow/SKILL.md", "## Roles and call rights")
+
+
+def _agent_name_errors(verify, texts):
+    """[(file, line or 0, detail)]: names of flow agents without a charter in .claude/agents/, abbreviated names, and charters
+    whose name, preloaded skills or row in the call-rights table do not fit. texts = {verify-relative path: lines}."""
+    d = os.path.join(verify, ".claude", "agents")
+    names = sorted(f[:-3] for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith("_agent.md"))
+    if not names:
+        return [(".claude/agents", 0, "holds no <name>_agent.md")]
+    out = []
+    sec = re.search(r"(?ms)^%s\s*$(.*?)(?=^## |\Z)" % re.escape(CALL_TABLE[1]), read_text(os.path.join(verify, *CALL_TABLE[0].split("/")))[0]
+                    if os.path.isfile(os.path.join(verify, *CALL_TABLE[0].split("/"))) else "")
+    rows = "\n".join(l for l in sec.group(1).split("\n") if l.startswith("|")) if sec else ""
+    for a in names:
+        f = ".claude/agents/%s.md" % a
+        head = read_text(os.path.join(d, a + ".md"))[0].replace("\r\n", "\n").split("\n---", 1)[0]
+        m = re.search(r"(?m)^name:\s*(\S+)", head)
+        if not m or m.group(1) != a:
+            out.append((f, 0, "`name:` is %s, not the file name" % (m.group(1) if m else "missing")))
+        m = re.search(r"(?m)^skills:(.*(?:\n[ \t]*- .*)*)", head)
+        for sk in re.findall(r"[\w-]*\w", m.group(1)) if m else []:
+            if not os.path.isfile(os.path.join(verify, ".claude", "skills", sk, "SKILL.md")):
+                out.append((f, 0, "preloads the skill '%s' - no such skill" % sk))
+        if not re.search(r"\b%s\b" % a, rows):
+            out.append((f, 0, "has no row in %s \"%s\"" % (CALL_TABLE[0], CALL_TABLE[1].lstrip("# "))))
+    short = [a[:-len("_agent")] for a in names]
+    strict = [s for s in short if s not in AGENT_WORDS]
+    full_rx = re.compile(r"(?<![\w}>])[a-z][a-z0-9]*_agent\b")
+    alt = "|".join(map(re.escape, short))
+    list_rx = re.compile(r"(?<![\w./-])(?:%s)(?: ?(?:/|→|->|\+) ?(?:%s))+(?![\w/.-])" % (alt, alt))
+    bare_rx = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, strict))) if strict else None
+    for f, lines in texts.items():
+        for n, line in enumerate(lines, 1):
+            for a in sorted(set(full_rx.findall(line))):
+                if a not in names and a not in UVM_AGENTS:
+                    out.append((f, n, "names %s - no such charter in .claude/agents/" % a))
+            m = (bare_rx.search(line) if bare_rx else None) or list_rx.search(line)
+            if m:
+                out.append((f, n, "abbreviates an agent name ('%s') - write <name>_agent" % m.group(0)))
+    return out
+
+
 # sections every new project receives as they are and then fills: (repo path, heading, placeholder marker)
 PLACEHOLDER_SECTIONS = (("verify/docs/memory/arch_memory.md", "## 3. Machine and tools", "To be filled in"),)
 
@@ -2274,11 +2321,15 @@ def audit(repo):
             res.append(("FAIL", "doc-map", "%s is carried but not in %s" % (f, DOC_MAP)))
     # citations of a section: number and quoted name must exist (maintenance.md R6). The framework log cites
     # sections as they were at its time
+    vtexts.pop(AUDIT_SAMPLES, None)
     cited = dict(vtexts)
     if "verify/docs/memory/arch_memory.md" in carried:
         cited["docs/memory/arch_memory.md"] = read_text(os.path.join(verify, "docs", "memory", "arch_memory.md"))[0].split("\n")
     for f, n, why in _section_ref_errors(verify, cited):
         res.append(("FAIL", "section-ref", "%s:%d %s (maintenance.md R6)" % (f, n, why)))
+    # names of the flow's agents: a charter behind every name, written in full
+    for f, n, why in _agent_name_errors(verify, vtexts):
+        res.append(("FAIL", "agent-name", "%s%s %s" % (f, ":%d" % n if n else "", why)))
     # a section the project fills stays a placeholder in the framework: bootstrap copies it into every project
     if "bootstrapped_from" not in load_answers(verify):
         for f, head, mark in PLACEHOLDER_SECTIONS:
@@ -2574,8 +2625,40 @@ def _resync_selftest(repo):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def cmd_audit(markdown):
-    res = audit(SRC_REPO)
+def _run_tests(repo):
+    """[(level, "tests", detail)]: every test_*.py under .claude/ and script/, found by name, at most 4 at a time.
+    A test exits 0 when all its checks passed."""
+    from concurrent.futures import ThreadPoolExecutor
+    files = [f for f in _source_files_of(repo) if re.match(r"verify/(\.claude|script)/(.*/)?test_\w+\.py$", f)]
+    if not files:
+        return [("FAIL", "tests", "no test_*.py found under verify/.claude and verify/script")]
+
+    def run(f):
+        t0 = time.time()
+        try:
+            r = subprocess.run([sys.executable, os.path.join(repo, f)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               cwd=os.path.join(repo, "verify"), env=dict(os.environ, PYTHONIOENCODING="utf-8"), timeout=600)
+            rc, out = r.returncode, r.stdout.decode("utf-8", "replace")
+        except subprocess.TimeoutExpired:
+            rc, out = 1, "no end after 600 s"
+        name, secs = f[len("verify/"):], time.time() - t0
+        if rc == 0:
+            return ("READY", "tests", "%s OK (%.0f s)" % (name, secs))
+        lines = [l.strip() for l in out.splitlines() if l.strip()]
+        bad = [l for l in lines if l.startswith("FAIL") and not l.startswith("FAILS:")] or lines[-3:]
+        return ("FAIL", "tests", "%s: exit %d: %s" % (name, rc, " ; ".join(bad[:5])[:500]))
+    with ThreadPoolExecutor(4) as pool:
+        return list(pool.map(run, files))
+
+
+def cmd_audit(markdown, tests):
+    if tests:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(1) as pool:
+            more = pool.submit(_run_tests, SRC_REPO)
+            res = audit(SRC_REPO) + more.result()
+    else:
+        res = audit(SRC_REPO)
     if markdown:
         print("| Level | Item | Detail |\n|---|---|---|")
         for r in res:
@@ -2957,11 +3040,11 @@ def cmd_resync(root, dry, deletes, base_override, markdown):
             with open(os.path.join(root, reg_t["config_file"]), encoding="utf-8") as fh:
                 kp = set(json.load(fh))
             if kt - kp:
-                notes.append("config top-level keys new in the framework: %s (json2env adds them)" % ", ".join(sorted(kt - kp)))
+                notes.append("config top-level keys new in the framework: %s (json2env_agent adds them)" % ", ".join(sorted(kt - kp)))
         except (OSError, ValueError):
             pass
         if any(f.startswith(GEN_PREFIXES) for f in changed_fw):
-            notes.append("generator/templates changed - dispatch json2env: commit first, then --guvc --dry-run, --guvc, "
+            notes.append("generator/templates changed - dispatch json2env_agent: commit first, then --guvc --dry-run, --guvc, "
                          "git diff and the affected cases: it merges the template changes into the existing files and keeps hand "
                          "edits (an environment without .gen_base/ needs the original texts first: env-gen skill, Template changes)")
         # hand migrations the framework logged for existing projects: '- Existing projects:' lines of
@@ -3043,6 +3126,7 @@ def main():
                    help="extra +define+ for --lint (repeatable), e.g. a target switch the scan listed")
     au = sub.add_parser("audit", help="framework self-audit (run in the framework repo before committing framework changes)")
     au.add_argument("--markdown", action="store_true")
+    au.add_argument("--tests", action="store_true", help="also run every test_*.py under .claude/ and script/")
     rs = sub.add_parser("resync", help="pull this framework's HEAD into the project at --root (run THIS repo's script)")
     rs.add_argument("--dry-run", action="store_true")
     rs.add_argument("--delete", action="append", default=[], help="repo-relative file removed in the framework: delete it (user-confirmed)")
@@ -3085,7 +3169,7 @@ def main():
     elif args.cmd == "check":
         cmd_check(root, args.stage, args.markdown, args.lint, args.top, args.define, args.probe_license)
     elif args.cmd == "audit":
-        cmd_audit(args.markdown)
+        cmd_audit(args.markdown, args.tests)
     elif args.cmd == "resync":
         cmd_resync(root, args.dry_run, set(args.delete), args.base, args.markdown)
     elif args.cmd == "shell-setup":

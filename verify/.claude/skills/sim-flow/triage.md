@@ -72,7 +72,7 @@ Without specification documents (pre-research mode) the confirmed feature point 
 1. One cause per fix. A check changed on one side of the dual-track pair is mirrored on the other.
 2. The failing case with the failing seed, then without `-seed`.
 3. The cases `run_scope.py -m <mod>` names, by `SKILL.md` "Which cases".
-4. After a fix in a UVC component, when `docs/structure/baseline/` exists: `python3 script/env_tools/envdiag.py --compare docs/structure/baseline -o docs/structure/current --scope <mod> --strict --log "debug <mod>"`. A component or connection your fix added is not yours to keep: take it back and hand the defect to dev_agent. The check does not see interface signals.
+4. After a fix in a UVC component, when `docs/structure/baseline/` exists: `python3 script/env_tools/envdiag.py --compare docs/structure/baseline -o docs/structure/current --scope <mod> --strict --log "debug_agent <mod>"`. A component or connection your fix added is not yours to keep: take it back and hand the defect to dev_agent. The check does not see interface signals.
 5. Bug log `docs/memory/debug/<mod>.md`: opened when you start on the bug, `fixed` only after item 2 passed.
 
 **Give up in time**: after three fixes for one cause without new evidence, stop and report the hypotheses, what speaks for and against each, and what is missing (a waveform, RTL access, a spec answer).

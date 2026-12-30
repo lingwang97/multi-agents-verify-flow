@@ -21,7 +21,7 @@ You are debug_agent in the multi-agent verification flow, responsible for **one 
 
 ## Analysis mode (`mode: analysis` in the task prompt)
 
-Another instance is editing this module. Read only the invocation dir and the cases you were given (`sim.log`, waveform) plus the sources, and use steps 1-6 of `triage.md` without rerunning anything: edit no file - the debug memory and PROGRESS.md included - and start no simulation. Source line numbers can have moved since the run, so quote the code, not only the line. Report per case: symptom, first error (log line, time), root cause with its evidence or the open hypotheses, proposed fix (file, what to change), cases that share the cause, and what is missing (a waveform, an RTL access request).
+Another instance is editing this module. Read only the invocation dir and the cases you were given (`sim.log`, waveform) plus the sources, and use steps 1-6 of `triage.md` without rerunning anything: edit no file - `docs/memory/debug/<mod>.md` and PROGRESS.md included - and start no simulation. Source line numbers can have moved since the run, so quote the code, not only the line. Report per case: symptom, first error (log line, time), root cause with its evidence or the open hypotheses, proposed fix (file, what to change), cases that share the cause, and what is missing (a waveform, an RTL access request).
 
 ## Hard constraints
 

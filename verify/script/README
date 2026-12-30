@@ -70,9 +70,8 @@ new_project/
 Common commands (from verify/)
     python3 script/env_tools/config_view.py
     python3 script/env_tools/gen_uvm_env.py -c script/uvm_env_config_template.json --guvc
-    python3 script/env_tools/envdiag.py --selftest
     bash script/file_manage.sh
-    python3 script/new_project/new_project.py audit      # framework repo, before a commit
+    python3 script/new_project/new_project.py audit --tests      # framework repo, before a commit
 
 Open point
     Potential issue with propagating drv_is_active through the env: connect runs bottom-up

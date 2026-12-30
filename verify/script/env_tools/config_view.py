@@ -15,7 +15,7 @@ Usage (from script/env_tools/):
   python3 config_view.py -c <draft.json> --env-svg <pfx>   # + env-structure SVGs per level
   python3 config_view.py -c <draft.json> --env-mermaid     # + env-structure Mermaid
 
-Config description fields (all optional, spec2json fills them in the drafts):
+Config description fields (all optional, spec2json_agent fills them in the drafts):
   top-level "desc"  - the system's verification purpose, one line
   module "desc"     - the module's main verification task, one line
   subsystem "desc"  - the subsystem's verification purpose, one line
