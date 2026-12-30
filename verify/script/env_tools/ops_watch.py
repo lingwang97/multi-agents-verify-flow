@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ops_watch - is a dispatched task DONE, still ALIVE, or STALLED?
 
-The leader's completion check (docs/ops/multi_agent_ops.md §2): a missing or
+The leader's completion check (.claude/skills/lead-flow/SKILL.md): a missing or
 "waiting for a background task" notification is never taken as the answer -
 the leader runs this and reads the evidence on disk instead. Four signals:
 

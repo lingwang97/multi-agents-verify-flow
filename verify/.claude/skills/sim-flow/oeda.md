@@ -5,6 +5,7 @@ What goes beyond the everyday commands of `SKILL.md`: builds, environment faults
 ## Builds and run time
 
 - Cases with the same filelist, macros and wave / coverage flags share one build in `sim/oeda_build/<tag>_<sig>/`; `-wave`, `-nowave` and `-covrpt` each make a separate one. A build runs again by itself when a source changed. Delete that one directory to force it - only when a log contradicts the source.
+- The build compiles `sim/oeda_build/<tag>_<sig>/uvm_oeda.f` (from the case: `comp_<case>/build/`), the filelist with every nested `-f` / `-F` list expanded, comments dropped and an `+incdir` per directory added. When a source is not found, look there; path rules: `.claude/rules/filelists.md`.
 - Builds run one after the other and use every core; `-j <N>` (default 2) only sets the parallel simulations.
 - `wsim_oeda` has no `-timeout`. For a case that may hang: `timeout <seconds> ./wsim_oeda -c <case>`. Exit status 124 = stopped by the limit; `result.txt` then has no `pass rate is:` line, and the last lines of `sim.log` show where simulated time stopped.
 

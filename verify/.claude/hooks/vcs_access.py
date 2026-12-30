@@ -299,7 +299,7 @@ def blocked(cmd, agent, proj):
     for flow, args in flow_runs(cmd):
         if agent != "debug_agent":
             return ("%s may not start %s: debug_agent runs every simulation, oEDA and VCS.\n"
-                    "End with the handover in your report: cases, what each must show, what changed (ops section 2)." % (agent, flow))
+                    "End with the handover in your report: cases, what each must show, what changed." % (agent, flow))
         if flow != "wsim":
             continue
         run = parse_run(args)

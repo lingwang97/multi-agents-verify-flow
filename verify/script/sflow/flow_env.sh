@@ -45,7 +45,7 @@ WSIM_LOCAL_MAX_JOBS="4"
 WSIM_DPO_DB=""
 
 # ------------------------------------------------------------------------------
-# Multi-agent policy (docs/ops/multi_agent_ops.md section 3)
+# Multi-agent policy (.claude/skills/sim-flow/vcs.md)
 # ------------------------------------------------------------------------------
 # Max concurrent wsim invocations started by the agents (all agents together).
 WSIM_AGENT_VCS_MAX_JOBS="3"

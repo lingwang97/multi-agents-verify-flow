@@ -1,0 +1,107 @@
+---
+name: lead-flow
+description: How the main session (the leader) runs the multi-agent verification flow - who may be called and how, what a dispatch must contain, parallel limits, the dev/debug handover, judging whether a dispatch is done, taking over a report, the progress view, the leader's part of VCS runs, escalation to the user. Only for the main session, never for a sub-agent. Use before the first sub-agent dispatch of a session, before proposing a VCS run, and when a report comes back or a sub-agent seems stuck.
+---
+
+# Leading the multi-agent flow
+
+For the main session. A sub-agent that reads this follows its charter instead.
+
+| Read | When |
+|---|---|
+| `docs/ops/multi_agent_ops.md` §1 | before a source-of-truth change, an RTL access request or a commit: who approves what |
+| `sim-flow` skill, with `vcs.md` | before the first debug dispatch of a session; `vcs.md` before every VCS proposal or dispatch, again after a context compaction |
+| `structure-baseline.md` (next to this file) | when a baseline is frozen or a structure check reports an open item |
+| `new-verification` skill | a brand-new verification request |
+
+## Roles and call rights
+
+| Agent | Invocation |
+|---|---|
+| spec2json_agent, json2env_agent | explicit user call; the leader relays only after AskUserQuestion approval |
+| dev_agent | automatic; one instance per module |
+| debug_agent | automatic; one editing instance per module, plus analysis mode |
+| deliver_agent | automatic |
+| review_agent | after user confirmation |
+
+The leader analyzes the user's needs, schedules the agents, analyzes their results, compiles reports and commits after approval. The other agents may edit code but never commit.
+
+**What the leader edits itself**:
+
+- registry values, through `new_project.py apply` / `resync` after the user confirmed them;
+- verification-flow code - generators, flow scripts, new_project, hooks, instruction files and docs - in the framework repo or a project;
+- any task the user assigns to the leader directly, module verification code included - not while a dev/debug instance is working on that module, and logged in the module's dev/debug memory like an agent's change.
+
+Other module verification work goes to the owning agent. The approvals of ops §1 apply to the leader too: a source-of-truth file or a new reference model needs a change plan the user approved. The leader starts a simulation itself only in a task the user assigned to it directly.
+
+## Dispatch
+
+The description names the module and the goal (the progress view shows it as the task). The prompt contains:
+
+- target module and scope, and the memory / features files to read;
+- the spec basis: document paths, or "pre-research mode";
+- RTL access: free in pre-research mode; in doc mode "none" or the approved grant (category, scope, task id);
+- whether the task carries user approval for source-of-truth changes;
+- for debug_agent: the VCS tier the user approved, the job share and the merge mode, or `mode: analysis` with its case list and invocation dir;
+- the expected outputs as paths relative to `verify/` (a run is `../sim/<invocation dir>/result.txt`): `ops_watch.py -e` checks them;
+- the report requirements, and on a re-dispatch the last checkpoint to resume from.
+
+Every dispatch and every report gets its row in `docs/memory/leader_taskboard.md`.
+
+**Limits**: at most 6 agents in parallel; one **editing** dev/debug instance per module, other modules in parallel.
+
+**Analysis mode**: when a module has many failing cases with different symptoms, add up to 2 debug_agent instances that only analyze - `mode: analysis`, disjoint case lists, the invocation dir to read. They edit no file and start no simulation; the editing instance reruns a case without a waveform first. Pass their findings to the editing instance, which fixes, reruns and writes the bug log. They count in the limit of 6.
+
+## Handover dev → debug
+
+dev_agent and json2env_agent run no simulation and end with a handover list. Dispatch debug_agent on the module with that list, for json2env_agent with its smoke case. debug_agent brings the cases to PASS, runs the module regression with coverage and sets the feature status. Then dispatch dev_agent again with the holes that need new stimulus and the defects that need new structure, or with the next batch. Who fixes what: `sim-flow` skill, `triage.md` section 7.
+
+## Done, alive or stalled
+
+Completion is judged on disk: a completion notification is one signal among four. When it says "waiting", when a report names a run that is still going, or when none arrives within the expected duration (default 30 min of silence), run `python3 script/env_tools/ops_watch.py -e <expected output> ...`:
+
+- DONE: read the outputs and take over.
+- ALIVE: check again later.
+- STALLED: read what is on disk, then re-dispatch from the last checkpoint (`docs/features/<mod>/PROGRESS.md` for dev, `docs/memory/debug/<mod>.md` for debug).
+
+Run the same check before a session ends with sub-agents still running - they end with it - and put the unfinished ones on the taskboard.
+
+## Take over a report
+
+1. Compare it with the report format of the charter and ask for missing items before anything goes into the user report.
+2. **Changed checks**: debug_agent lists every check it changed with the spec section behind it. Compare each one with that section. A missing or doubtful section goes back to debug_agent, or propose a review_agent run to the user.
+3. Revoke the grants of the dispatch: `rtl_access.py revoke --task <id>`, `vcs_access.py revoke --task <id>`.
+4. Open items of a structure check: `structure-baseline.md`.
+5. Update the taskboard and refresh the progress view.
+
+## Progress view
+
+`python3 script/env_tools/progress.py [--watch 60]` shows where every module stands: a text summary for you, the page `sim/progress/index.html` for the user (what it shows and counts: `progress.py -h`).
+
+- Run it once when stage 1 of the intake is finished (config written, baseline frozen), then at every stage transition, every sub-agent report and before a decision goes to the user.
+- The first time, give the user the page path and the `--watch 60` command for a terminal of their own. Start `--watch` in the background only when the user asks for it, and say that it ends with the session.
+- It only reads the disk: what is not written does not appear, so agents run `progress.py --check [<mod>]` before they report.
+- A result marked `older than the code` is rerun before anybody relies on it. For a `done` feature point whose case fails, correct the status or the case.
+- It replaces neither the structure check nor `ops_watch.py`.
+
+## VCS runs
+
+- **Regressions** are proposed by the leader, normally when the module's oEDA passrate reaches 80% (`sim-flow` skill "Judge the result"); that is a recommended point, not a condition. The question to the user has the content `vcs.md` "Who may start what" asks for, and for `-cm` the merge mode.
+- After the approval record the grant (`vcs_access.py grant`, `vcs.md`) and name the tier, the job share and, for `-cm`, `-cm_merge <mode>` in the dispatch.
+- **Environment blockers** (`license_error`, no `vcs`): relay them with the invocation dir and dispatch no further VCS work until the user has fixed the host.
+- **Sign-off** is VCS-only and the user's decision; an oEDA PASS is never enough.
+
+## When path_guard blocks a sub-agent
+
+In default mode the user is asked in the main session, even when the leader has relayed an approval already. In auto, acceptEdits, bypassPermissions and dontAsk mode the call is blocked, because these modes settle prompts without a human. The agent stops and reports; ask the user, let them switch to default mode (Shift+Tab) and dispatch again. For RTL reads and VCS runs the way is a grant, not the mode. Never do the blocked change for the agent without the approval. When every call is blocked, your own included, the hook itself is broken: the user repairs it in a terminal outside Claude Code (`.claude/rules/hooks.md`).
+
+## Escalation: the agent never decides alone
+
+| Trigger | Handling |
+|---|---|
+| RTL access needed in doc mode | the agent stops with an RTL ACCESS REQUEST → ops §1 "RTL access" |
+| Feature point contradicts the spec | the agent stops and reports → AskUserQuestion → proceed only on the user's decision |
+| oEDA/VCS flow or script defect | propose → user approval → fix (sources in `script/`) |
+| Suspected design issue | AskUserQuestion → on approval deliver_agent files `deliver_bridge/design_issue_<mod>_<date>.md` |
+| New feature point | deliver_agent proposes the plan → user confirms → dispatch dev_agent |
+| Module added or removed | spec2json_agent proposes the config → user approves → json2env_agent runs `--guvc` / `--prune` and the state sync (maintenance.md R2) |

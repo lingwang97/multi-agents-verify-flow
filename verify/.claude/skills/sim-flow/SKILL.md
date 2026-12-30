@@ -5,7 +5,7 @@ description: How to run and judge simulations in this verify environment - which
 
 # Simulation flow
 
-Canonical home of running and judging simulations. debug_agent runs all of them, on both flows; other agents hand their cases over (ops §2 "Handover"). Read the other files when their moment comes:
+Canonical home of running and judging simulations. debug_agent runs all of them, on both flows; other agents hand their cases over. Read the other files when their moment comes:
 
 - `.claude/skills/sim-flow/oeda.md` - before oEDA coverage is collected, before the first waveform, when a build fails for a reason outside the test: environment faults, limits of the flow.
 - `.claude/skills/sim-flow/vcs.md` - before a VCS run is proposed or started: who may start what, how many at a time, coverage collection and merge, license errors.
@@ -75,7 +75,15 @@ One dir per invocation, `sim/uvm_scratch_oeda_<target>_<timestamp>/` or `sim/uvm
 
 - Statuses other than PASS: `FAIL`, `compile_error`, and on VCS `sim_timeout` / `compile_timeout` (stopped by `-timeout`), `license_error`, `sim_setup_error`. What to do with each: `triage.md`.
 - `pass rate is: 0%. no run: <reason>` with exit status 1: nothing was selected or started; the reason is a wrong name, group or option, not a test result.
-- The `pass rate is:` line counts the runs of that one invocation. The **passrate of a module** is counted by case: take it from `python3 script/env_tools/progress.py --text`, never from your own count (definition: ops §3).
+
+### Passrate of a module
+
+Counted by case, per module and flow, pre-sim and post-sim apart. A case passes when every iteration of its latest run passed; a case without a run counts as not passed.
+
+- **Pre-sim** (RTL): passed cases / all cases of `json/case/<mod>.json` that a regression selects at RTL, i.e. without `gate_only` and without `#` in the name (disabled).
+- **Post-sim**: the `gate_post_sim` cases, one rate for `-l gate` and one for `-l post`; a case passes a level when the latest run of every corner it ran at passed.
+
+Refresh it with `./wsim_oeda -m <mod>` (VCS: `wsim`) and read it from `python3 script/env_tools/progress.py --text` (`oEDA <passed>/<all>`, `VCS <passed>/<all>`, `post-sim: gate <passed>/<all>  post <passed>/<all>`) or the progress page, never from your own count. The `pass rate is:` line of a `result.txt` counts the runs of that one invocation, every iteration: it marks a finished invocation and is not the passrate the 80% of `vcs.md` refers to.
 
 ## Report
 

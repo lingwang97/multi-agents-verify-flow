@@ -19,6 +19,17 @@ paths:
 
 Framework maintenance policy. Project state - module table, bring-up checklist, open gaps, machine record - stays in `docs/memory/arch_memory.md`; these rules govern how documents, generators and the project registry are kept in sync. They load when a framework file is opened: `CLAUDE.md`, `.claude/`, `docs/ops/`, the framework log or the tools under `script/` (not the environment config). Project records (`docs/memory/arch_memory.md`, `docs/modules/`, `docs/features/`, the agent logs), case JSON and the reference files of the skills do not load them - every dev/debug dispatch reads those; read this file yourself before an R2 change there.
 
+### Criteria for a framework change
+
+Weigh every proposal against these four and name the trade-off:
+
+- **Efficient**: does it load only for whoever needs it, when they need it? No text that changes no decision.
+- **Accurate**: one home per fact, a trigger that does not depend on somebody remembering it, wording checked against the code.
+- **Extensible**: does a new module, agent or project need no edit of it?
+- **Maintainable**: how many places does the next change touch, and does a check (audit, hook, test) find a missed one?
+
+Where an instruction belongs: others must know it -> shared file (`CLAUDE.md`, ops §1); it holds when a file is opened -> rule; it starts with a task or has several readers -> skill; one agent needs it every time -> its charter.
+
 ### R1. Instruction files stay module-agnostic
 - **Rule:** no instruction file (CLAUDE.md, `.claude/rules/`, `.claude/agents/`, the skills) names the chip's modules - examples use `<mod>` / `<case>`. The add-test-case script reads the valid modules from `json/module.json` and detects block-level support from the block base files, so adding or removing a module needs no instruction-file edit.
 - **Why:** a hard-coded module list goes stale on any rename (the script then rejects the module), and a bootstrapped chip would inherit the previous chip's module names in every instruction file.
@@ -27,7 +38,7 @@ Framework maintenance policy. Project state - module table, bring-up checklist, 
 ### R2. Adding or removing a module or subsystem → update the state documents
 - **Rule:** in the same change, update the module table in arch_memory §0, the open-gap list in §2 and `docs/modules/<mod>.md` (create it for a new module when DUT facts exist; remove it with the module). A subsystem add/remove changes the module table's level column the same way (the subsystem's name and members), and `--prune` must be run when one is removed.
 - **Why:** these hold the per-module state every agent reads first; stale rows mislead tooling and people.
-- **Automatic reminder:** the `arch_memory_check.sh` hook (triggers and state: ops §6) injects a once-per-state reminder when the module-defining files change: the main session edits after the user confirms, json2env_agent / spec2json_agent sync within their approved dispatch.
+- **Automatic reminder:** the `arch_memory_check.sh` hook (triggers and state: `.claude/rules/hooks.md`) injects a once-per-state reminder when the module-defining files change: the main session edits after the user confirms, json2env_agent / spec2json_agent sync within their approved dispatch.
 - **Procedure:** `env-gen` skill "Add or remove a module or subsystem".
 - **Check:** re-verify arch §2 whenever RAL, adapters, block-level flow, subsystem level or the generated case JSON change.
 

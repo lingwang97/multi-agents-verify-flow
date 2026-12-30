@@ -41,7 +41,7 @@ This page is the map. The rules themselves live in `CLAUDE.md` (commands, genera
 │   ├── intf/                ← DUT ↔ interface signal connection per module              │ after the first
 │   ├── tb_top/              ← tb tops, filelists, macros, configs                       │ --guvc
 │   ├── json/                ← test-case definitions (json/case/<mod>.json)              ┘
-│   ├── docs/                ← ops runbook, memories, features, reports
+│   ├── docs/                ← approvals and doc map (ops), memories, features, reports
 │   └── .claude/             ← agents, skills, rules, hooks
 ├── sim/                     ← deployed wsim / wsim_oeda + scratch runs; progress/ = the progress page
 ├── deliver_bridge/          ← exchange with the design team
@@ -153,7 +153,7 @@ flowchart LR
 
 **VCS runs by agents** (canon: `sim-flow` skill, `vcs.md`): debug_agent runs single cases on its own, at any passrate, when a case needs VCS (it passes on oEDA, fails only on VCS, or oEDA cannot run or judge it); regressions and everything bigger wait for your approval - 80% oEDA passrate is the recommended point to start them, not a condition. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
 
-Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant; only debug_agent starts simulations, and its VCS regressions, coverage, gate-level and DPO runs need a grant that the leader records after you approved. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `docs/ops/multi_agent_ops.md`.
+Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant; only debug_agent starts simulations, and its VCS regressions, coverage, gate-level and DPO runs need a grant that the leader records after you approved. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `.claude/skills/lead-flow/SKILL.md` (how the leader works) and `docs/ops/multi_agent_ops.md` (approvals, document map).
 
 ### Progress page
 
@@ -206,7 +206,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `python3 .claude/hooks/vcs_access.py list` | VCS runs you approved that agents may start now |
 | `python3 script/env_tools/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
 | `python3 script/env_tools/envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]` | UVM env structure per level, extracted from the code `--guvc` generates for the config (scratch tree; `--tree <verify>` reads an existing one): overview, UVC internals, register path, DUT boundary; Graphviz dot by default (`ENVDIAG_DOT`), built-in SVG fallback; `config_view.py --env/--env-svg` use it |
-| `python3 script/env_tools/envdiag.py -c <cfg> --compare docs/structure/baseline [--scope <mod>]` | the real structure against the confirmed baseline (exit 2 = drift); the baseline itself: ops §2 |
+| `python3 script/env_tools/envdiag.py -c <cfg> --compare docs/structure/baseline [--scope <mod>]` | the real structure against the confirmed baseline (exit 2 = drift); the baseline itself: `.claude/skills/lead-flow/structure-baseline.md` |
 | `python3 script/env_tools/gen_uvc.py -n <name> -o <dir> [-t <bus_type>]` | single UVC; for an existing one it lists the files that differ and stops, `--yes` rewrites them (hand edits are lost) |
 
 ## 8. Rules of thumb

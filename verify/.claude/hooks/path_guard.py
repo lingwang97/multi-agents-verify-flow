@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse guard for the multi-agent verification flow (2026-11-17).
 
-Enforces the rules from docs/ops/multi_agent_ops.md §1/§6:
+Enforces the rules from docs/ops/multi_agent_ops.md §1 (what the hook does: .claude/rules/hooks.md):
 
 1. Write/Edit/MultiEdit/NotebookEdit may only touch files under the
    writable roots: verify/ (the project dir), deliver_bridge/, sim/.
@@ -44,7 +44,7 @@ Exit codes: 0 = allow (or JSON decision on stdout), 2 = block (stderr is
 shown as the reason). Input that is no JSON is allowed (exit 0). A crash of the
 hook, a missing python3 or a timeout is decided by Claude Code: with
 `"onFailure": "block"` on the hook in .claude/settings.json the call is blocked,
-without it the call goes through (docs/ops/multi_agent_ops.md §6).
+without it the call goes through (.claude/rules/hooks.md).
 
 A `new_project.py check` command also leaves a mark (sim/.path_guard_seen): the check
 reads it to tell "Claude Code runs this hook" from "the script works when called".

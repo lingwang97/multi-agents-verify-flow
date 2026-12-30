@@ -2130,7 +2130,7 @@ def module_name_re(mods):
 
 def _doc_map_globs(ops_text):
     """First-column backticked paths of the ops §4 doc-map table, as fnmatch globs."""
-    m = re.search(r"(?ms)^## 4\..*?(?=^## )", ops_text)
+    m = re.search(r"(?ms)^## 4\..*?(?=^## |\Z)", ops_text)
     out = []
     for line in (m.group(0) if m else "").split("\n"):
         if not line.startswith("|"):
@@ -2328,7 +2328,7 @@ def audit(repo):
             entries = [h for ev in hooks.values() for g in ev for h in g.get("hooks", [])]
             if any("path_guard.py" in json.dumps(h) and h.get("onFailure") != "block" for h in entries):
                 res.append(("WARN", "onFailure", "%s: the path_guard hook has no \"onFailure\": \"block\" - when it fails to run, "
-                            "Claude Code lets the call through (ops §6)" % f))
+                            "Claude Code lets the call through (.claude/rules/hooks.md)" % f))
             cmds = [h.get("command", "") for h in entries]
             for c in cmds:
                 if re.match(r"\s*python\s", c):
