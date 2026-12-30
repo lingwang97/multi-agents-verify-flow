@@ -13,4 +13,4 @@ The environment structure the user confirmed with the partition is frozen in `do
 - **Planned additions** are recorded before they are built: dev_agent adds the items of its module to `docs/structure/plan.json` when the feature list is confirmed (ops §1), spec2json_agent puts them into the baseline overlay. What a check finds afterwards is the user's decision.
 - **Resolution** is a user decision per item: plan it, accept it, confirm it (manual check), remove it / fix the tree, or re-baseline. The leader records it in `docs/structure/CHANGELOG.md`, and an accepted or confirmed item in `accepted.json` too.
 - **Re-baseline** (`--freeze ... --rebaseline`; the old one moves to `history/`) after a config or partition change, or a framework sync that changed the templates (the check notes a changed generator hash).
-- `baseline/` is a source-of-truth path (path_guard). It is not deliver_agent's design-document baseline.
+- `baseline/` records a decision of the user and is protected (path_guard). It is not deliver_agent's design-document baseline.

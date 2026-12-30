@@ -957,7 +957,7 @@ def env_svg_views(cfg, facts, subviews, title, errs):
 
 # ------------------------------------------------------------------ files
 def files_view(cfg, facts, subviews=()):
-    L = ["", "| Module | Generated once (module-private) | Assembly wiring |", "|---|---|---|"]
+    L = ["", "| Module | Files of the module | Entries in the shared files |", "|---|---|---|"]
     for f in facts:
         n = f["name"]
         priv = ["`uvc/%s/`%s" % (n, " (+ reg2%s adapter)" % f["adapter"] if f["adapter"] else ""),

@@ -27,17 +27,17 @@ python3 ../verify/script/env_tools/progress.py [--watch 60]   # progress of ever
 
 ## Generated files
 
-`script/env_tools/gen_uvm_env.py --guvc` generates most of the tree from `script/uvm_env_config_template.json`. Before you edit an existing file, know its class (full lists: `.claude/rules/generated-assembly.md`):
+`script/env_tools/gen_uvm_env.py --guvc` generates most of the tree from `script/uvm_env_config_template.json`; after that the files are developed by hand for the project. Who changes which file (canon: `.claude/rules/generated-assembly.md`):
 
-- **Assembly files** (`env/top_env.sv` and its packages, base test/sequence, `json/module.json`, `uvm.f`, `tb_top/component/`): rewritten on every run - never hand-edit them, change the template in the generator.
-- **Module-private files** (everything named after a module or subsystem: `uvc/<mod>/`, tests, sequences, case JSON, block / subsystem tops and filelists): generated once, extend them by hand.
-- **User-maintained skeletons** (system top, system scoreboard and coverage, source lists): generated once, filled by hand; most need user approval (the list says which do not).
+- **Module and subsystem files** (everything named after one: `uvc/<mod>/`, tests, sequences, case JSON, tops, filelists) and the **shared environment files** (`env/`, base test/sequence, `json/module.json`, `uvm.f`, source lists, system top): dev_agent and debug_agent edit them without asking; the shared ones only when the dispatch names them, one instance at a time.
+- **Framework files** (`script/`, `.claude/`, this file, `docs/ops/`, the templates under `docs/`; deployed copies `utils/`, `tb_top/scripts/`, `sim/wsim*`) and the **records of the user's decisions** (environment config, `docs/structure/baseline/`, `accepted.json`): only after the user confirmed.
+- A generator rerun merges its changes into the existing files and keeps hand edits. What only this project needs goes into the generated file; what every project would need is a framework suggestion in the report.
 
 Load the `env-gen` skill before you change the config or run the generator; normally json2env_agent does both, after user approval.
 
 ## Test cases
 
-- Cases are JSON entries, not SV: `json/case/<mod>.json` (subsystem: `<ss>.json`), indexed by `json/module.json`, which also holds the macros of all modules. Never hand-edit list files. Keys: `.claude/skills/env-dev/test-case.md` "JSON entry".
+- Cases are JSON entries, not SV: `json/case/<mod>.json` (subsystem: `<ss>.json`), indexed by `json/module.json`, which also holds the macros of all modules. The run lists are built from them - never write those by hand. Keys: `.claude/skills/env-dev/test-case.md` "JSON entry".
 - New test: the `add-test-case` skill scaffolds test, sequence and JSON entry. Before you fill it, or write, change or review UVC code, load the `env-dev` skill: what each component must do, where expected values come from, the definition of done. dev_agent has it from the start. Current blockers: arch §2.
 
 ## Conventions
@@ -51,5 +51,5 @@ Load the `env-gen` skill before you change the config or run the generator; norm
 ## Multi-agent verification flow
 
 - The main session is the **leader**: it schedules the `.claude/agents/` subagents (spec2json/json2env/dev/debug/deliver/review; one editing dev/debug instance per module) and edits files itself only for verification-flow code and for tasks the user assigns to it directly; other module verification work goes to the agents (scope: `lead-flow` skill, approvals: ops §1). debug_agent runs VCS within the approval tiers of the `sim-flow` skill (`vcs.md`). **The leader loads the `lead-flow` skill before the first sub-agent dispatch or VCS run of a session** (roles, dispatch, handover, completion, escalation) and reads `vcs.md` of the `sim-flow` skill before it proposes, dispatches or starts a VCS run, again after a context compaction. Approvals, RTL access and the doc map: `docs/ops/multi_agent_ops.md` (cited as ops §1, §4).
-- Hard rails (path_guard hook, `.claude/rules/hooks.md`): agents write only under `verify/`, `deliver_bridge/`, `sim/`; sub-agent edits of source-of-truth files and new reference models need the user (prompt in default mode, blocked in auto mode); only the leader commits, with a `COMMIT_APPROVED=1` prefix after user approval; in doc mode sub-agents read the design RTL only with a per-dispatch grant the user approved (ops §1 RTL access); only debug_agent starts simulations, VCS regressions, coverage, gate/post and DPO runs only with a grant the leader records after user approval (`vcs.md`).
+- Hard rails (path_guard hook, `.claude/rules/hooks.md`): agents write only under `verify/`, `deliver_bridge/`, `sim/`; sub-agent edits of framework files and of the records of user decisions need the user (prompt in default mode, blocked in auto mode); only the leader commits, with a `COMMIT_APPROVED=1` prefix after user approval; in doc mode sub-agents read the design RTL only with a per-dispatch grant the user approved (ops §1 RTL access); only debug_agent starts simulations, VCS regressions, coverage, gate/post and DPO runs only with a grant the leader records after user approval (`vcs.md`).
 - On a brand-new verification request the leader runs the intake procedure (`/new-verification` skill). A new chip project is bootstrapped by `script/new_project/bootstrap.sh` and parameterized with `/new-project` first; later framework versions come in with `/new-project sync <framework-repo>`.

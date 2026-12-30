@@ -49,6 +49,7 @@ regen verify/intf/**
 regen verify/json/**
 regen verify/tb_top/**
 regen verify/utils/**
+regen verify/.gen_base/**
 regen verify/ral/**
 regen sim/wsim
 regen sim/wsim_oeda

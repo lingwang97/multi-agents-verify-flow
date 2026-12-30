@@ -58,7 +58,7 @@ What each tool is for, how to install it and what breaks without it: `docs/ops/e
 
 ## 2. Confirm and apply
 
-1. Show one summary table: phase, variable, new value, current value, deferred items. AskUserQuestion: apply / revise a phase / stop. These targets are source-of-truth files; this confirmation is the user approval (ops §1).
+1. Show one summary table: phase, variable, new value, current value, deferred items. AskUserQuestion: apply / revise a phase / stop. These targets are framework files; this confirmation is the user approval (ops §1).
 2. `NP apply --stage project --dry-run`, show the planned changes, then `NP apply --stage project`. A `WARN ... snippet not found` line means an expected text was edited by hand - show it and fix that spot with the user.
 3. `NP check --stage project`. FAIL items must be resolved; PENDING and WARN items are reported, not blockers. A `source-value` WARN is an identity value of the source project (recorded at bootstrap) left outside the rewrite files, a `source-module` WARN a module name of the source project - reword the spot generically (maintenance.md R1) and, in the framework repo, add the file to that variable's rewrite files.
 

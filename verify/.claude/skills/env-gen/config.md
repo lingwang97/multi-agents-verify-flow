@@ -1,8 +1,8 @@
 # Config keys of `script/uvm_env_config_template.json`
 
-Home of the config keys. The generator enforces the rules (`config_errors` in `gen_uvm_env.py`); `python3 script/env_tools/config_view.py -c <cfg>` runs the same check and draws the levels. `gen_uvm_env.py --gcfg` writes an example config with one module per typical combination.
+Home of the config keys. The generator enforces the rules (`config_errors` in `gen_uvm_env.py`); `python3 script/env_tools/config_view.py -c <cfg>` runs the same check and draws the levels. `gen_uvm_env.py --gcfg -o <dir>` writes an example config with one module per typical combination to `<dir>/script/`; it never replaces an existing config.
 
-A change of the config is a source-of-truth edit: user approval first (ops §1).
+The config records a decision of the user: every change needs their approval first (ops §1).
 
 ## Top level
 
@@ -10,7 +10,7 @@ A change of the config is a source-of-truth edit: user approval first (ops §1).
 |---|---|
 | `project_name` | names the system top and the sequence library; belongs to `/new-project`, never changed here |
 | `seq_name`, `test_name`, `env_name` | fixed (`base`, `base`, `top`): other files and tools rely on these names |
-| `has_top_if_cfg` | `true` generates the top interface `env/top_if.sv` and the user-maintained `env/top_if_pc.sv` (top signals, SVA, coverage). Without it a file added by hand is not compiled |
+| `has_top_if_cfg` | `true` generates the top interface `env/top_if.sv` and `env/top_if_pc.sv` (top signals, SVA, coverage). Without it a file added by hand is not compiled |
 | `enable_ral` | one chip register model. `false` requires `enable_ral: false` and `adapter_type: ""` in every module. `true` anywhere needs the register-table CSV (`.claude/rules/ral.md`) |
 | `ral_frontdoor` | the module whose UVC carries register access at system level: `top_env` wires its adapter and sequencer onto the chip map. It needs `adapter_type` and `is_active: true`. Empty = backdoor / hdl_path only |
 | `ral_hdl_path_root` | backdoor root of the chip model (default `tb_top`), set at the system bring-up: the hierarchy the HdlPath entries of the register table are relative to - usually the DUT instance, or the path of a TB model that stands in for the register file |

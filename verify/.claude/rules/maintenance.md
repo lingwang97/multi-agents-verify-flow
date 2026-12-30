@@ -49,8 +49,9 @@ Where an instruction belongs: others must know it -> shared file (`CLAUDE.md`, o
 ### R4. Edit `script/`, then deploy
 - Canon: CLAUDE.md Conventions + `.claude/rules/flow-scripts.md`. `script/` is the source of truth; the deployed copies (`sim/wsim*`, `tb_top/scripts/`, `utils/`) are refreshed only by rerunning `script/file_manage.sh`.
 
-### R5. Regeneration is safe only through the template-pure assembly rule
-- **Rule:** assembly files are rewritten on every run and hold template text only; a change goes into the template in `gen_uvm_env.py`. Canon: `.claude/rules/generated-assembly.md` (file classes, templates) and the `env-gen` skill (running the generator, config keys); `verify/CLAUDE.md` keeps a summary. A file that people are meant to fill is written with `write_new`, never rewritten.
+### R5. The generator merges, it never replaces hand work
+- **Rule:** after the first run the generated files are developed in the project. `gen_uvm_env.py` keeps its last output in `.gen_base/` and merges only the difference to its new output into the existing files; an overlap is left as `<file>.gen-new`. A new generated file goes through the same path: write it with `write_new` into the staging tree, never straight into the environment. Canon: `.claude/rules/generated-assembly.md` (file classes, templates) and the `env-gen` skill (running the generator).
+- **Scope of a framework change:** what is wrong or weak in the generic code. Text a project has to add for its own design is no template defect.
 - **History (framework lifts):** the **framework repo's** `fw_env_memory.md` and its git log (R6) - a project's `fw_env_memory.md` starts at its bootstrap and holds none of it.
 
 ### R6. Documentation governance: canonical homes, summary+link, citation sweeps
@@ -67,8 +68,8 @@ Where an instruction belongs: others must know it -> shared file (`CLAUDE.md`, o
 - **Check:** `python3 script/new_project/new_project.py audit` before committing any framework change (every tracked file classified in `manifest.txt`, no module names in carried text, every carried `.md` in the ops §4 doc map, every `flow_env.sh` variable / config key registered, every occurrence of a registered value inside its rewrite files; bootstrap refuses to run while it fails). For bigger changes also bootstrap into a scratch dir under `sim/`, `new_project.py set/apply/check`, `--guvc` one module, one oEDA smoke.
 
 ### R8. A framework change that existing projects must finish by hand gets an `Existing projects:` line
-- **Rule:** when a framework change needs a hand step in projects bootstrapped earlier - a module-private template change (never regenerated for existing modules), an edit to a reset or state file (arch_memory, taskboard), a one-time sync conflict - its `docs/memory/fw_env_memory.md` entry carries one line starting exactly `- Existing projects:` that names the action.
-- **Why:** a project's fw_env is reset at bootstrap and module-private files are skip-if-exists, so neither sync nor `--guvc` carries these steps; `new_project.py resync` prints every such line of the framework entries new since the project's base commit as a `hand migration` NOTE (new-project `sync.md`, step 7).
+- **Rule:** when a framework change needs a hand step in projects bootstrapped earlier - a template change the generator cannot merge by itself (a file split, renamed or moved), an edit to a reset or state file (arch_memory, taskboard), a one-time sync conflict - its `docs/memory/fw_env_memory.md` entry carries one line starting exactly `- Existing projects:` that names the action.
+- **Why:** a project's fw_env is reset at bootstrap, so neither sync nor `--guvc` carries these steps; `new_project.py resync` prints every such line of the framework entries new since the project's base commit as a `hand migration` NOTE (new-project `sync.md`, step 7).
 - **Check:** before committing, every fw_env entry whose Impact mentions projects already bootstrapped has the tagged line, on a line of its own (`new_project.py audit` fails on the tag inside a line - resync would never print it - and on a commit or work tree that changes `arch_memory.md` without such a line naming the arch_memory edit).
 
 ### R9. Skill commands

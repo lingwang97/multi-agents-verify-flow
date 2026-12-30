@@ -14,7 +14,7 @@ description: How to fill the generated UVM environment of a module by hand - wha
 | `.claude/rules/oeda-verilator.md`, `uvm-architecture.md` | load by themselves with the first `.sv` file: forms Verilator accepts, dual-track properties, naming, wiring |
 | `docs/modules/<mod>.md` | first: DUT facts, quirks and case macros of the module |
 
-What may be edited: `.claude/rules/generated-assembly.md` "File classes".
+What you may edit, and when a finding belongs into the template instead: `.claude/rules/generated-assembly.md`. The generated files are there to be developed: no question to the user for the files of your module or subsystem and the shared files your dispatch names.
 
 ## Order of work
 
@@ -47,7 +47,7 @@ Never derive them from the RTL, not in a scoreboard, a reference model or an ass
 
 Needed when the expected behaviour is more than inline scoreboard checks can express: data transformation, stateful or algorithmic behaviour, relations across signals, sequences of several transfers.
 
-**Plan first, code after the user approved the plan**, not even an empty file before. The plan names: the file `uvc/<mod>/src/<mod>_ref_model.sv` (class `<mod>_ref_model`), its responsibilities per feature point, the API (monitor transactions in, expected values out), where the scoreboard calls it, the include in `uvc/<mod>/env/<mod>_pkg.sv` before the scoreboard, Verilator compatibility, the effort. A later change of its responsibilities needs a new approval.
+**Plan first, code after the user approved the plan**, not even an empty file before. The plan names: the file `uvc/<mod>/src/<mod>_ref_model.sv` (class `<mod>_ref_model`), its responsibilities per feature point, the API (monitor transactions in, expected values out), where the scoreboard calls it, the include in `uvc/<mod>/env/<mod>_pkg.sv` before the scoreboard, Verilator compatibility, the effort. A later change of its responsibilities needs a new approval. No hook checks this.
 
 ## Definition of done
 

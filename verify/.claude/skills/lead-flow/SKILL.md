@@ -9,7 +9,7 @@ For the main session. A sub-agent that reads this follows its charter instead.
 
 | Read | When |
 |---|---|
-| `docs/ops/multi_agent_ops.md` §1 | before a source-of-truth change, an RTL access request or a commit: who approves what |
+| `docs/ops/multi_agent_ops.md` §1 | before a change of a framework file or decision record, an RTL access request or a commit: who approves what |
 | `sim-flow` skill, with `vcs.md` | before the first debug dispatch of a session; `vcs.md` before every VCS proposal or dispatch, again after a context compaction |
 | `structure-baseline.md` (next to this file) | when a baseline is frozen or a structure check reports an open item |
 | `new-verification` skill | a brand-new verification request |
@@ -19,7 +19,7 @@ For the main session. A sub-agent that reads this follows its charter instead.
 | Agent | Invocation |
 |---|---|
 | spec2json_agent, json2env_agent | explicit user call; the leader relays only after AskUserQuestion approval |
-| dev_agent | automatic; one instance per module |
+| dev_agent | automatic; one instance per module or subsystem, at most one on the shared environment files |
 | debug_agent | automatic; one editing instance per module, plus analysis mode |
 | deliver_agent | automatic |
 | review_agent | after user confirmation |
@@ -32,7 +32,7 @@ The leader analyzes the user's needs, schedules the agents, analyzes their resul
 - verification-flow code - generators, flow scripts, new_project, hooks, instruction files and docs - in the framework repo or a project;
 - any task the user assigns to the leader directly, module verification code included - not while a dev/debug instance is working on that module, and logged in the module's dev/debug memory like an agent's change.
 
-Other module verification work goes to the owning agent. The approvals of ops §1 apply to the leader too: a source-of-truth file or a new reference model needs a change plan the user approved. The leader starts a simulation itself only in a task the user assigned to it directly.
+Other module verification work goes to the owning agent. The approvals of ops §1 apply to the leader too: a framework file, a decision record or a new reference model needs a plan the user approved. The generated environment needs none (classes and who works when: `.claude/rules/generated-assembly.md`). The leader starts a simulation itself only in a task the user assigned to it directly.
 
 ## Dispatch
 
@@ -41,20 +41,22 @@ The description names the module and the goal (the progress view shows it as the
 - target module and scope, and the memory / features files to read;
 - the spec basis: document paths, or "pre-research mode";
 - RTL access: free in pre-research mode; in doc mode "none" or the approved grant (category, scope, task id);
-- whether the task carries user approval for source-of-truth changes;
+- the shared environment files the agent may edit (normally none), and whether the task carries user approval for a framework file or decision record;
 - for debug_agent: the VCS tier the user approved, the job share and the merge mode, or `mode: analysis` with its case list and invocation dir;
 - the expected outputs as paths relative to `verify/` (a run is `../sim/<invocation dir>/result.txt`): `ops_watch.py -e` checks them;
 - the report requirements, and on a re-dispatch the last checkpoint to resume from.
 
 Every dispatch and every report gets its row in `docs/memory/leader_taskboard.md`.
 
-**Limits**: at most 6 agents in parallel; one **editing** dev/debug instance per module, other modules in parallel.
+**Limits**: at most 6 agents in parallel; one **editing** dev/debug instance per module, other modules in parallel. **Shared environment files** (list: `generated-assembly.md`): one instance at a time may edit them, dev or debug, and no generator run meanwhile. Every module compiles them, so ask `run_scope.py` without `-m` which cases such a change affects.
 
 **Analysis mode**: when a module has many failing cases with different symptoms, add up to 2 debug_agent instances that only analyze - `mode: analysis`, disjoint case lists, the invocation dir to read. They edit no file and start no simulation; the editing instance reruns a case without a waveform first. Pass their findings to the editing instance, which fixes, reruns and writes the bug log. They count in the limit of 6.
 
 ## Handover dev → debug
 
 dev_agent and json2env_agent run no simulation and end with a handover list. Dispatch debug_agent on the module with that list, for json2env_agent with its smoke case. debug_agent brings the cases to PASS, runs the module regression with coverage and sets the feature status. Then dispatch dev_agent again with the holes that need new stimulus and the defects that need new structure, or with the next batch. Who fixes what: `sim-flow` skill, `triage.md` section 7.
+
+When json2env_agent reports `.gen-new` files, first dispatch dev_agent on the module they belong to, for a shared file with that file named; debug_agent follows when the last one is gone.
 
 ## Done, alive or stalled
 
@@ -72,7 +74,8 @@ Run the same check before a session ends with sub-agents still running - they en
 2. **Changed checks**: debug_agent lists every check it changed with the spec section behind it. Compare each one with that section. A missing or doubtful section goes back to debug_agent, or propose a review_agent run to the user.
 3. Revoke the grants of the dispatch: `rtl_access.py revoke --task <id>`, `vcs_access.py revoke --task <id>`.
 4. Open items of a structure check: `structure-baseline.md`.
-5. Update the taskboard and refresh the progress view.
+5. **Framework suggestions** go to the user, named as a change for every project. After a yes change the template or script (`.claude/rules/maintenance.md`); json2env_agent then merges it. What only this project needs never becomes a template change.
+6. Update the taskboard and refresh the progress view.
 
 ## Progress view
 

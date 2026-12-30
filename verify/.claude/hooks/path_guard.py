@@ -9,9 +9,10 @@ Enforces the rules from docs/ops/multi_agent_ops.md §1 (what the hook does: .cl
    - inside a subagent: always blocked, even with COMMIT_APPROVED=1;
    - main session (leader): blocked unless the command carries
      COMMIT_APPROVED=1 (escape hatch after explicit user approval).
-3. Tiered confirmation (2026-11-23): a subagent Write/Edit of a
-   source-of-truth file, or the creation of a reference model, needs the
-   user. In a prompting permission mode (default/plan) the hook returns
+3. Framework files and records of user decisions (gated(); classes:
+   .claude/rules/generated-assembly.md): a subagent Write/Edit of one needs the
+   user. The generated environment is not gated: the agents develop it. In a
+   prompting permission mode (default/plan) the hook returns
    permissionDecision "ask" - the prompt surfaces in the main session and
    the user's answer is the approval. In modes that resolve prompts without
    a human (auto, acceptEdits, bypassPermissions, dontAsk) "ask" is not a
@@ -56,59 +57,13 @@ import re
 import sys
 import time
 
-# Source-of-truth paths, relative to the project dir (verify/), "/" separators.
-# Module-private filelists (uvm_blk_<mod>.f, tb_top_<mod>.f, uvm_subsys_<ss>.f, tb_top_<ss>.f)
-# are excluded below; the system top's tb_top_<project>.f stays gated (sot_files).
-SOT_PREFIXES = ("script/", ".claude/", "utils/", "docs/ops/",
-                "docs/structure/baseline/")   # structure baseline: changed only by a user-approved re-baseline
-# The project-derived names (seq/<project>_sequence_lib.sv, the system top
-# tb_top/tb_top/tb_top_<project>.sv and its tb_top/filelist/tb_top_<project>.f) are built at runtime from the project
-# name in script/new_project/answers.json - no literal to rewrite per project.
-SOT_FILES_STATIC = {
-    "CLAUDE.md",
-    "docs/structure/accepted.json",   # user decisions on structure drift (leader writes them)
-    "json/module.json",
-    "env/top_env.sv",
-    "env/top_vseqr.sv",
-    "env/top_pkg.sv",
-    "env/top_if.sv",
-    "env/top_if_pc.sv",          # system-level user skeletons (generated once): system-level
-    "env/top_scoreboard.sv",     # changes need a plan + user approval like the system top
-    "env/top_coverage.sv",
-    "seq/sys_init_seq.sv",
-    "seq/exit_chk_seq.sv",
-    "test/base_test.sv",
-    "seq/base_seq.sv",
-    "tb_top/macro/tb_define.sv",
-    "tb_top/component/vif_declare.sv",
-    "tb_top/component/dump_wave.sv",
-    "tb_top/component/if_conn.sv",
-    "tb_top/component/tb_sdf.sv",
-}
-
-
-def _project_name():
-    proj = _project_dir()
-    try:
-        with open(os.path.join(proj, "script", "new_project", "answers.json"), encoding="utf-8") as f:
-            a = json.load(f)
-        name = ((a.get("applied") or {}).get("project_name")
-                or (a.get("answers") or {}).get("project_name") or "").strip()
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-            return name
-    except (OSError, ValueError):
-        pass
-    return "chip"
-
-
-def sot_files():
-    n = _project_name()
-    return SOT_FILES_STATIC | {"seq/%s_sequence_lib.sv" % n, "tb_top/tb_top/tb_top_%s.sv" % n,
-                               "tb_top/filelist/tb_top_%s.f" % n}   # checked before SOT_GLOB_EXCEPT
-SOT_GLOBS = ("tb_top/filelist/*.f",)
-SOT_GLOB_EXCEPT = ("tb_top/filelist/uvm_blk_*.f", "tb_top/filelist/uvm_subsys_*.f",
-                   "tb_top/filelist/tb_top_*.f")
-REF_MODEL_GLOB = "uvc/*/src/*_ref_model.sv"
+# Gated paths, relative to the repo root with the project dir as verify/. The other framework files are the
+# `carry` lines of the framework's file list (carried(): instruction files, templates and READMEs under docs/).
+GATED_PREFIXES = ("verify/script/", "verify/.claude/", "verify/docs/ops/",
+                  "verify/utils/", "verify/tb_top/scripts/",   # deployed copies of script/
+                  "verify/docs/structure/baseline/")           # changed only by a re-baseline the user approved
+GATED_FILES = {"verify/claude.md", "sim/wsim", "sim/wsim_oeda",
+               "verify/docs/structure/accepted.json"}          # the user's decisions on structure drift
 # Agents that change no verification code: the only directories (repo-root relative) they may
 # Write/Edit, and the ones inside them they may not. Agents not listed have no scope of their own.
 AGENT_WRITE_SCOPE = {
@@ -165,23 +120,29 @@ def _under_writable_root(abspath):
     return False
 
 
-def _rel_to_project(abspath):
-    """Project-relative path with '/' separators, or None when outside verify/."""
-    proj = _project_dir()
+def _rel_to_repo(abspath):
+    """Lower-case path relative to the repo root with '/' separators (Windows paths are case-insensitive); the
+    project dir counts as verify/ whatever its real name is. None outside the repo."""
+    proj = os.path.normcase(_project_dir())
     p = os.path.normcase(abspath)
-    root = os.path.normcase(proj)
-    if not p.startswith(root + os.sep):
-        return None
-    return abspath[len(proj) + 1:].replace("\\", "/")
+    for root, prefix in ((proj, "verify/"), (os.path.dirname(proj), "")):
+        if p.startswith(root + os.sep):
+            return prefix + p[len(root) + 1:].replace("\\", "/").lower()
+    return None
 
 
-def _is_source_of_truth(rel):
-    lrel = rel.lower()  # Windows paths are case-insensitive
-    if lrel.startswith(SOT_PREFIXES) or lrel in {f.lower() for f in sot_files()}:
-        return True
-    if any(fnmatch.fnmatchcase(lrel, g) for g in SOT_GLOBS):
-        return not any(fnmatch.fnmatchcase(lrel, g) for g in SOT_GLOB_EXCEPT)
-    return False
+def carried():
+    """Patterns of the files every project takes from the framework (script/new_project/manifest.txt)"""
+    try:
+        with open(os.path.join(_project_dir(), "script", "new_project", "manifest.txt"), encoding="utf-8") as f:
+            words = [l.split() for l in f]
+        return [w[1].lower() for w in words if len(w) > 1 and w[0] == "carry"]
+    except (OSError, ValueError):
+        return []
+
+
+def gated(rel):
+    return rel.startswith(GATED_PREFIXES) or rel in GATED_FILES or any(fnmatch.fnmatchcase(rel, g) for g in carried())
 
 
 def _check_scope(ap, agent, path):
@@ -227,22 +188,18 @@ def _check_write(path, data, tool):
         sys.stderr.write(
             "[path_guard] BLOCKED write outside writable roots: %s\n"
             "writable roots: verify/, deliver_bridge/, sim/\n"
-            "sub-agents: present a change plan to the leader instead; "
-            "source-of-truth edits need user approval.\n" % path)
+            "sub-agents: report the change to the leader instead.\n" % path)
         sys.exit(2)
     if not data.get("agent_id"):
-        return  # main session (leader): tiered confirmation is not hook-enforced
+        return  # main session (leader): asks the user itself, not hook-enforced
     agent = data.get("agent_type") or "subagent"
     _check_scope(ap, agent, path)
-    rel = _rel_to_project(ap)
-    if rel is None:
-        return  # deliver_bridge/, sim/, session state: direct-edit tier
-    if _is_source_of_truth(rel):
-        _gate("[path_guard] %s wants to edit the source-of-truth file %s. "
-              "Per ops section 1 this needs a user-approved change plan - allow only if you approved it." % (agent, rel), data)
-    elif tool == "write" and fnmatch.fnmatch(rel, REF_MODEL_GLOB) and not os.path.exists(ap):
-        _gate("[path_guard] %s wants to create the reference model %s. "
-              "Per the env-dev skill (Reference model) this needs a user-approved development plan." % (agent, rel), data)
+    rel = _rel_to_repo(ap)
+    if rel and gated(rel):
+        _gate("[path_guard] %s wants to edit %s, a framework file or a record of a user decision (classes: "
+              ".claude/rules/generated-assembly.md). Allow only if you approved this change. Agent: what only this "
+              "project needs goes into the generated file; what every project would need is a framework suggestion "
+              "in your report." % (agent, path), data)
 
 
 def _rtl_context():

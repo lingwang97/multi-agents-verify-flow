@@ -36,7 +36,7 @@ This page is the map. The rules themselves live in `CLAUDE.md` (commands, genera
 <repo>/
 ├── verify/                  ← this tree; start Claude Code here
 │   ├── script/              ← SOURCE OF TRUTH: generators, flow scripts, new_project/
-│   ├── uvc/<mod>/           ← one UVC per module (generated once, then hand-extended)   ┐
+│   ├── uvc/<mod>/           ← one UVC per module (generated, then developed by hand)    ┐
 │   ├── env/ test/ seq/      ← top env, base + leaf tests/sequences                      │ in a project,
 │   ├── intf/                ← DUT ↔ interface signal connection per module              │ after the first
 │   ├── tb_top/              ← tb tops, filelists, macros, configs                       │ --guvc
@@ -71,7 +71,7 @@ cd <new-repo> && git init && cd verify && claude          # start Claude Code he
 - Every value is **proposed from what the tools detect, then confirmed by you** — nothing is written before you approve the summary. Answers are recorded in `script/new_project/answers.json` (commit it).
 - P2 checks the toolchain against the recommended versions; P3 sets the server values in `script/sflow/flow_env.sh` (LSF, python, DPO, and `agent_vcs_max_jobs`, the agents' concurrent VCS runs, default 3).
 
-**Later framework updates** — in the project, run `/new-project sync <framework-repo>`: each carried file is compared three ways (the framework version the project last took, the framework's latest commit, the project's file) with the project's own values applied first. Untouched files take the update, edits on both sides are merged, a real conflict leaves the framework version in `<file>.fw-new` for you to resolve, and every file the framework deleted is confirmed one by one. Generated files and chip state are never touched — after a sync that changed the generators or flow scripts, redeploy (`bash script/file_manage.sh`) and let json2env rerun `--guvc`; module-private files (block tops, `if_conn`, monitors) keep their old form and are updated by hand.
+**Later framework updates** — in the project, run `/new-project sync <framework-repo>`: each carried file is compared three ways (the framework version the project last took, the framework's latest commit, the project's file) with the project's own values applied first. Untouched files take the update, edits on both sides are merged, a real conflict leaves the framework version in `<file>.fw-new` for you to resolve, and every file the framework deleted is confirmed one by one. Generated files and chip state are never touched — after a sync that changed the generators or flow scripts, redeploy (`bash script/file_manage.sh`) and let json2env rerun `--guvc`: it merges the template changes into your generated files and keeps your edits.
 
 ## 4. Quick start B — run a case
 
@@ -153,7 +153,7 @@ flowchart LR
 
 **VCS runs by agents** (canon: `sim-flow` skill, `vcs.md`): debug_agent runs single cases on its own, at any passrate, when a case needs VCS (it passes on oEDA, fails only on VCS, or oEDA cannot run or judge it); regressions and everything bigger wait for your approval - 80% oEDA passrate is the recommended point to start them, not a condition. At most `WSIM_AGENT_VCS_MAX_JOBS` (default 3) agent-started `wsim` runs at a time and one regression group at a time, in the background with `-timeout`. Sign-off stays yours. Without `vcs` on the host, the agent hands you the command list instead.
 
-Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; source-of-truth edits by agents need your approval; agents cannot commit; doc-mode RTL reads need a grant; only debug_agent starts simulations, and its VCS regressions, coverage, gate-level and DPO runs need a grant that the leader records after you approved. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `.claude/skills/lead-flow/SKILL.md` (how the leader works) and `docs/ops/multi_agent_ops.md` (approvals, document map).
+Hooks enforce the hard rails: agents write only under `verify/`, `deliver_bridge/`, `sim/`; edits of framework files, the environment config and the structure baseline by agents need your approval, the generated environment they develop freely; agents cannot commit; doc-mode RTL reads need a grant; only debug_agent starts simulations, and its VCS regressions, coverage, gate-level and DPO runs need a grant that the leader records after you approved. A further hook, `activity_log.py`, only records what each sub-agent does (paths and flow commands, no contents or prompts) for the progress page. Process details: `.claude/skills/lead-flow/SKILL.md` (how the leader works) and `docs/ops/multi_agent_ops.md` (approvals, document map).
 
 ### Progress page
 
@@ -213,17 +213,18 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 
 ```mermaid
 flowchart LR
-  subgraph REGEN["regenerated by every --guvc"]
-    A["assembly files<br/>top_env · base_test · uvm.f · …<br/>❌ never hand-edit"]
+  subgraph FW["framework: you confirm every change"]
+    A["script/ · .claude/ · CLAUDE.md · docs/ops/<br/>environment config · structure baseline"]
   end
-  subgraph ONCE["generated once"]
-    M["module-private files<br/>uvc/&lt;mod&gt; · tests · tb_top_&lt;mod&gt; · intf/&lt;mod&gt;_if_conn<br/>✅ extend by hand"]
-    U["user-maintained lists<br/>rtl_file_lst.f · include.f · cfg<br/>✅ filled by design-input step"]
+  subgraph ENV["generated environment: developed freely"]
+    M["module files<br/>uvc/&lt;mod&gt; · tests · tb_top_&lt;mod&gt; · intf/&lt;mod&gt;_if_conn<br/>one agent per module"]
+    U["shared files<br/>top_env · base_test · uvm.f · source lists · system top<br/>one agent at a time"]
   end
+  FW -- "gen_uvm_env.py --guvc: generates, later merges" --> ENV
 ```
 
 1. **Edit `script/`, then deploy** — `sim/wsim*`, `tb_top/scripts/` and `utils/` are copies.
-2. **Never hand-edit assembly files** — change the template in `script/env_tools/gen_uvm_env.py` and regenerate.
+2. **Develop the generated files for your project** — a rerun of the generator merges its changes and keeps your edits. Change a template in `script/env_tools/` only when every project would need it.
 3. **Commit before regenerating**; after it, check `git diff` + one smoke run (`./wsim_oeda -c <mod>_smoke_block_test`).
 4. **Project-wide settings live only in `script/sflow/flow_env.sh`**; machine-specific ones (`UVM_HOME`, tool paths) stay environment variables.
 5. **Every SV source compiles on both flows** — no `program` blocks outside an `` `ifndef OPEN_EDA `` guard, SVA only in `*_if_pc.sv` under `` `ifndef OPEN_EDA ``, a VCS/Verilator difference isolated with `` `ifdef OPEN_EDA `` / `` `else `` (VCS form untouched), comments never start with `verilator` (rules load automatically when you open `.sv` files).
@@ -236,7 +237,7 @@ flowchart LR
 - Change generators, flow scripts, `new_project`, hooks or instruction files in the framework repo, then run `python3 script/new_project/new_project.py audit` (every file classified in `manifest.txt`, no module names in carried text, doc map and value registry complete) before committing.
 - A new project-level value is registered in `script/new_project/vars.json` in the same change (`.claude/rules/maintenance.md` R7) — otherwise `/new-project` never asks for it.
 - Smoke-test on the **local test fixture** — a chip environment kept on disk but never committed (`.git/info/exclude`); how to regenerate or restore it: `docs/memory/arch_memory.md` §0.
-- Projects take the change with `/new-project sync`; module-private files they already generated are migrated by hand.
+- Projects take the change with `/new-project sync`; a template change is then merged into their generated files by `--guvc`, hand edits stay.
 
 ## 10. Where to look next
 
@@ -271,12 +272,13 @@ flowchart LR
 | `ERROR: compile outputs missing in comp_<case>` (`sim_setup_error`) | the compile left no `simv` / `simv.daidir`: read `comp_<case>/compile.log` and the printed directory listing |
 | `[path_guard] BLOCKED … design database` | doc mode: the agent must file an RTL ACCESS REQUEST; the leader asks you |
 | `[path_guard] BLOCKED: this wsim run needs the user's approval` | the agent proposes the run in its report; after your approval the leader records the grant |
-| `[path_guard] BLOCKED … permission mode 'auto'` | switch to default mode (Shift+Tab) to approve source-of-truth edits, then re-dispatch |
-| oEDA compile fails after a regeneration | check `git diff` on assembly files; template escapes (`\\n`) in `gen_uvm_env.py` |
+| `[path_guard] BLOCKED … permission mode 'auto'` | switch to default mode (Shift+Tab) to approve the edit of a framework file, then re-dispatch |
+| oEDA compile fails after a regeneration | check `git diff` on the merged files; template escapes (`\\n`) in `gen_uvm_env.py` |
 | Edited a hook | run `python3 .claude/hooks/test_path_guard.py` and `python3 .claude/hooks/test_activity_log.py` before committing |
 | Progress page: `This data is … old: progress.py is not running` | start `python3 script/env_tools/progress.py --watch 60` from `verify/`; after a sync restart a running one |
 | Progress page: `total taken from the case JSON` under `Running now` | the deployed `wsim_oeda` is older than `case_list.txt`: `bash script/file_manage.sh` |
 | Progress page: no running call under `Agents at work`, or agents only estimated (`~`) | `.claude/settings.json` needs the `activity_log.py` entries PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart and SubagentStop; restart Claude Code after adding them |
+| `gen_uvm_env.py` reports CONFLICT and stops the next time | a hand edit and a generator change overlap: take what is needed from `<file>.gen-new` into the file, delete the `.gen-new`, rerun |
 | `<file>.fw-new` after a sync | a framework change collided with a local edit: compare (`git diff --no-index <file> <file>.fw-new`), merge by hand, delete the `.fw-new` |
 | Project bootstrapped before sync existed | ask Claude to follow `<framework-repo>/verify/.claude/skills/new-project/sync.md` (the project's own copy has none until the first sync) |
 | `bootstrap: the framework audit failed` | in the source repo run `python3 script/new_project/new_project.py audit` and fix each FAIL (classify the file in `manifest.txt`, reword a module name, add a doc-map row, register the value in `vars.json`) |

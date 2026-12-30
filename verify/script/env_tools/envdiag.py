@@ -1299,7 +1299,7 @@ def text_view(model, title=''):
         sysc = [c for c in L.get('creates', []) if c[1] in SYS_COMPONENTS]
         if sysc:
             L_.append('  system  ' + ', '.join('%s %s' % (t, i) for i, t in sysc)
-                      + '  (env/<type>.sv: generated once, hand-filled)')
+                      + '  (env/<type>.sv: skeleton, filled by hand)')
         ifs = [i for i in L['interfaces'] if i['mod'] in L['members']]
         if ifs:
             L_.append('  if      ' + ', '.join('%s %s%s' % (i['type'], i['inst'], ' (vif set)' if i['mod'] + '_vif'

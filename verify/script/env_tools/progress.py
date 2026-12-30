@@ -113,6 +113,7 @@ import wave_cfg      # noqa: E402  (viewer files that open a waveform at the err
 REPO = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 VERIFY = os.path.join(REPO, 'verify')
 SIM = os.path.join(REPO, 'sim')
+GEN_BASE = '.gen_base'            # below verify/: the untouched generator output (gen_uvm_env.py)
 
 e = html.escape
 STAGES = [('feat', 'Features'), ('uvc', 'UVC components'), ('ref', 'Reference model'), ('tests', 'Tests / seqs'),
@@ -438,7 +439,11 @@ def taskboard():
 
 # ------------------------------------------------------------------ UVC files
 def uvc_baseline(unit):
-    """dir holding the untouched generator output of this UVC (cached under sim/progress/.baseline)"""
+    """dir holding the untouched generator output of this UVC: the generator's own copy, else (environment of
+    an older generator) generated again (cached under sim/progress/.baseline)"""
+    kept = os.path.join(VERIFY, GEN_BASE, 'uvc', unit['name'])
+    if os.path.isdir(kept):
+        return kept
     gen = os.path.join(VERIFY, 'script', 'env_tools', 'gen_uvc.py')
     base = os.path.join(SIM, 'progress', '.baseline', '%s_%s' % (unit['name'], unit['adapter'] or 'none'))
     tag = os.path.join(base, '.stamp')
@@ -481,25 +486,29 @@ def source_files(units):
                         ref = os.path.join(base, os.path.relpath(q, root)) if base else None
                         out[os.path.relpath(q, VERIFY).replace(os.sep, '/')] = ref if ref and os.path.isfile(ref) else None
     for k in ('seq', 'test', 'env'):
-        out.update((k + '/' + os.path.basename(q), None) for q in glob.glob(os.path.join(VERIFY, k, '*.sv*')) if q.endswith(('.sv', '.svh')))
+        for q in glob.glob(os.path.join(VERIFY, k, '*.sv*')):
+            if q.endswith(('.sv', '.svh')):
+                ref = os.path.join(VERIFY, GEN_BASE, k, os.path.basename(q))
+                out[k + '/' + os.path.basename(q)] = ref if os.path.isfile(ref) else None
     return out
 
 
 def own_writes(unit, paths):
     """The files among paths (files or trees) that somebody edited after the generator wrote them.
 
-    A UVC file counts when it differs from the untouched generator output. For seq/, test/ and json/case/
-    files there is no such reference: one written within a minute of json/module.json (rewritten by every
-    generator run, last by it) or of an unchanged file of this UVC came from the generator (or the checkout)."""
+    A file counts when it differs from the untouched generator output. Without one (a file of an environment
+    of an older generator outside uvc/, a file added by hand): one written within a minute of json/module.json
+    or of an unchanged file of this UVC came from the generator (or the checkout)."""
     root = os.path.join(VERIFY, 'uvc', unit['name'])
     base = base_of(unit) if unit['kind'] == 'module' and os.path.isdir(root) else None
     born, out, rest = [mtime(os.path.join(VERIFY, 'json', 'module.json'))], [], []
     for p in paths:
         for f in [os.path.join(d, x) for d, _, fs in os.walk(p) for x in fs] if os.path.isdir(p) else [p]:
-            ref = os.path.join(base, os.path.relpath(f, root)) if base and f.startswith(root + os.sep) else None
-            if ref and os.path.isfile(ref) and same_code(ref, f):
+            ref = os.path.join(base, os.path.relpath(f, root)) if base and f.startswith(root + os.sep) else \
+                os.path.join(VERIFY, GEN_BASE, os.path.relpath(f, VERIFY))
+            if os.path.isfile(ref) and same_code(ref, f):
                 born.append(mtime(f))
-            elif ref:
+            elif os.path.isfile(ref) or (base and f.startswith(root + os.sep)):
                 out.append(f)
             else:
                 rest.append(f)

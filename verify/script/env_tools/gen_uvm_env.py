@@ -8,8 +8,10 @@
 #       3. Generate a complete base_test template, including multi-module configuration
 # Usage:
 #       1.python gen_uvm_env.py --gcfg
-#       2.python gen_uvm_env.py -c <config_file.json> --guvc
+#       2.python gen_uvm_env.py -c <config_file.json> --guvc [--dry-run]
 #       3.python gen_uvm_env.py --guvc -c <config_file.json> --overwrite [--yes]   # rewrites existing uvc/<mod>/: hand edits are lost
+# Generated files are developed further by hand. A rerun merges what changed in the generator output since
+# the last run (its copy: .gen_base/) into them; an overlap is left for a person as <file>.gen-new (exit 3).
 # Author: Mr Wang
 ################################################################################
 
@@ -20,9 +22,9 @@ import argparse
 import re
 import subprocess
 import shutil
-from datetime import datetime
-
-import gen_uvc   # same directory
+import contextlib
+import io
+import tempfile
 
 # Every default path derives from this file's location, so the generator gives the same
 # result from any working directory (it used to assume cwd == script/).
@@ -1967,7 +1969,7 @@ class {env_name}_env extends uvm_env;
 {env_declarations}
 
     // system-level checking and coverage: env/top_scoreboard.sv, env/top_coverage.sv
-    // (generated once, user-maintained; each connects itself to the module monitors)
+    // (filled by hand; each connects itself to the module monitors)
     top_scoreboard          top_scoreboard_h;
     top_coverage            top_coverage_h;
 
@@ -2067,8 +2069,8 @@ package top_pkg;
   //add VIP-relative pkg end
 
   `include "top_vseqr.sv"
-  `include "top_scoreboard.sv"   // generated once, user-maintained
-  `include "top_coverage.sv"     // generated once, user-maintained
+  `include "top_scoreboard.sv"   // filled by hand
+  `include "top_coverage.sv"     // filled by hand
   `include "{env_name}_env.sv"
   `include "{pid}_sequence_lib.sv"
   
@@ -2219,7 +2221,7 @@ def get_tif_template():
   always@(IF_CHECKS_ENABLE["{name}_if"]) checks_enable = IF_CHECKS_ENABLE["{name}_if"];
   always@(IF_COVERAGE_ENABLE["{name}_if"]) coverage_enable = IF_COVERAGE_ENABLE["{name}_if"];
   // project signals, assertions and coverage of this interface: {name}_if_pc.sv
-  // (generated once, user-maintained - this file is regenerated)
+  // (filled by hand)
  `include "{name}_if_pc.sv"
 endinterface : {name}_if
 '''
@@ -2237,7 +2239,7 @@ def get_testjson_template():
 '''
 
 def get_mjson_template(has_block=False):
-    """json/case/<mod>.json (module-private, generated once). Only cases whose test class is
+    """json/case/<mod>.json. Only cases whose test class is
     generated: the system smoke case stays out of the regression groups until the system
     bring-up wires the chip DUT (arch section 1); the block smoke case exists only for
     has_tb_top modules. Macro/plusarg fields carry only the level token."""
@@ -2336,9 +2338,8 @@ module tb_top();
 
 
 
-    // DUT instance and signal connection (hand work - this file is generated once and
-    // never overwritten): the DUT ports bind only to dut_<port> nets; the nets and their
-    // connection to the UVC interfaces live in intf/<mod>_if_conn.sv / top_if_conn.sv
+    // DUT instance and signal connection (hand work): the DUT ports bind only to
+    // dut_<port> nets; the nets and their connection to the UVC interfaces live in intf/<mod>_if_conn.sv / top_if_conn.sv
     // (included through if_conn.sv below)
 
 
@@ -2895,9 +2896,8 @@ def generate_tb_top(config, output_dir):
     os.makedirs(tb_top_dir, exist_ok=True)
 
 
-    # system top: generated once, then hand-maintained (chip DUT instance, clocks/reset,
-    # UPF, DUT packages) - it depends only on the project name; everything module-dependent
-    # lives in the included component files, which stay template-pure
+    # system top: chip DUT instance, clocks/reset, UPF and DUT packages are hand work. Its text depends
+    # only on the project name; everything module-dependent lives in the included component files
     top_tb_template = get_tb_top()
     content = top_tb_template.format(pid=pid)
     write_new(os.path.join(tb_top_dir, 'tb_top_'+pid+'.sv'), content)
@@ -2950,7 +2950,7 @@ def generate_tb_top(config, output_dir):
     print(f"Generated: {filepath}")
 
 
-    ## generate  cfg  (user-maintained skeletons: written once, never overwritten)
+    ## generate  cfg  (skeletons, filled by hand)
     cfg_dir = os.path.join(tb_dir, 'config')
     os.makedirs(cfg_dir, exist_ok=True)
     
@@ -2983,7 +2983,7 @@ def generate_tb_top(config, output_dir):
             content=content.format(module_name=ls, **get_block_test_ral_snippets(ral_map.get(ls, True)))
             write_new(os.path.join(filelist, 'uvm_blk_'+ls+'.f'), content)
 
-    # subsystem tb tops + filelists (module-private, generated once; member if_conn
+    # subsystem tb tops + filelists (member if_conn
     # files are reused, the subsystem DUT instance is hand work like everywhere)
     mods_by_name = {m['name'].lower(): m for m in modules}
     top_ral = bool(config.get('enable_ral', True))
@@ -3038,8 +3038,7 @@ def generate_tb_top(config, output_dir):
             content = rtl_file_lst.format(kind="IP NETLIST")
 
 
-        # user-maintained file lists (RTL/IP/netlist sources): skeleton written once,
-        # never overwritten - a regeneration must not wipe the design sources
+        # RTL/IP/netlist source lists: skeletons, filled by the design-input step
         write_new(os.path.join(filelist, ls+'.f'), content)
 
     lib_lst = get_lib_lst()
@@ -3087,7 +3086,7 @@ def generate_tb_top(config, output_dir):
 
     rtl_define = get_rtl_define()
                       
-    write_new(os.path.join(macro_dir, 'rtl_define.f'), rtl_define)   # user-maintained, written once
+    write_new(os.path.join(macro_dir, 'rtl_define.f'), rtl_define)
 
     filepath = os.path.join(macro_dir,  'README')
     with open(filepath, 'w', encoding='utf-8') as f:
@@ -3114,51 +3113,20 @@ def generate_tb_top(config, output_dir):
     print(f"Generated: {filepath}")
 
 def uvc_command(module, module_dir):
-    """gen_uvc.py command line of one config module; --yes: main() has listed what an overwrite replaces"""
+    """gen_uvc.py command line of one config module"""
     cmd = [sys.executable, os.path.join(SCRIPT_DIR, "gen_uvc.py"), "-n", module['name'].lower(), "-o", module_dir, "--yes"]
     return cmd + (["-t", module['adapter_type']] if module.get('adapter_type') else [])
 
 
-def overwrite_losses(config, output_dir):
-    """Existing uvc/<mod>/ files whose content --overwrite would replace, relative to output_dir.
-    A missing adapter include in <mod>_pkg.sv is no loss here: generate_tb_top adds it again."""
-    lost = []
+def generate_uvc_modules(config, output_dir):
+    """call gen_uvc.py generate UVC"""
     for module in config.get('modules', []):
         name = module['name'].lower()
-        for path, only_include in gen_uvc.overwrite_losses(name, os.path.join(output_dir, 'uvc', name),
-                                                           module.get('adapter_type') or None):
-            if not only_include:
-                lost.append(os.path.relpath(path, output_dir).replace(os.sep, '/'))
-    return sorted(lost)
-
-
-def generate_uvc_modules(config, output_dir,overwrite):
-    """call gen_uvc.py generate UVC"""
-    modules = config.get('modules', [])
-    
-    for module in modules:
-        module_name = module['name'].lower()
-        adapter_type = module.get('adapter_type', '')
-        module_dir = os.path.join(output_dir, 'uvc', module_name)
-        
-        print(f"Generating UVC module: {module_name}")
-        if os.path.exists(module_dir) and os.path.isdir(module_dir) and (not overwrite):
-            print("module_dir exit, skip this module")
-            continue
-
-        # gen_uvc.py
-        print("adapter_type:",adapter_type)
-        cmd = uvc_command(module, module_dir)
-        
-        try:
-            #result = subprocess.run(cmd, capture_output=True, text=True, cwd=os.getcwd())
-            result = subprocess.run(cmd, cwd=os.getcwd())
-            if result.returncode == 0:
-                print(f"== Successfully generated {module_name} UVC")
-            else:
-                print(f"== Failed to generate {module_name} UVC: {result.stderr}")
-        except Exception as e:
-            print(f"== Error generating {module_name} UVC: {e}")
+        r = subprocess.run(uvc_command(module, os.path.join(output_dir, 'uvc', name)),
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            raise RuntimeError("gen_uvc.py failed for module %s (exit %d):\n%s"
+                               % (name, r.returncode, r.stdout.decode('utf-8', 'replace')))
 
 def generate_testjson(config, output_dir):
     """generate test json and json file"""
@@ -3336,7 +3304,7 @@ def generate_base_sequence(config, output_dir):
     for naming in ["sys_init","exit_chk"]:
         content = mtemplate.format(name=naming)
         inlude_seq_lib.append(f"`include \"{naming}_seq.sv\"")
-        # user-maintained: the hand-written body must survive the next run
+        # skeletons, filled by hand
         write_new(os.path.join(seq_dir, f'{naming}_seq.sv'), content)
 
 
@@ -3688,10 +3656,10 @@ def generate_top_env(config, output_dir):
         filepath = os.path.join(env_dir, 'top_if.sv')
         with open(filepath, 'w', encoding='utf-8') as f:
             f.write(if_content)
-        # generated once, user-maintained (included by top_if.sv, which is regenerated)
+        # filled by hand, included by top_if.sv
         write_new(os.path.join(env_dir, 'top_if_pc.sv'), TOP_IF_PC_SKELETON)
 
-    # system-level scoreboard / coverage: generated once, user-maintained
+    # system-level scoreboard / coverage: skeletons, filled by hand
     write_new(os.path.join(env_dir, 'top_scoreboard.sv'), get_top_sb_skeleton(env_name, modules))
     write_new(os.path.join(env_dir, 'top_coverage.sv'), get_top_cov_skeleton(env_name, modules))
         
@@ -3754,8 +3722,13 @@ def main():
     parser.add_argument('--guvc', action='store_true',
                         help='Generate UVC modules using gen_uvc.py')
     parser.add_argument('--overwrite', action='store_true',default=False,
-                        help='With --guvc: rewrite the files of existing uvc/<mod>/ too - hand edits in them are LOST. '
-                             'Lists the files that differ from the generator output and stops; --yes rewrites them')
+                        help='With --guvc: replace the files of existing uvc/<mod>/ instead of merging - hand edits in '
+                             'them are LOST. Lists the files with hand edits and stops; --yes rewrites them')
+    parser.add_argument('--dry-run', action='store_true', default=False,
+                        help='Show what a run would do to every file, write nothing')
+    parser.add_argument('--base-from', default=None, metavar='DIR',
+                        help='For an environment without .gen_base/ (generated by an older generator): a tree the older '
+                             'generator wrote for the same config, used as the original text of the merge')
     parser.add_argument('--prune', action='store_true', default=False,
                         help='List module files whose module is gone from the config')
     parser.add_argument('--yes', action='store_true', default=False,
@@ -3774,6 +3747,10 @@ def main():
         config = generate_default_config()
         #config_file = os.path.join(args.output, 'json/uvm_env_config_template.json')
         config_file = os.path.join(args.output, 'script/uvm_env_config_template.json')
+        if os.path.exists(config_file):
+            print("STOPPED, nothing written: %s exists (it holds the confirmed environment config). "
+                  "Use -o <dir> for a default config somewhere else." % config_file)
+            sys.exit(1)
         os.makedirs(os.path.dirname(config_file), exist_ok=True)
         with open(config_file, 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2)
@@ -3787,59 +3764,196 @@ def main():
     else:
         config = generate_default_config()
     
-    output_dir = args.output
-    overwrite = args.overwrite
-    if overwrite and not args.guvc:
+    if args.overwrite and not args.guvc:
         print("ERROR: --overwrite only applies to --guvc")
         sys.exit(1)
-    if overwrite:
-        lost = overwrite_losses(config, output_dir)
-        for path in lost:
-            print("  %s %s" % ("rewrite" if args.yes else "would rewrite", path))
-        if lost and not args.yes:
-            print("STOPPED, nothing written: --overwrite replaces the %d file(s) above, which differ from the generator "
-                  "output (hand-written code, or an older template). Commit or save them, then rerun with --yes." % len(lost))
-            sys.exit(1)
-    
-    print(f"\n{'='*60}")
-    print(f"Generating UVM Environment: {config['project_name']}")
-    print(f"Output directory: {output_dir}")
-    print(f"{'='*60}\n")
-    
-    # generate UVC 
-    if args.guvc:
-        print("Generating UVC modules...")
-        generate_uvc_modules(config, output_dir,overwrite)
-        print()
-
-    print("Generating Test Json File...")
-    generate_testjson(config=config, output_dir=os.path.join(output_dir, "json"))
-
-    print("Generating Interface Connect File...")
-    generate_interface(config, output_dir)
+    if args.base_from and not os.path.isdir(args.base_from):
+        print("ERROR: --base-from %s is no directory" % args.base_from)
+        sys.exit(1)
+    print("UVM environment of %s -> %s" % (config['project_name'], args.output))
+    try:
+        rc = install(generate_all(config, args.guvc), args)
+    except RuntimeError as e:
+        print("ERROR, nothing written: %s" % e)
+        rc = 1
+    sys.exit(rc)
 
 
-    print("Generating Base Sequence...")
-    generate_base_sequence(config, output_dir)
-    
-    print("\nGenerating Top Environment...")
-    generate_top_env(config, output_dir)
-    
-    print("\nGenerating Base Test...")
-    generate_base_test(config, output_dir)
+def generate_all(config, with_uvc):
+    """{path relative to verify/: bytes} of everything the config generates, written to a scratch tree first"""
+    stage = tempfile.mkdtemp(prefix='gen_uvm_env_')
+    try:
+        generate_uvc_modules(config, stage)      # always: generate_tb_top completes <mod>_pkg.sv
+        with contextlib.redirect_stdout(io.StringIO()):
+            generate_testjson(config=config, output_dir=os.path.join(stage, "json"))
+            generate_interface(config, stage)
+            generate_base_sequence(config, stage)
+            generate_top_env(config, stage)
+            generate_base_test(config, stage)
+            generate_tb_top(config, stage)
+        new = read_tree(stage)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {p: t for p, t in new.items() if with_uvc or not p.startswith('uvc/')}
 
-    print("\nGenerating TB Top ...")
-    generate_tb_top(config, output_dir)
 
-    print(f"\n{'='*60}")
-    print(f"UVM Environment generation completed successfully!")
-    print(f"Output directory: {output_dir}")
-    print(f"{'='*60}")
+# ------------------------------------------------------------------ install: 3-way merge into the environment
+BASE_DIR = '.gen_base'      # the generator output of the last run, committed with the environment
+CONFLICT = '.gen-new'       # suffix of the merged text a person has to finish
 
-    
+# Rewritten on every run by the generator versions that kept no .gen_base/: without a base a difference
+# in them may be an old template or a hand edit, so the new text is laid next to the file.
+OLD_ASSEMBLY = re.compile(r'(env/top_(env|vseqr|pkg|if)\.sv|test/base_test\.sv|seq/base_seq\.sv|seq/\w+_sequence_lib\.sv|'
+                          r'json/module\.json|tb_top/filelist/uvm\.f|tb_top/macro/tb_define\.sv|tb_top/component/.*)$')
+
+
+def read_bytes(path):
+    """Content with LF line ends, None when the file is missing"""
+    try:
+        with open(path, 'rb') as f:
+            return f.read().replace(b'\r\n', b'\n')
+    except (IOError, OSError):
+        if os.path.lexists(path):
+            raise RuntimeError("cannot read %s" % path)
+        return None
+
+
+def read_tree(root):
+    out = {}
+    for d, _, fs in os.walk(root):
+        for f in fs:
+            p = os.path.join(d, f)
+            out[os.path.relpath(p, root).replace(os.sep, '/')] = read_bytes(p)
+    return out
+
+
+def write_bytes(path, text):
+    """Write LF text, keeping the CRLF line ends of an existing file"""
+    try:
+        with open(path, 'rb') as f:
+            if b'\r\n' in f.read():
+                text = text.replace(b'\n', b'\r\n')
+    except (IOError, OSError):
+        os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(text)
+
+
+def merge3(cur, base, new):
+    """git merge-file -> (merged text, True when edits overlap)"""
+    d = tempfile.mkdtemp(prefix='gen_merge_')
+    try:
+        paths = []
+        for n, t in (('current', cur), ('base', base), ('generator', new)):
+            paths.append(os.path.join(d, n))
+            with open(paths[-1], 'wb') as f:
+                f.write(t)
+        try:
+            r = subprocess.run(['git', 'merge-file', '-p', '-L', 'current file', '-L', 'last generator output',
+                                '-L', 'new generator output'] + paths, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as e:
+            raise RuntimeError("git merge-file cannot be started: %s" % e)
+        if not 0 <= r.returncode <= 127:         # 1..127: number of conflicts
+            raise RuntimeError("git merge-file failed: %s" % r.stderr.decode('utf-8', 'replace').strip())
+        return r.stdout, r.returncode > 0
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def plan_file(path, cur, base, new, replace):
+    """(state, text for the file or None, text for <file>.gen-new or None)"""
+    if cur is None:
+        return ('generated', new, None) if base is None else ('deleted', None, None)
+    if cur == new:
+        return 'unchanged', None, None
+    if replace or cur == base:
+        return 'updated', new, None
+    if base is None:
+        return 'nobase', None, (new if OLD_ASSEMBLY.match(path) else None)
+    if base == new:
+        return 'kept', None, None
+    merged, overlap = merge3(cur, base, new)
+    if overlap:
+        return 'conflict', None, merged
+    return ('kept', None, None) if merged == cur else ('merged', merged, None)
+
+
+STATES = (  # state, listed file by file, heading
+    ('generated', True, 'Generated'),
+    ('updated', True, 'Updated (no hand edits)'),
+    ('merged', True, 'Merged (hand edits kept)'),
+    ('unchanged', False, 'Unchanged'),
+    ('kept', False, 'Kept (hand edits, nothing new from the generator)'),
+    ('deleted', True, 'Left out: deleted by hand (to get one back, delete its copy under %s/ and rerun)' % BASE_DIR),
+    ('nobase', True, 'Kept as they are: they differ from the generator output and %s/ has no original to merge with '
+                     '(--base-from)' % BASE_DIR),
+    ('conflict', True, 'CONFLICT: a hand edit and a generator change overlap; the file is untouched'),
+)
+
+
+def install(new, args):
+    """Bring the generator output into args.output; returns the exit status (0 done, 3 a person has to finish files)"""
+    out = args.output
+    full = lambda *p: os.path.join(out, *p)
+    base = read_tree(full(BASE_DIR))
+    open_ = sorted(p + CONFLICT for p in set(new) | set(base) if os.path.exists(full(p + CONFLICT)))
+    if open_:
+        print("STOPPED, nothing written: finish the merge of the last run first - bring what is needed from each file "
+              "below into the file next to it, then delete it:")
+        for p in open_:
+            print("  " + p)
+        return 1
+    older = read_tree(args.base_from) if args.base_from else {}
+
+    plan, lost = {}, []
+    for p in sorted(new):
+        cur, org = read_bytes(full(p)), base.get(p, older.get(p))
+        replace = args.overwrite and p.startswith('uvc/')
+        plan[p] = plan_file(p, cur, org, new[p], replace)
+        if replace and cur is not None and cur not in (org, new[p]):
+            lost.append(p)
+    if lost and not args.dry_run:
+        for p in lost:
+            print("  %s %s" % ("rewrite" if args.yes else "would rewrite", p))
+        if not args.yes:
+            print("STOPPED, nothing written: --overwrite replaces the %d file(s) above, which hold hand-written code. "
+                  "Commit or save them, then rerun with --yes." % len(lost))
+            return 1
+
+    if not args.dry_run:
+        for p, (state, text, beside) in sorted(plan.items()):
+            if text is not None:
+                write_bytes(full(p), text)
+            if beside is not None:
+                write_bytes(full(p + CONFLICT), beside)
+            if base.get(p) != new[p]:
+                write_bytes(full(BASE_DIR, p), new[p])
+
+    print("Dry run, nothing written" if args.dry_run else "Done")
+    for state, listed, head in STATES:
+        paths = [p for p in sorted(plan) if plan[p][0] == state]
+        if paths:
+            print("%4d  %s" % (len(paths), head))
+        for p in paths if listed or args.dry_run else []:
+            print("        " + p)
+    gone = sorted(p for p in base if p not in new and (args.guvc or not p.startswith('uvc/')) and os.path.exists(full(p)))
+    if gone:
+        print("%4d  No longer generated by this config (a removed module or subsystem: --prune; else delete the file and "
+              "its copy under %s/)" % (len(gone), BASE_DIR))
+        for p in gone:
+            print("        " + p)
+    todo = [p + CONFLICT for p in sorted(plan) if plan[p][2] is not None]
+    if todo:
+        print("TO DO: %d file(s) %s to finish by hand: bring what is needed into the file next to it, then delete it. "
+              "The next run refuses to start while one is left." % (len(todo), "would be left" if args.dry_run else "are left"))
+        for p in todo:
+            print("        " + p)
+        return 3
+    return 0
+
 
 TOP_IF_PC_SKELETON = '''// top_if_pc.sv - included inside interface top_if (env/top_if.sv).
-// Generated once by gen_uvm_env.py, then user-maintained (never overwritten): project-level
+// Skeleton of gen_uvm_env.py, filled by hand: project-level
 // signals of the top interface, system-level assertions and interface coverage. SVA is VCS-only:
 // wrap it in `ifndef OPEN_EDA ... `endif (dual-track rule, .claude/rules/oeda-verilator.md).
 // Every assertion with a trigger (a |-> b) has a cover property of that scenario:
@@ -3854,15 +3968,15 @@ def _sys_examples(modules, fmt):
 
 
 def get_top_sb_skeleton(env_name, modules):
-    """env/top_scoreboard.sv: the system-level (cross-UVC) scoreboard, generated once."""
+    """env/top_scoreboard.sv: the system-level (cross-UVC) scoreboard, a skeleton."""
     return '''`ifndef __TOP_SCOREBOARD__SV__
 `define __TOP_SCOREBOARD__SV__
 
-// System-level (cross-UVC) scoreboard. Generated once by gen_uvm_env.py, then user-maintained
-// (never overwritten). The generated {env}_env creates it as top_scoreboard_h; it connects
+// System-level (cross-UVC) scoreboard. Skeleton of gen_uvm_env.py, filled by
+// hand. The generated {env}_env creates it as top_scoreboard_h; it connects
 // itself to the module monitors in connect_phase (every component is built by then).
 // A system reference model is a member of this class; larger helper classes go in their own
-// files under env/ and are `included here (top_pkg.sv is regenerated).
+// files under env/ and are `included here.
 typedef class {env}_env;
 
 class top_scoreboard extends uvm_scoreboard;
@@ -3903,12 +4017,12 @@ endclass
 
 
 def get_top_cov_skeleton(env_name, modules):
-    """env/top_coverage.sv: system-level (cross-module) functional coverage, generated once."""
+    """env/top_coverage.sv: system-level (cross-module) functional coverage, a skeleton."""
     return '''`ifndef __TOP_COVERAGE__SV__
 `define __TOP_COVERAGE__SV__
 
-// System-level (cross-module) functional coverage. Generated once by gen_uvm_env.py, then
-// user-maintained (never overwritten). The generated {env}_env creates it as top_coverage_h;
+// System-level (cross-module) functional coverage. Skeleton of gen_uvm_env.py, filled
+// by hand. The generated {env}_env creates it as top_coverage_h;
 // it connects itself to the module monitors in connect_phase. Per-module coverage stays in
 // each UVC; this class holds what crosses modules (concurrent traffic, interrupts x bus state,
 // reset behaviour). Covergroups are collected on VCS only (oEDA parses them).
@@ -3955,20 +4069,14 @@ endclass
 
 
 def write_new(filepath, content):
-    """Module-private files and the user-maintained skeletons (tb_top/config/*.cfg, the
-    tb_top/filelist source lists + include.f, macro/rtl_define.f) are generated once and then
-    hand-maintained; never overwrite an existing one (assembly files are template-pure and
-    are rewritten unconditionally)."""
-    if os.path.exists(filepath):
-        print("Skipped (exists): %s" % filepath)
-        return
+    """Write one generated file (into the staging tree; install() brings it into the environment)"""
     with open(filepath, 'w', encoding='utf-8') as f:
         f.write(content)
     print("Generated: %s" % filepath)
 
 
 def prune_orphans(config, output_dir, do_delete):
-    """Remove module-private files whose module is gone from the config (plus subsystem
+    """Remove the files of a module, with their copies in .gen_base/, whose module is gone from the config (plus subsystem
     files whose subsystem is gone). Paths are fully derived from the name, so the
     filesystem itself is the manifest: module names come from the uvc/ dirs, subsystem
     names from their uvm_subsys_<ss>.f filelists."""
@@ -3986,8 +4094,9 @@ def prune_orphans(config, output_dir, do_delete):
     import shutil
     orphans = []
     known = set()
-    for mod in os.listdir(os.path.join(output_dir, 'uvc')):
-        known.add(mod)
+    for uvc in (os.path.join(output_dir, 'uvc'), os.path.join(output_dir, BASE_DIR, 'uvc')):
+        if os.path.isdir(uvc):
+            known.update(os.listdir(uvc))
     fl_dir = os.path.join(output_dir, 'tb_top', 'filelist')
     if os.path.isdir(fl_dir):
         for fn in os.listdir(fl_dir):
@@ -3997,11 +4106,12 @@ def prune_orphans(config, output_dir, do_delete):
     for m in sorted(ormods):
         for pat in patterns:
             t = pat.format(m)
-            fp = os.path.join(output_dir, t)
-            if os.path.isfile(fp):
-                orphans.append(fp)
-            elif os.path.isdir(fp):
-                orphans.append(fp + os.sep)
+            for fp in (os.path.join(output_dir, t), os.path.join(output_dir, t + CONFLICT),
+                       os.path.join(output_dir, BASE_DIR, t)):
+                if os.path.isfile(fp):
+                    orphans.append(fp)
+                elif os.path.isdir(fp):
+                    orphans.append(fp + os.sep)
     if not orphans:
         print("prune: no orphans")
         return
