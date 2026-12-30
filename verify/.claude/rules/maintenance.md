@@ -5,6 +5,7 @@ paths:
   - ".claude/hooks/**"
   - ".claude/rules/**"
   - ".claude/skills/**/SKILL.md"
+  - ".claude/skills/**/*.py"
   - ".claude/skills/new-project/**"
   - "docs/ops/**"
   - "docs/memory/fw_env_memory.md"

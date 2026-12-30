@@ -2,6 +2,8 @@
 paths:
   - "**/*.sv"
   - "**/*.svh"
+  - "script/env_tools/gen_uvm_env.py"
+  - "script/env_tools/gen_uvc.py"
 ---
 
 # UVM conventions the generated code relies on

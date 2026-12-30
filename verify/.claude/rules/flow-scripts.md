@@ -3,7 +3,6 @@ paths:
   - "script/sflow/**"
   - "script/file_manage.*"
   - "script/utils/**"
-  - "utils/**"
   - "tb_top/scripts/**"
 ---
 

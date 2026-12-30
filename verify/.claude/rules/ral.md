@@ -1,8 +1,8 @@
 ---
 paths:
   - "script/sflow/**"
-  - "script/utils/**"
-  - "utils/**"
+  - "script/utils/reg/**"
+  - "utils/reg/**"
   - "ral/**"
 ---
 

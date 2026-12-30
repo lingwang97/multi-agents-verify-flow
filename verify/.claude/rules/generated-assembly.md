@@ -1,13 +1,12 @@
 ---
 paths:
-  - "env/top_env.sv"
-  - "env/top_vseqr.sv"
-  - "env/top_pkg.sv"
-  - "env/top_if.sv"
+  - "env/*.sv"
   - "json/module.json"
   - "test/base_test.sv"
   - "seq/base_seq.sv"
   - "seq/*_sequence_lib.sv"
+  - "seq/sys_init_seq.sv"
+  - "seq/exit_chk_seq.sv"
   - "tb_top/filelist/uvm.f"
   - "tb_top/macro/tb_define.sv"
   - "tb_top/component/*.sv"
