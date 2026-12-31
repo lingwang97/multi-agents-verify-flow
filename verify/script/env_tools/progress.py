@@ -40,7 +40,7 @@ How the numbers on the overview are counted:
                        the name, never count): oEDA and VCS over the pre-sim (RTL) cases = all without gate_only;
                        post-sim, apart from them, over the gate_post_sim cases, for -l gate and -l post - a case passes
                        a level when the latest run of every corner it ran at passed. Not run, passed without a stimulus,
-                       passed without a comparison (every scoreboard of the run printed "checked 0 items")
+                       passed without a comparison (every "checked <n> items" line of the run says 0)
                        and older than the code (a UVC, test or sequence file changed after the run) are named next to it
   agents active        sub-agents with a logged action and no end within --active minutes, or longer while
                        a call of theirs or a simulation of their module runs; without the hook estimated from file times (~)
@@ -674,7 +674,7 @@ def known_error(log, after=4):
 
 
 def compared(log):
-    """Comparisons a run reports ("checked <n> items" of every scoreboard, added up); None when no scoreboard says so"""
+    """Comparisons a run reports ("checked <n> items" of every scoreboard and of `SEQ_CHECK_EQ, added up); None when none says so"""
     try:
         st = os.stat(log)
     except OSError:
@@ -1158,7 +1158,7 @@ def lint(name, blind):
         known, unknown = case_history.named_cases(f['cases'], name, every) if f['status'] in ('done', 'partial') else ([], [])
         for c in known if not re.match(r'property assertion\s*$', f['method'], re.I) else []:
             if c in blind:
-                out.append('%s: %s is %s, but %s passed on %s without one comparison ("checked 0 items")' % (fn, f['id'], f['status'], c, ' and '.join(blind[c])))
+                out.append('%s: %s is %s, but %s passed on %s without one counted comparison ("checked 0 items") - a check in its sequence counts with `SEQ_CHECK_EQ' % (fn, f['id'], f['status'], c, ' and '.join(blind[c])))
         if unknown:
             out.append('%s: %s names a case that json/case/ does not have: %s' % (fn, f['id'], ', '.join(unknown[:4])))
         if f['status'] == 'other':
@@ -1332,7 +1332,7 @@ def collect(active_min=15):
                          'stale': sum(1 for c in rows if any(i.get('stale') for f, i in c['info'].items() if result_key(f) == k))}
         unseen = [c['name'] for c in crow if c['name'] in blind and c['body'] not in ('stub', 'empty', 'none')]
         if unseen:
-            alerts.append({'level': 'serious', 'mod': name, 'text': ['%d case(s) passed without one comparison (checked 0 items): %s', len(unseen), ', '.join(unseen[:4])], 'sec': 'tests', 'case': unseen[0]})
+            alerts.append({'level': 'serious', 'mod': name, 'text': ['%d case(s) passed without one counted comparison (checked 0 items): %s', len(unseen), ', '.join(unseen[:4])], 'sec': 'tests', 'case': unseen[0]})
 
         # ---- runs of this module
         runs = []

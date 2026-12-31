@@ -147,6 +147,7 @@ flowchart LR
 | design inputs | RTL / include / IP / macro lists proposed from a scan of the design root |
 | feature list | the module's feature points before development starts |
 | reference model | the plan before any model code is written |
+| review | each review by review_agent, normally once per module after its oEDA regression passed; the result is a report in `docs/review/` |
 | VCS runs | module regressions (each one, with what changed and why single cases are not enough), `-stage2` / `-full`, coverage and gate-level runs (each time) |
 | RTL access | in doc mode, an agent may read RTL only for spec ambiguity / suspected issue / gray-box checks — per task, with your approval |
 | commit | every commit (agents never commit) |
@@ -204,6 +205,7 @@ How each number is counted and what every list and mark means: `progress.py -h`.
 | `python3 script/new_project/new_project.py audit --tests` | framework repo only: run before committing a framework change; `--tests` also runs every `test_*.py` under `.claude/` and `script/` |
 | `python3 .claude/hooks/rtl_access.py mode` | current RTL-access mode and design root |
 | `python3 .claude/hooks/vcs_access.py list` | VCS runs you approved that agents may start now |
+| `python3 .claude/hooks/review_access.py list` | reviews you approved that review_agent may do now |
 | `python3 script/env_tools/config_view.py [-c <cfg>] [--svg <file>] [--mermaid] [--files]` | level diagram of a config (system / subsystem / block; text, SVG box diagram for reviews, Mermaid), generated files, register-table need + generator rule check |
 | `python3 script/env_tools/envdiag.py -c <cfg> -o <dir> [--overlay <ov.json>] [--text]` | UVM env structure per level, extracted from the code `--guvc` generates for the config (scratch tree; `--tree <verify>` reads an existing one): overview, UVC internals, register path, DUT boundary; Graphviz dot by default (`ENVDIAG_DOT`), built-in SVG fallback; `config_view.py --env/--env-svg` use it |
 | `python3 script/env_tools/envdiag.py -c <cfg> --compare docs/structure/baseline [--scope <mod>]` | the real structure against the confirmed baseline (exit 2 = drift); the baseline itself: `.claude/skills/lead-flow/structure-baseline.md` |

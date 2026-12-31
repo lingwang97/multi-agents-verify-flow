@@ -6,6 +6,8 @@ class base_env extends uvm_env;
     bit                 intf_checks_enable   = 1; // Enable SVA Checks
     bit                 intf_coverage_enable = 1; // Enable SVA Coverage
 
+    static bit          seq_checks_shown;         // the count below is printed once, not per env
+
     uvm_active_passive_enum drv_is_active=UVM_PASSIVE;//UVM_ACTIVE
 
     ////////////////////////////////////////////////////
@@ -79,5 +81,16 @@ class base_env extends uvm_env;
       super.run_phase( phase );
       `uvm_info(report_id, "run() END",UVM_HIGH);
     endtask : run_phase
-    
+
+    ////////////////////////////////////////////////////
+    // Called At Report Phase: comparisons done in sequences (`SEQ_CHECK_EQ), same wording as the scoreboards
+    ////////////////////////////////////////////////////
+    virtual function void report_phase( uvm_phase phase );
+      super.report_phase( phase );
+      if (N_SEQ_CHECKED > 0 && !seq_checks_shown) begin
+        seq_checks_shown = 1;
+        `uvm_info("SEQ_CHECK", $sformatf("checked %0d items", N_SEQ_CHECKED), UVM_LOW)
+      end
+    endfunction : report_phase
+
 endclass : base_env

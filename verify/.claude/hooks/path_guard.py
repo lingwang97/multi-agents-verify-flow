@@ -38,6 +38,10 @@ Enforces the rules from docs/framework/approvals.md (what the hook does: .claude
    themselves are never recorded by a subagent. Rules, command-line reading
    and its limits: .claude/hooks/vcs_access.py.
 
+7. Reviews (2026-12-31): every tool call of review_agent is blocked unless the
+   leader recorded a grant after the user approved the review
+   (.claude/hooks/review_access.py).
+
 A call comes from a subagent when the hook input carries `agent_id`
 (Claude Code common hook input field).
 
@@ -274,6 +278,19 @@ def _check_runs(cmd, data):
         sys.exit(2)
 
 
+def _check_review(data):
+    """No tool call of review_agent without a review the user approved (rule 7)."""
+    if not data.get("agent_id") or data.get("agent_type") != "review_agent":
+        return
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import review_access
+    reason = review_access.blocked(data["agent_type"], _project_dir())
+    if reason:
+        sys.stderr.write("[path_guard] BLOCKED: %s\n" % reason)
+        sys.exit(2)
+
+
 def _mark_seen():
     """Tell `new_project.py check` that Claude Code itself called this hook."""
     try:
@@ -292,6 +309,7 @@ def main():
         return
     tool = (data.get("tool_name") or "").lower()
     ti = data.get("tool_input") or {}
+    _check_review(data)
 
     if tool == "read":
         _check_rtl_read(ti.get("file_path") or "", data)

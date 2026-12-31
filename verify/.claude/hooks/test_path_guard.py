@@ -9,9 +9,11 @@ guarded call (hook with `"onFailure": "block"`) or lets every call through (with
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 V = os.path.dirname(os.path.dirname(HOOK_DIR))  # verify/
@@ -68,6 +70,7 @@ def main():
     run("sub: commit with approval", "deny", "Bash", {"command": "COMMIT_APPROVED=1 git commit -m x"}, True, "default")
     run("sub: other bash", "allow", "Bash", {"command": "git status"}, True, "auto")
     scope_cases()
+    review_cases()
     config_dir_cases()
     seen_case()
     run("malformed input", "allow", "", {}, raw="not json")
@@ -78,8 +81,63 @@ def main():
     sys.exit(1 if fails else 0)
 
 
+def review_grant(proj, left=60):
+    """A review grant that runs out in `left` seconds, in a throw-away project."""
+    os.makedirs(os.path.join(proj, ".claude", "state"), exist_ok=True)
+    with open(os.path.join(proj, ".claude", "state", "review_access.json"), "w") as f:
+        json.dump({"grants": [{"task": "R1", "scope": "ma", "reason": "r", "until": time.time() + left}]}, f)
+
+
 def scope_cases():
     """review_agent and deliver_agent write only the directories of their charter, in every mode."""
+    global ENV
+    saved, tmp = ENV, tempfile.mkdtemp(prefix="pg_scope_")
+    ENV = dict(ENV, CLAUDE_PROJECT_DIR=os.path.join(tmp, "verify"))
+    try:
+        review_grant(os.path.join(tmp, "verify"))
+        write_scopes(os.path.join(tmp, "verify"), tmp)
+    finally:
+        ENV = saved
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def review_cases():
+    """review_agent does nothing without a grant; nobody else is affected and only the main session records one."""
+    global ENV, fails
+    saved, tmp = ENV, tempfile.mkdtemp(prefix="pg_review_")
+    proj = os.path.join(tmp, "verify")
+    ENV = dict(ENV, CLAUDE_PROJECT_DIR=proj)
+    os.makedirs(os.path.join(proj, ".claude", "hooks"))
+    calls = [("Read", W(os.path.join(proj, "CLAUDE.md"))), ("Grep", {"pattern": "x", "path": proj}), ("Glob", {"pattern": "**/*.sv", "path": proj}),
+             ("Bash", {"command": "git status"}), ("Write", W(os.path.join(proj, "docs", "review", "r.md")))]
+    rv = {"agent_type": "review_agent"}
+
+    def every(label, expect, sub=True, agent=rv):
+        for tool, ti in calls:
+            run("review: %s, %s" % (label, tool), expect, tool, ti, sub, "auto", agent if sub else None)
+    try:
+        every("no grant", "deny")
+        every("no grant, debug_agent", "allow", agent={"agent_type": "debug_agent"})
+        every("no grant, main session", "allow", sub=False)
+        review_grant(proj)
+        every("grant", "allow")
+        run("review: sub-agent records a grant", "deny", "Bash",
+            {"command": "python3 .claude/hooks/review_access.py grant --task x --scope ma --reason y"}, True, "auto", rv)
+        review_grant(proj, -1)
+        every("expired grant", "deny")
+        # the helper itself, on a copy: its state file belongs to the project it lies in
+        tool = shutil.copy(os.path.join(HOOK_DIR, "review_access.py"), os.path.join(proj, ".claude", "hooks"))
+        for args, expect in ((["grant", "--task", "T1", "--scope", "ma", "--reason", "r"], "allow"), (["revoke", "--task", "T0"], "allow"),
+                             (["revoke", "--task", "T1"], "deny")):
+            rc = subprocess.run([sys.executable, tool] + args, stdout=subprocess.PIPE).returncode
+            fails += rc != 0
+            run("review: after review_access.py %s" % " ".join(args[:3]), expect, *calls[0], sub=True, mode="auto", extra=rv)
+    finally:
+        ENV = saved
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def write_scopes(V, R):
     drv = os.path.join(V, "uvc", "mod_a", "src", "mod_a_driver.sv")
     rv, dl, db = {"agent_type": "review_agent"}, {"agent_type": "deliver_agent"}, os.path.join(R, "deliver_bridge")
     state = os.path.join(os.path.expanduser("~"), ".claude", "projects", "p", "m.md")
@@ -170,7 +228,6 @@ def class_cases():
 def rtl_cases():
     """RTL-access gate, on a throw-away project (answers.json + grants) - the real tree is untouched."""
     global ENV
-    import shutil
     import tempfile
     tmp = tempfile.mkdtemp(prefix="pg_rtl_")
     proj = os.path.join(tmp, "verify")
@@ -204,7 +261,7 @@ def rtl_cases():
         grants([{"task": "T1", "agent": "dev_agent", "paths": ["design/rtl/ip_a/**"], "category": "gray-box", "reason": "r"}])
         run("rtl: granted agent, granted path", "allow", "Read", W(rtl), True, "auto")
         run("rtl: granted agent, other path", "deny", "Read", W(other), True, "auto")
-        run("rtl: granted path, other agent", "deny", "Read", W(rtl), True, "auto", {"agent_type": "review_agent"})
+        run("rtl: granted path, other agent", "deny", "Read", W(rtl), True, "auto", {"agent_type": "deliver_agent"})
         grants([{"task": "T2", "agent": "*", "paths": ["design/rtl/spi.v"], "category": "spec-ambiguity", "reason": "r"}])
         run("rtl: wildcard agent, exact file", "allow", "Read", W(other), True, "auto", {"agent_type": "debug_agent"})
     finally:
@@ -215,8 +272,6 @@ def rtl_cases():
 def vcs_cases():
     """Simulation runs of sub-agents, on a throw-away project (case JSON + grants)."""
     global ENV, fails
-    import shutil
-    import time
     sys.path.insert(0, HOOK_DIR)
     import vcs_access
     tmp = tempfile.mkdtemp(prefix="pg_vcs_")
@@ -238,6 +293,7 @@ def vcs_cases():
         run("%s: %s" % (agent["agent_type"][:5] if agent else "main", cmd.replace("\n", "~")[:60]), expect, "Bash", {"command": cmd}, bool(agent), mode, agent)
     try:
         # who may simulate
+        review_grant(proj)
         for a in ("dev_agent", "json2env_agent", "review_agent", "general-purpose"):
             d("deny", "cd ../sim && ./wsim_oeda -c ma_t0", {"agent_type": a})
             d("deny", "cd ../sim && ./wsim -c ma_t0", {"agent_type": a}, "default")

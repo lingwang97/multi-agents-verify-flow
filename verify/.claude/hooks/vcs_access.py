@@ -294,7 +294,7 @@ def blocked(cmd, agent, proj):
         if re.match(r"^python[\d.]*$", prog) and args:
             args = [a for a in args if not a.startswith("-")] or [""]
             prog, args = os.path.basename(args[0]), args[1:]
-        if prog in ("vcs_access.py", "rtl_access.py") and {"grant", "revoke"} & set(args):
+        if prog in ("vcs_access.py", "rtl_access.py", "review_access.py") and {"grant", "revoke"} & set(args):
             return "%s: grants are recorded by the leader after the user approved, never by a sub-agent (%s)." % (prog, agent)
     for flow, args in flow_runs(cmd):
         if agent != "debug_agent":

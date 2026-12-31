@@ -36,7 +36,7 @@ Three transaction classes, one per direction: `<mod>_sequence_item` from sequenc
 - **Scoreboard**: compares every observed transfer with the expected behaviour, inside `if (checks_enable)`, and reports a mismatch as `UVM_ERROR` with expected value, actual value and address or index. Increment `n_checked` with each comparison: `report_phase` prints `checked <n> items`, which shows whether a passing case checked anything. Entries still queued at the end are an error (`check_phase`).
 - **Coverage**: bins on protocol states and data classes (boundaries, errors, wait states), crosses where the feature point asks for them. The two generated covergroups (values 0-31) are placeholders: replace them.
 - **Properties**: SVA in `<mod>_if_pc.sv`, the equivalent check in monitor or scoreboard, a `cover property` for each trigger (`oeda-verilator.md` "Property checks are dual-tracked").
-- **Sequences**: reusable helpers (`<mod>_write`, `<mod>_read`, `<mod>_idle`) in the block base sequence or `seq/comm_<mod>_methods.sv`. A helper that needs read data calls `get_response`.
+- **Sequences**: reusable helpers (`<mod>_write`, `<mod>_read`, `<mod>_idle`) in the block base sequence or `seq/comm_<mod>_methods.sv`. A helper that needs read data calls `get_response`. A check of every transfer belongs in the scoreboard; a sequence checks only what its scenario alone knows (register values after reset, the error answer to an illegal access), with `` `SEQ_CHECK_EQ(<what>, <actual>, <expected>) ``: it raises the `UVM_ERROR` and is counted, a hand-written `if` is not.
 - **Register adapter** (`reg2<bus>`): generated as a plain field copy. Write the real bus conversion and prove it with one real register write and read; until then it is an open gap of the module.
 
 ## Expected values come from the specification
@@ -56,9 +56,9 @@ A case is ready for the handover when:
 - [ ] New protocol signals are in `<mod>_if.sv`, sampled in the monitor and covered in `<mod>_coverage.sv`.
 - [ ] The driver drives real protocol behaviour, not just `card_sel`.
 - [ ] The monitor creates a new item per transfer.
-- [ ] The scoreboard has a real check, counts it in `n_checked`, and takes its expected values from the specification.
+- [ ] The scoreboard has a real check, counts it in `n_checked`, and takes its expected values from the specification; the same holds for a check in a sequence (`` `SEQ_CHECK_EQ ``).
 - [ ] Coverage has bins and crosses for the planned scenarios, not the generated placeholders.
 - [ ] Every property has both sides, and every assertion with a trigger its `cover property`.
 - [ ] The sequence starts on the right sequencer (`test-case.md` "Sequencer").
 - [ ] The JSON entry carries only the macros and plusargs the case needs, and `UVM_TESTNAME` is an existing class.
-- [ ] After the handover (debug_agent): the case ran without `UVM_ERROR` / `UVM_FATAL`, and the log shows that the scoreboard compared the intended behaviour (`checked <n> items`, n > 0).
+- [ ] After the handover (debug_agent): the case ran without `UVM_ERROR` / `UVM_FATAL`, and the log shows that the intended behaviour was compared (`checked <n> items`, n > 0, printed by the scoreboard and for the checks in sequences).

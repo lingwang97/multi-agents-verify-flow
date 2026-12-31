@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -82,7 +83,7 @@ def passes(t):
     t.features(("FP01", "uvm_component check", "done", "good, ss"), ("FP02", "directed testcase", "done", "blind"), ("FP03", "random cases", "done", "old, mixed, fixed, fail"),
                ("FP04", "property assertion", "done", "sva"), ("FP05", "directed testcase", "partial - the rest", "vcs"), ("FP06", "directed testcase", "in-dev", "blind"))
     rc, out = t.findings()
-    hits = [l for l in out.splitlines() if "without one comparison" in l]
+    hits = [l for l in out.splitlines() if "without one counted comparison" in l]
     check("reported: a done point whose case compared nothing", rc == 1 and any("FP02 is done, but aa_blind_block_test passed on oEDA" in l for l in hits), out)
     check("reported: the same for a partial point on VCS", any("FP05 is partial, but aa_vcs_block_test passed on VCS" in l for l in hits), out)
     check("accepted: real comparisons, one iteration or scoreboard with some, a later run, a failed run, no count in the log, assertion only, not claimed yet",
@@ -90,6 +91,17 @@ def passes(t):
     t.features(("FP01", "uvm_component check", "done", "good"))
     rc, out = t.findings()
     check("no finding: exit 0", rc == 0 and "no finding" in out, out)
+    # a direct test: the scoreboard compares nothing, the sequence does; the line is the one base_env.sv prints
+    with open(os.path.join(HERE, "..", "..", "utils", "base_uvc", "base_env.sv"), encoding="utf-8") as f:
+        line = re.search(r'`uvm_info\("(SEQ_CHECK)", \$sformatf\("([^"]*)", N_SEQ_CHECKED\)', f.read())
+    check("base_env.sv prints the comparisons done in sequences", line, "no such line")
+    t.run("13_00_00", [("aa_blind_block_test", "PASS", [0])])
+    log = os.path.join(t.root, "sim", "uvm_scratch_oeda_aa_2026_12_31_13_00_00", "sim_aa_blind_block_test_iter1", "sim.log")
+    for n, want in ((0, 1), (8, 0)):
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(LINE % ("sb", 0) + "UVM_INFO base_env.sv(92) @ 900: uvm_test_top.env_h [%s] %s\n" % (line.group(1), line.group(2).replace("%0d", str(n)) + " " * n))
+        t.features(("FP02", "directed testcase", "done", "blind"))
+        check("direct test, %d comparisons in the sequence: %s" % (n, "reported" if want else "accepted"), t.findings()[0] == want, t.findings()[1])
 
 
 def assertions():

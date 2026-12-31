@@ -11,6 +11,7 @@ What needs the user's approval and how to get it. A sub-agent cannot ask the use
 | framework files with their deployed copies, records of the user's decisions (the two protected classes) | the user approves a change plan first: files, what changes, why |
 | a new reference model, or other responsibilities of an existing one | the user approves its plan first (`env-dev` skill "Reference model"); no hook checks this |
 | reading the design RTL in doc mode | a grant per dispatch, "RTL access" below |
+| a review by review_agent | the user, each time; the leader records a grant (`.claude/skills/lead-flow/SKILL.md` "Review") |
 | a VCS run | by tier: `.claude/skills/sim-flow/vcs.md` "Who may start what" |
 | a commit | always the user: the leader presents the impact analysis and commits with the `COMMIT_APPROVED=1` prefix after the approval; sub-agents never commit |
 

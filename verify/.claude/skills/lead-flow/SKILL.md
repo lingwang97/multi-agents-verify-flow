@@ -22,7 +22,7 @@ For the main session. A sub-agent that reads this follows its charter instead.
 | dev_agent | automatic; one instance per module or subsystem, at most one on the shared environment files |
 | debug_agent | automatic; one editing instance per module, plus analysis mode |
 | deliver_agent | automatic |
-| review_agent | automatic or after the user's decision, by "Review" below |
+| review_agent | only after the user approved this review; the leader records a grant ("Review" below) |
 
 The leader analyzes the user's needs, schedules the agents, analyzes their results, compiles reports and commits after approval. The other agents never commit; review_agent and deliver_agent do not edit verification code either.
 
@@ -43,6 +43,7 @@ The description names the module and the goal (the progress view shows it as the
 - RTL access: free in pre-research mode; in doc mode "none" or the approved grant (category, scope, task id);
 - the shared environment files the agent may edit (normally none), and whether the task carries user approval for a framework file or decision record;
 - for debug_agent: the VCS tier the user approved, the job share and the merge mode, or `mode: analysis` with its case list and invocation dir;
+- for review_agent: the task id of the review grant, the module or the named checks;
 - the expected outputs as paths relative to `verify/` (a run is `../sim/<invocation dir>/result.txt`): `ops_watch.py -e` checks them;
 - the report requirements, and on a re-dispatch the last checkpoint to resume from.
 
@@ -60,18 +61,16 @@ When json2env_agent reports `.gen-new` files, first dispatch dev_agent on the mo
 
 ## Review
 
-dev_agent checks its own definition of done, debug_agent judges the result of checks it changed itself, and a passing case does not show that its check is right. review_agent is the one who looks at the checks without having written them. It changes no code and starts no simulation, so the only question is whether the dispatch is worth its cost:
+dev_agent checks its own definition of done, debug_agent judges the result of checks it changed itself, and a passing case does not show that its check is right. review_agent looks at the checks without having written them, false passes included. This is a stage of its own after development: nobody looks for false passes while cases are still being written or debugged, a false pass found there would only interrupt the batch.
 
-| Review | When | Who decides |
-|---|---|---|
-| module, in full | once per module: its feature points are `done` or `partial` and the module regression on oEDA is finished, before the first VCS regression is proposed | automatic when the plan of the intake keeps the review stage |
-| focused | a changed check whose spec section is missing or doubtful: these checks only | you |
-| anything else | a subsystem or the system level, another full review of a module, no plan or a plan without the stage | the user |
+**Every review needs the user's approval**, a focused one too. A review stage in the intake plan is a plan, not an approval.
 
-- No dev_agent or debug_agent instance edits the module during its review: the findings name lines of code. Instances in analysis mode may run.
-- A VCS regression can be proposed before the review is finished; the proposal says that it is open.
-- **After the report**: P0 and P1 items in module, subsystem or shared environment files go to their owner by "Who fixes what" without a question, and the user is told what was found and fixed. The user picks from the P2 items. An item that turns on an unclear spec, the feature list, the responsibilities of a reference model or a framework file goes to the user first.
-- Open P0 and P1 items stay on the taskboard until a run of debug_agent confirmed the fix.
+1. **When to propose it**: once per module, when its feature points are `done` or `partial` and the last module regression on oEDA passed. A case that does not pass has to be an open gap in `PROGRESS.md` first. Best before the first VCS regression, so that no license goes into checks that prove nothing; when a VCS regression is proposed earlier, the proposal says that the review is open.
+2. **Ask** with AskUserQuestion: scope (the module, or the named checks of a focused review), what the regression showed, the open gaps. Doubtful single checks wait for this stage; ask for a focused review earlier only when the next step depends on the answer.
+3. **After a yes** record the grant and name its task id in the dispatch: `python3 .claude/hooks/review_access.py grant --task <id> --scope <mod> --reason <r>`. Without a grant path_guard blocks every tool call of review_agent. Never record one without that yes.
+4. **Meanwhile** no dev_agent or debug_agent instance edits the module: the findings name lines of code. Instances in analysis mode may run.
+5. **After the report** tell the user what was found. P0 and P1 items in module, subsystem or shared environment files go to their owner by "Who fixes what", all of them in one dispatch, followed by one module regression; the user picks from the P2 items. An item that turns on an unclear spec, the feature list, the responsibilities of a reference model or a framework file goes to the user first.
+6. Open P0 and P1 items stay on the taskboard until a run of debug_agent confirmed the fix. Looking at the fixed checks again is a new review: ask again.
 
 ## Done, alive or stalled
 
@@ -86,8 +85,8 @@ Run the same check before a session ends with sub-agents still running - they en
 ## Take over a report
 
 1. Compare it with the report format of the charter and ask for missing items before anything goes into the user report.
-2. **Changed checks**: debug_agent lists every check it changed with the spec section behind it. Compare each one with that section. A missing or doubtful section goes back to debug_agent, or gets a focused review ("Review").
-3. Revoke the grants of the dispatch: `rtl_access.py revoke --task <id>`, `vcs_access.py revoke --task <id>`.
+2. **Changed checks**: debug_agent lists every check it changed with the spec section behind it. Compare each one with that section. A missing or doubtful section goes back to debug_agent, or on the list for the review stage ("Review").
+3. Revoke the grants of the dispatch: `rtl_access.py revoke --task <id>`, `vcs_access.py revoke --task <id>`, `review_access.py revoke --task <id>`.
 4. Open items of a structure check: `structure-baseline.md`.
 5. **Framework suggestions** go to the user, named as a change for every project. After a yes change the template or script (`.claude/rules/maintenance.md`); json2env_agent then merges it. What only this project needs never becomes a template change.
 6. Update the taskboard and refresh the progress view.

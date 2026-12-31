@@ -62,7 +62,7 @@ Every run takes a new random seed, in both flows. `-seed <n>` only repeats a run
 
 ## Judge the result
 
-**Pass** = simulator exit 0 and no `UVM_ERROR` / `UVM_FATAL` in `sim.log`. A pass of a case whose scoreboard compares nothing proves nothing: `false-pass` skill.
+**Pass** = simulator exit 0 and no `UVM_ERROR` / `UVM_FATAL` in `sim.log`. A pass of a case that compares nothing proves nothing.
 
 One dir per invocation, `sim/uvm_scratch_oeda_<target>_<timestamp>/` or `sim/uvm_scratch_<target>_<timestamp>_.../` (`-tag <t>`: a name behind the timestamp; `-nopostfix -tag <t>`: a fixed name, a rerun replaces it):
 
