@@ -2155,6 +2155,12 @@ SECTION_DOCS = (
 )
 
 
+def _bridge_texts(repo, carried):
+    """{path as seen from verify/: lines} of the carried documents in deliver_bridge/, which cite verify/ too"""
+    return {"../" + f: read_text(os.path.join(repo, f))[0].split("\n") for f in carried
+            if f.startswith("deliver_bridge/") and f.endswith(".md") and os.path.isfile(os.path.join(repo, f))}
+
+
 def _section_ref_errors(verify, texts):
     """[(file, line, detail)] of citations whose section does not exist. texts = {verify-relative path: lines}.
     Checked: <doc> §N[.M] with its /, - and `and` lists, a quoted name behind it, `<file>.md` "<name>", every .md path
@@ -2348,7 +2354,7 @@ def audit(repo):
     # citations of a section: number and quoted name must exist (maintenance.md R6). The framework log cites
     # sections as they were at its time
     vtexts.pop(AUDIT_SAMPLES, None)
-    cited = dict(vtexts)
+    cited = dict(vtexts, **_bridge_texts(repo, carried))
     if "verify/docs/memory/arch_memory.md" in carried:
         cited["docs/memory/arch_memory.md"] = read_text(os.path.join(verify, "docs", "memory", "arch_memory.md"))[0].split("\n")
     for f, n, why in _section_ref_errors(verify, cited):

@@ -47,6 +47,15 @@ def citations():
            "`.claude/agents/<x>.md`", ".claude/agents/*.md"])
 
 
+    work = tempfile.mkdtemp(prefix="audit_test_")
+    try:
+        write(work, "deliver_bridge/README.md", "see ops §1\n")
+        got = np._section_ref_errors(VERIFY, np._bridge_texts(work, ["deliver_bridge/README.md", "verify/CLAUDE.md"]))
+        check("reported: a citation in deliver_bridge/", [x[0] for x in got] == ["../deliver_bridge/README.md"], got)
+    finally:
+        shutil.rmtree(work)
+
+
 def agents():
     charter = "---\nname: %s\ndescription: \"x\"\n%s---\n\nText\n"
     table = "# x\n\n## Roles and call rights\n\n| Agent | Invocation |\n|---|---|\n%s\n## Next\n\n| late_agent | x |\n"

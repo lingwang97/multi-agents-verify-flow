@@ -39,7 +39,8 @@ How the numbers on the overview are counted:
   pass rate            cases whose latest run passed / the cases json/case/*.json selects for it (disabled ones, '#' in
                        the name, never count): oEDA and VCS over the pre-sim (RTL) cases = all without gate_only;
                        post-sim, apart from them, over the gate_post_sim cases, for -l gate and -l post - a case passes
-                       a level when the latest run of every corner it ran at passed. Not run, passed without a stimulus
+                       a level when the latest run of every corner it ran at passed. Not run, passed without a stimulus,
+                       passed without a comparison (every scoreboard of the run printed "checked 0 items")
                        and older than the code (a UVC, test or sequence file changed after the run) are named next to it
   agents active        sub-agents with a logged action and no end within --active minutes, or longer while
                        a call of theirs or a simulation of their module runs; without the hook estimated from file times (~)
@@ -527,6 +528,22 @@ def sva_count(text):
     return [len(re.findall(r'\b%s\s+property\b' % k, text)) for k in ('assert', 'cover')]
 
 
+def silent_asserts(text):
+    """[(line, label)] of the assertions whose failure is no UVM error: no else branch, or one that only prints. The flows count
+    UVM_ERROR and UVM_FATAL, so such a case passes. An else branch that calls something unknown is taken as right"""
+    text = re.sub(r'//[^\n]*|/\*.*?\*/', lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text, flags=re.S)
+    starts = list(re.finditer(r'(?:\b(\w+)\s*:\s*)?\bassert\s+property\b', text))
+    out = []
+    for m in starts:
+        end = re.compile(r'\b(?:assert|assume|cover|restrict)\s+(?:property|sequence)\b|(?<!\w)(?:property|sequence)\s+\w+|`(?:endif|else|elsif|ifn?def)\b').search(text, m.end())
+        body = text[m.end():end.start() if end else len(text)]
+        alt = re.search(r'\belse\b(.*)', body, re.S)
+        if not alt or (not re.search(r'uvm_(?:report_)?(?:error|fatal)\b', alt.group(1)) and
+                       re.search(r'\$(?:error|warning|info|display|fatal|write)\b|uvm_(?:report_)?(?:info|warning)\b', alt.group(1))):
+            out.append((text.count('\n', 0, m.start()) + 1, m.group(1) or 'an assertion without a name'))
+    return out
+
+
 def norm_lines(path):
     return [l.rstrip() for l in read(path).splitlines()]
 
@@ -654,6 +671,43 @@ def known_error(log, after=4):
     if key not in LOGS['new']:
         LOGS['new'][key] = LOGS['old'][key] if key in LOGS['old'] else first_error(log, after=after)
     return LOGS['new'][key]
+
+
+def compared(log):
+    """Comparisons a run reports ("checked <n> items" of every scoreboard, added up); None when no scoreboard says so"""
+    try:
+        st = os.stat(log)
+    except OSError:
+        return None
+    key = 'c1|%s|%d|%d' % (log, st.st_size, int(st.st_mtime * 1000))
+    if key not in LOGS['new']:
+        got = re.findall(r'\bchecked (\d+) items\b', run_state.tail(log, 1000000))      # printed in report_phase
+        LOGS['new'][key] = LOGS['old'][key] if key in LOGS['old'] else sum(int(n) for n in got) if got else None
+    return LOGS['new'][key]
+
+
+def blind_cases(invs, case_mod):
+    """{case: [flow, ...]} of the cases whose latest run on a flow passed while no iteration compared anything"""
+    last, out = {}, {}
+    for inv in invs:                                    # oldest first
+        got = {}
+        for c, s in inv['runs']:
+            if c in case_mod:
+                got.setdefault(c, []).append(s)
+        last.update({(c, inv['flow']): (inv, v) for c, v in got.items()})
+    dirs = {}
+    for (case, flow), (inv, states) in sorted(last.items(), key=lambda x: (x[0][0], flow_order(x[0][1]))):
+        if any(s != 'PASS' for s in states):
+            continue
+        if inv['dir'] not in dirs:
+            dirs[inv['dir']] = {}
+            for s in inv['simdirs']:
+                dirs[inv['dir']].setdefault(sim_case(s, case_mod), []).append(s)
+        counts = [compared(os.path.join(s, 'sim.log')) for s in dirs[inv['dir']].get(case, [])]
+        counts = [n for n in counts if n is not None]
+        if counts and not any(counts):
+            out.setdefault(case, []).append(flow)
+    return out
 
 
 AT_RE = re.compile(r'([\w./\\:~-]+\.svh?)(?:\((\d+)\)|"?,\s*(\d+)|:(\d+))')
@@ -1066,13 +1120,16 @@ def struct_sources(envs, units, pages):
         envs['src'][n] = {x: [page_path(pages[h[0]]), h[1]] for x, h in hits.items() if h}
 
 
-def lint(name):
-    """format and rule findings of one module's feature / PROGRESS / debug files"""
+def lint(name, blind):
+    """format and rule findings of one module's feature / PROGRESS / debug files and signs of a false pass. blind: blind_cases()"""
     out = []
     lost = sorted(c for c, on in case_levels(name)[0].items() if not any(on))
     if lost:
         out.append('json/case/%s.json: gate_only without gate_post_sim, no regression selects it: %s' % (name, ', '.join(lost[:4])))
     for q in glob.glob(os.path.join(VERIFY, 'uvc', name, 'src', '*_if_pc.sv')):
+        for line, label in silent_asserts(read(q)):
+            out.append('uvc/%s/src/%s:%d: a failure of %s is no UVM error, the case would pass - report it with uvm_report_error in the else branch'
+                       % (name, os.path.basename(q), line, label))
         sva = sva_count(read(q))
         if sva[0] and not sva[1]:
             out.append('uvc/%s/src/%s: %d assertions and no cover property - nothing shows that they ever triggered' % (name, os.path.basename(q), sva[0]))
@@ -1098,7 +1155,10 @@ def lint(name):
     gaps = section_items(prog, r'open gaps?')
     every = [c for u in load_config()[1] for c, _, _ in load_cases(u['name'])]
     for f in feats['list']:
-        unknown = case_history.named_cases(f['cases'], name, every)[1] if f['status'] in ('done', 'partial') else []
+        known, unknown = case_history.named_cases(f['cases'], name, every) if f['status'] in ('done', 'partial') else ([], [])
+        for c in known if not re.match(r'property assertion\s*$', f['method'], re.I) else []:
+            if c in blind:
+                out.append('%s: %s is %s, but %s passed on %s without one comparison ("checked 0 items")' % (fn, f['id'], f['status'], c, ' and '.join(blind[c])))
         if unknown:
             out.append('%s: %s names a case that json/case/ does not have: %s' % (fn, f['id'], ', '.join(unknown[:4])))
         if f['status'] == 'other':
@@ -1179,6 +1239,7 @@ def collect(active_min=15):
     LOGS['old'], LOGS['new'] = LOGS['new'] or load_json(log_cache, {}), {}
     procs = ops_watch.processes()
     invs = scan_invocations(case_mod, now, max(active_s, 1200), procs)
+    blind = blind_cases(invs, case_mod)
     board = taskboard()
     activity, found = agent_log.load(os.path.join(SIM, 'progress', 'activity.jsonl'), now, [u['name'] for u in units], case_mod)
     hook = os.path.isfile(os.path.join(SIM, 'progress', 'activity.jsonl'))
@@ -1266,8 +1327,12 @@ def collect(active_min=15):
         for k in RESULTS:
             rows = [c for c in crow if c['pre' if k in ('oeda', 'vcs') else 'gls']]
             ok = [c for c in rows if c[k] == 'pass']
-            passes[k] = {'pass': len(ok), 'total': len(rows), 'run': sum(1 for c in rows if c[k] != '-'), 'empty': sum(1 for c in ok if c['body'] in ('stub', 'empty', 'none')),
+            unseen = [c for c in ok if c['body'] not in ('stub', 'empty', 'none') and any(result_key(f) == k for f in blind.get(c['name'], []))]
+            passes[k] = {'pass': len(ok), 'total': len(rows), 'blind': len(unseen), 'run': sum(1 for c in rows if c[k] != '-'), 'empty': sum(1 for c in ok if c['body'] in ('stub', 'empty', 'none')),
                          'stale': sum(1 for c in rows if any(i.get('stale') for f, i in c['info'].items() if result_key(f) == k))}
+        unseen = [c['name'] for c in crow if c['name'] in blind and c['body'] not in ('stub', 'empty', 'none')]
+        if unseen:
+            alerts.append({'level': 'serious', 'mod': name, 'text': ['%d case(s) passed without one comparison (checked 0 items): %s', len(unseen), ', '.join(unseen[:4])], 'sec': 'tests', 'case': unseen[0]})
 
         # ---- runs of this module
         runs = []
@@ -1360,7 +1425,7 @@ def collect(active_min=15):
         if rm['state'] == 'blocked':
             needs.append({'mod': name, 'kind': 'Reference model', 'text': ['development plan %s - approve it before the model is written', rm['plan']],
                           'wait': age_txt(now - (parse_date(rm['plan']) or mtime(prog_path))), 'where': rel(prog_path)})
-        findings = lint(name)
+        findings = lint(name, blind)
         if findings:
             alerts.append({'level': 'warning', 'mod': name, 'text': ['%d format or rule findings in the progress files - progress.py --check %s', len(findings), name], 'sec': 'feat'})
         bugs = []
@@ -1706,7 +1771,7 @@ def demo():
         return [{'key': k, 'label': l, 'state': s, 'note': notes.get(k, '')} for (k, l), s in zip(STAGES, states)]
 
     def runs(ok, total, run, empty=0, stale=0):
-        return {'pass': ok, 'total': total, 'run': run, 'empty': empty, 'stale': stale}
+        return {'pass': ok, 'total': total, 'run': run, 'empty': empty, 'blind': 0, 'stale': stale}
 
     def comp(n, s, ch, last, note, facts=''):
         return {'name': n, 'state': s, 'changed': ch, 'last': last, 'note': note, 'facts': facts}
@@ -1945,7 +2010,7 @@ def post_ratio(m):
 def pass_notes(p):
     """What stands behind a pass rate over all cases"""
     return ['%d %s' % (n, t) for n, t in ((p['run'] - p['pass'], 'failed'), (p['total'] - p['run'], 'not run'),
-                                          (p['empty'], 'passed without a stimulus'), (p['stale'], 'older than the code')) if n]
+                                          (p['empty'], 'passed without a stimulus'), (p['blind'], 'passed without a comparison'), (p['stale'], 'older than the code')) if n]
 
 
 def jump(mod, sec, text, case=''):
@@ -2159,7 +2224,7 @@ def failures(ms):
 def overview(d, outdir):
     ms = d['modules']
     f = {k: sum(m['features'].get(k, 0) for m in ms) for k in FEAT_KEYS}
-    op, vp, gp, pp = [{x: sum(m['pass'][k][x] for m in ms) for x in ('pass', 'total', 'run', 'empty', 'stale')} for k in RESULTS]
+    op, vp, gp, pp = [{x: sum(m['pass'][k][x] for m in ms) for x in ('pass', 'total', 'run', 'empty', 'blind', 'stale')} for k in RESULTS]
     ag, live = d['agents'], d['runs_live']
     sims = sum(len(r['now']) for r in live)
 
@@ -2815,7 +2880,7 @@ def main():
     ap.add_argument('--watch', type=int, metavar='SEC', help='collect again every SEC seconds until interrupted')
     ap.add_argument('--text', action='store_true', help='print the text summary only; write no page')
     ap.add_argument('--active', type=float, default=15, help='minutes without a write before a module is not "running" (default 15)')
-    ap.add_argument('--check', nargs='*', metavar='MOD', help='format + rule check of the feature / PROGRESS / debug files (all modules when none is named)')
+    ap.add_argument('--check', nargs='*', metavar='MOD', help='format + rule check of the feature / PROGRESS / debug files, passes without a comparison, assertions that report no UVM error (all modules when none is named)')
     ap.add_argument('--demo', action='store_true', help='built-in sample data instead of the project (layout reference)')
     ap.add_argument('--root', help='repo root of another checkout')
     ap.add_argument('-o', '--out', help='output directory (default: sim/progress)')
@@ -2824,7 +2889,9 @@ def main():
         set_root(a.root)
     if a.check is not None:
         names = a.check or [u['name'] for u in load_config()[1]]
-        found = [f for n in names for f in ['%s: %s' % (n, x) for x in lint(n)]]
+        case_mod = {c: u['name'] for u in load_config()[1] for c, _, _ in load_cases(u['name'])}
+        blind = blind_cases(scan_invocations(case_mod, time.time(), 1200, []), case_mod)
+        found = [f for n in names for f in ['%s: %s' % (n, x) for x in lint(n, blind)]]
         print('\n'.join(found) if found else 'progress check: no finding in %d module(s)' % len(names))
         return 1 if found else 0
     out = a.out or os.path.join(SIM, 'progress')

@@ -22,7 +22,7 @@ For the main session. A sub-agent that reads this follows its charter instead.
 | dev_agent | automatic; one instance per module or subsystem, at most one on the shared environment files |
 | debug_agent | automatic; one editing instance per module, plus analysis mode |
 | deliver_agent | automatic |
-| review_agent | after user confirmation |
+| review_agent | automatic or after the user's decision, by "Review" below |
 
 The leader analyzes the user's needs, schedules the agents, analyzes their results, compiles reports and commits after approval. The other agents never commit; review_agent and deliver_agent do not edit verification code either.
 
@@ -58,6 +58,21 @@ dev_agent and json2env_agent run no simulation and end with a handover list. Dis
 
 When json2env_agent reports `.gen-new` files, first dispatch dev_agent on the module they belong to, for a shared file with that file named; debug_agent follows when the last one is gone.
 
+## Review
+
+dev_agent checks its own definition of done, debug_agent judges the result of checks it changed itself, and a passing case does not show that its check is right. review_agent is the one who looks at the checks without having written them. It changes no code and starts no simulation, so the only question is whether the dispatch is worth its cost:
+
+| Review | When | Who decides |
+|---|---|---|
+| module, in full | once per module: its feature points are `done` or `partial` and the module regression on oEDA is finished, before the first VCS regression is proposed | automatic when the plan of the intake keeps the review stage |
+| focused | a changed check whose spec section is missing or doubtful: these checks only | you |
+| anything else | a subsystem or the system level, another full review of a module, no plan or a plan without the stage | the user |
+
+- No dev_agent or debug_agent instance edits the module during its review: the findings name lines of code. Instances in analysis mode may run.
+- A VCS regression can be proposed before the review is finished; the proposal says that it is open.
+- **After the report**: P0 and P1 items in module, subsystem or shared environment files go to their owner by "Who fixes what" without a question, and the user is told what was found and fixed. The user picks from the P2 items. An item that turns on an unclear spec, the feature list, the responsibilities of a reference model or a framework file goes to the user first.
+- Open P0 and P1 items stay on the taskboard until a run of debug_agent confirmed the fix.
+
 ## Done, alive or stalled
 
 Completion is judged on disk, never by the completion notification alone. When it says "waiting", when a report names a run that is still going, or when none arrives within the expected duration (default 30 min of silence), run `python3 script/env_tools/ops_watch.py -e <expected output> ...`:
@@ -71,7 +86,7 @@ Run the same check before a session ends with sub-agents still running - they en
 ## Take over a report
 
 1. Compare it with the report format of the charter and ask for missing items before anything goes into the user report.
-2. **Changed checks**: debug_agent lists every check it changed with the spec section behind it. Compare each one with that section. A missing or doubtful section goes back to debug_agent, or propose a review_agent run to the user.
+2. **Changed checks**: debug_agent lists every check it changed with the spec section behind it. Compare each one with that section. A missing or doubtful section goes back to debug_agent, or gets a focused review ("Review").
 3. Revoke the grants of the dispatch: `rtl_access.py revoke --task <id>`, `vcs_access.py revoke --task <id>`.
 4. Open items of a structure check: `structure-baseline.md`.
 5. **Framework suggestions** go to the user, named as a change for every project. After a yes change the template or script (`.claude/rules/maintenance.md`); json2env_agent then merges it. What only this project needs never becomes a template change.

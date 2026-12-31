@@ -40,7 +40,7 @@ env_tools/ - commands; run them as python3 script/env_tools/<name>.py
   Progress
     progress.py       progress of every module from the files on disk: text summary and the
                       dashboard sim/progress/index.html; --check lints the feature / PROGRESS /
-                      debug files the agents write
+                      debug files the agents write and names signs of a false pass
     ops_watch.py      completion check of one dispatched task (DONE / ALIVE / STALLED)
 
 env_tools/lib/ - only imported, no command line
