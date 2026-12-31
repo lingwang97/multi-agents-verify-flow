@@ -60,7 +60,7 @@ When json2env_agent reports `.gen-new` files, first dispatch dev_agent on the mo
 
 ## Done, alive or stalled
 
-Completion is judged on disk: a completion notification is one signal among four. When it says "waiting", when a report names a run that is still going, or when none arrives within the expected duration (default 30 min of silence), run `python3 script/env_tools/ops_watch.py -e <expected output> ...`:
+Completion is judged on disk, never by the completion notification alone. When it says "waiting", when a report names a run that is still going, or when none arrives within the expected duration (default 30 min of silence), run `python3 script/env_tools/ops_watch.py -e <expected output> ...`:
 
 - DONE: read the outputs and take over.
 - ALIVE: check again later.

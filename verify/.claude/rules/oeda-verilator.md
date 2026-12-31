@@ -20,7 +20,7 @@ Every SV source must compile on both flows: VCS (sign-off) and oEDA (Verilator, 
 - A package-scoped type is not a type argument of `uvm_config_db #(...)`: under `OPEN_EDA` use a class-scope typedef (`typedef <mod>_pkg::<mod>_base_cfg <mod>_cfg_t;`), as the generated base tests do. Older Verilator releases (5.040 was one) cannot parse the direct form.
 - Give every function a return type, `void` included.
 - Never start a comment with `verilator` (`// verilator ...` is parsed as a lint pragma → `%Error-BADVLTPRAGMA`).
-- Covergroups are fine to write: Verilator parses them, VCS collects them. All limits of an oEDA result: `sim-flow` skill, `oeda.md`.
+- Covergroups are fine to write: both flows compile them, closure counts on VCS only. All limits of an oEDA result: `sim-flow` skill, `oeda.md`.
 
 ## Property checks are dual-tracked
 

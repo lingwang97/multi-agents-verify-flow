@@ -49,7 +49,7 @@ Line, branch and toggle coverage are the feedback of development, never a sign-o
 
 What an oEDA result cannot show; each item must have run on VCS before a sign-off:
 
-- functional coverage: covergroups (`*_coverage.sv`) are parsed, not collected (`WSIM_OEDA_COV=none` regenerates the RAL without covergroups for the oEDA build);
+- functional coverage closure: Verilator 5.054 collects covergroup bins with `-covrpt` and `cov_gaps.py` lists those without a hit, older releases may only parse them; use it as development feedback, closure counts on VCS only (`WSIM_OEDA_COV=none` regenerates the RAL without covergroups for the oEDA build);
 - SVA and its covers: the oEDA side has the procedural checks instead (`.claude/rules/oeda-verilator.md` "Property checks are dual-tracked");
 - complex constraints: only simple ones are solved;
 - gate / post-layout level and DPO: `wsim` only;

@@ -4,7 +4,7 @@ UVM-1.2 (SystemVerilog) verification environment for the design `chip`. Mostly g
 
 - Launch Claude Code from `verify/` (this directory). Hooks, settings, agents, skills and rules all live in `verify/.claude/`; the repo root has no Claude config.
 - Design database (RTL, IP, netlists, register table): repo-root relative (design root: `hdl`); a new project records its own with `/new-project`.
-- `verify/` is the single UVM tree in the repo. Module list/state, bring-up checklist, open gaps and the machine/tool record: `docs/memory/arch_memory.md` — read it before structural changes (new module, flow branch, skill/script edit); framework maintenance rules R1–R9 live in `.claude/rules/maintenance.md`.
+- `verify/` is the single UVM tree in the repo. Module list/state, bring-up checklist, open gaps and the machine/tool record: `docs/memory/arch_memory.md` — read it before you add or remove a module or bring up a subsystem or the system level. Before a framework change (skill, script, rule, hook) read the maintenance rules R1–R9 in `.claude/rules/maintenance.md`.
 - Path-scoped rules in `.claude/rules/` load when you open matching files: `oeda-verilator.md` + `uvm-architecture.md` (`*.sv`), `generated-assembly.md` (generated files), `filelists.md` (`*.f`), `flow-scripts.md` (`script/sflow`, `script/utils`, deploy), `ral.md` (register tools, `ral/`), `hooks.md` (`.claude/hooks/`), `maintenance.md` (framework files).
 
 ## Commands
@@ -38,7 +38,7 @@ Load the `env-gen` skill before you change the config or run the generator; norm
 ## Test cases
 
 - Cases are JSON entries, not SV: `json/case/<mod>.json` (subsystem: `<ss>.json`), indexed by `json/module.json`, which also holds the macros of all modules. The run lists are built from them - never write those by hand. Keys: `.claude/skills/env-dev/test-case.md` "JSON entry".
-- New test: the `add-test-case` skill scaffolds test, sequence and JSON entry. Before you fill it, or write, change or review UVC code, load the `env-dev` skill: what each component must do, where expected values come from, the definition of done. dev_agent has it from the start. Current blockers: arch §2.
+- New test: the `add-test-case` skill scaffolds test, sequence and JSON entry. Before you fill it, or write, change or review UVC code, load the `env-dev` skill: what each component must do, where expected values come from, the definition of done. dev_agent and review_agent have it from the start. Current blockers: arch §2.
 
 ## Conventions
 

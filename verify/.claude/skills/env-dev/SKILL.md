@@ -1,6 +1,6 @@
 ---
 name: env-dev
-description: How to fill the generated UVM environment of a module by hand - what interface, driver, monitor, scoreboard, coverage, sequences and DUT wiring must do, where expected values come from, when a reference model is needed, and the definition of done; with test-case.md (test and sequence classes, phases, register access, JSON entry) and structure.md (system top, subsystem level, runtime toggles). dev_agent has it from the start. Use before writing, changing or reviewing UVC components, tests, sequences or coverage.
+description: How to fill the generated UVM environment of a module by hand - what interface, driver, monitor, scoreboard, coverage, sequences and DUT wiring must do, where expected values come from, when a reference model is needed, and the definition of done; with test-case.md (test and sequence classes, phases, register access, JSON entry) and structure.md (system top, subsystem level, runtime toggles). dev_agent and review_agent have it from the start. Use before writing, changing or reviewing UVC components, tests, sequences or coverage.
 ---
 
 # Developing a module's environment
