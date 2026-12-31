@@ -42,7 +42,7 @@ The description names the module and the goal (the progress view shows it as the
 - the spec basis: document paths, or "pre-research mode";
 - RTL access: free in pre-research mode; in doc mode "none" or the approved grant (category, scope, task id);
 - the shared environment files the agent may edit (normally none), and whether the task carries user approval for a framework file or decision record;
-- for debug_agent: the VCS tier the user approved, the job share and the merge mode, or `mode: analysis` with its case list and invocation dir;
+- for debug_agent: the VCS tier the user approved, the job share and the merge mode, or `mode: analysis` with its case list and invocation dir, or `mode: inject` with the faults of a review;
 - for review_agent: the task id of the review grant, the module or the named checks;
 - the expected outputs as paths relative to `verify/` (a run is `../sim/<invocation dir>/result.txt`): `ops_watch.py -e` checks them;
 - the report requirements, and on a re-dispatch the last checkpoint to resume from.
@@ -68,9 +68,10 @@ dev_agent checks its own definition of done, debug_agent judges the result of ch
 1. **When to propose it**: once per module, when its feature points are `done` or `partial` and the last module regression on oEDA passed. A case that does not pass has to be an open gap in `PROGRESS.md` first. Best before the first VCS regression, so that no license goes into checks that prove nothing; when a VCS regression is proposed earlier, the proposal says that the review is open.
 2. **Ask** with AskUserQuestion: scope (the module, or the named checks of a focused review), what the regression showed, the open gaps. Doubtful single checks wait for this stage; ask for a focused review earlier only when the next step depends on the answer.
 3. **After a yes** record the grant and name its task id in the dispatch: `python3 .claude/hooks/review_access.py grant --task <id> --scope <mod> --reason <r>`. Without a grant path_guard blocks every tool call of review_agent. Never record one without that yes.
-4. **Meanwhile** no dev_agent or debug_agent instance edits the module: the findings name lines of code. Instances in analysis mode may run.
-5. **After the report** tell the user what was found. P0 and P1 items in module, subsystem or shared environment files go to their owner by "Who fixes what", all of them in one dispatch, followed by one module regression; the user picks from the P2 items. An item that turns on an unclear spec, the feature list, the responsibilities of a reference model or a framework file goes to the user first.
-6. Open P0 and P1 items stay on the taskboard until a run of debug_agent confirmed the fix. Looking at the fixed checks again is a new review: ask again.
+4. **Meanwhile** no dev_agent or debug_agent instance edits the module: the findings name lines of code. Instances in analysis or injection mode may run.
+5. **Faults to simulate**: when the report lists some, dispatch debug_agent with `mode: inject` and that list (oEDA, single cases, part of the approved review), then give the tables to the same review_agent, which completes the report. No list, no dispatch.
+6. **After the report** tell the user what was found. P0 and P1 items in module, subsystem or shared environment files go to their owner by "Who fixes what", all of them in one dispatch, followed by one module regression; the user picks from the P2 items. An item that turns on an unclear spec, the feature list, the responsibilities of a reference model or a framework file goes to the user first.
+7. Open P0 and P1 items stay on the taskboard until a run of debug_agent confirmed the fix. Looking at the fixed checks again is a new review: ask again.
 
 ## Done, alive or stalled
 

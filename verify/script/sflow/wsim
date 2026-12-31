@@ -1541,6 +1541,10 @@ while [ $# -gt 0 ]; do
 	    shift
 	    OPTS_UPF_FILE="$1"
 	    ;;
+	+UVM_INJECT*)
+	    echo "ERROR: $1: fault injection runs on ./wsim_oeda only"
+	    exit 1
+	    ;;
 	+*)
 	    if [[ "$1" =~ [[:space:]] || "${1:1}" == *"+"* ]]; then
 	        echo "invalid plusarg '$1': one +NAME[=value] per argument, no spaces, no '+' inside the value"

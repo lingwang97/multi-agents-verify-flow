@@ -113,6 +113,13 @@ def writeYml(module_file, f, name):
       f.write(ymlJobFormat.format(module=name,case=case,index=schedule_index, total=schedule_total,stageFormat=stage,scheduleFormat=schedule,option=option,interruptible=interruptible))
     f.write("\n")
 
+def plusArgsOpt(name, test):
+  """the plusargs of a case; a fault injection never comes from the case JSON, it would run in every regression"""
+  if "+UVM_INJECT" in test[testStruct.plusArgs].replace(" ", ""):
+    print("ERROR: "+name+": +UVM_INJECT in "+testStruct.plusArgs+" - give it on the command line of wsim_oeda only")
+    exit(1)
+  return "" if test[testStruct.plusArgs] == "" else " VCS_PLUSARGS_OPT="+test[testStruct.plusArgs]
+
 def writeModule(module_file, regression_type,f,name,gls_mode):
   global uvmMacroOpt
   global globalMacroOpt
@@ -171,7 +178,7 @@ def writeModule(module_file, regression_type,f,name,gls_mode):
       dpo_sub_name=re.search("DPO_SUB_NAME.*=\w+",vcsOpt).group(0).split("=")[1]
       dpo_sub_name="dpo_sub_name=_"+dpo_sub_name+" "
     
-    plusArgs="" if tests[key][testStruct.plusArgs] == "" else " VCS_PLUSARGS_OPT="+tests[key][testStruct.plusArgs]
+    plusArgs=plusArgsOpt(key, tests[key])
     coverage=" cm=1" if tests[key][testStruct.codecoverage] == "true" else ""
     line=testname+iteration+mudue_name+dpo_sub_name+uvmtestname+coverage+vcsOpt+plusArgs+netlist
     #line=testname+iteration+mudue_name+dpo_sub_name+compile_command+uvmtestname+coverage+vcsOpt+plusArgs+netlist+block_level
@@ -199,7 +206,7 @@ def writeTest(mudue_name,testcase,moduleCommonOpt,f,name):
   if("DPO_SUB_NAME" in vcsOpt):
     dpo_sub_name="_"+re.search("DPO_SUB_NAME.*=\w+",vcsOpt).group(0).split("=")[1]
 
-  plusArgs="" if testcase[testStruct.plusArgs] == "" else " VCS_PLUSARGS_OPT="+testcase[testStruct.plusArgs]
+  plusArgs=plusArgsOpt(name, testcase)
   coverage=" cm=1" if testcase[testStruct.codecoverage] == "true" else ""
   line="testname="+name+iteration+"mudue_name="+mudue_name+" dpo_sub_name="+dpo_sub_name+uvmtestname+coverage+vcsOpt+plusArgs
   #line="testname="+name+iteration+"mudue_name="+mudue_name+" dpo_sub_name="+dpo_sub_name+" make"+uvmtestname+coverage+vcsOpt+plusArgs

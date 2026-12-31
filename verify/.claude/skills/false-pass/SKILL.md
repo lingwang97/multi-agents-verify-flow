@@ -44,4 +44,4 @@ One row per feature point:
 | Spec | document and section the expected value comes from |
 | Case | newest passing case, flow, its `checked <n> items` |
 | Fault | the DUT fault you followed |
-| Verdict | `caught`, `not caught` (with the place where the fault gets lost) or `open` (reading cannot decide it; the fault would have to be simulated) |
+| Verdict | `caught`, `not caught` (with the place where the fault gets lost) or `open` (reading cannot decide it). An `open` row whose fault can be injected is simulated: `inject.md` next to this file; add `(simulated)` to the verdict that comes from it |

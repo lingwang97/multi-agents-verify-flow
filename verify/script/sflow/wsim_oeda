@@ -63,6 +63,7 @@ OPTS_TAG_GIVEN=0
 OPTS_TIME_POSTFIX="TRUE"
 OPTS_JOBS=2
 CMD_PLUSARGS=()           # runtime plusargs from the command line, passed before the case JSON ones
+INJECTS=()                # +UVM_INJECT=... arguments: one extra run per fault (.claude/skills/false-pass/inject.md)
 OPTS_COV_TYPE="${WSIM_OEDA_COV:-addr}"
 
 wsim_dir_path=$(dirname $(realpath $0))
@@ -90,6 +91,10 @@ function usage() {
     echo "    -tag + name               : Add a name to the invocation dir: uvm_scratch_oeda_<target>_<timestamp>_<name>"
     echo "    -nopostfix                : Drop the timestamp: uvm_scratch_oeda_<target>[_<name>] (fixed; rerun starts clean)"
     echo "    +NAME[=value]             : runtime plusarg passed to simv (repeatable; wins over the case JSON plusargs)"
+    echo "    +UVM_INJECT=<fault>       : fault injection, one case only, repeatable: runs the case once without a fault and once"
+    echo "                                per fault with the same seed, in inject_scratch_<case>_<timestamp>/ (inject.txt), which"
+    echo "                                no report counts. <mod>.mon:drop:<n> | <mod>.mon:dup:<n> |"
+    echo "                                <mod>.mon:field:<n>:<field>:<hex> | <mod>.rsp:field:<n>:<field>:<hex>, <n> = 1, 2, ... or all"
     echo "    -h  |--help               : Show help information"
     echo "    -v  |--version            : Show version information"
     echo ""
@@ -121,6 +126,7 @@ while [ $# -gt 0 ]; do
         -covrpt)         OPTS_COVRPT="TRUE" ;;
         -tag)            shift; OPTS_TAG="$1"; OPTS_TAG_GIVEN=1 ;;
         -nopostfix)      OPTS_TIME_POSTFIX="FALSE" ;;
+        +UVM_INJECT*)    INJECTS+=("$1") ;;
         +*)              CMD_PLUSARGS+=("$1") ;;
         *)             echo "invalid option: $1"; usage; exit 1 ;;
     esac
@@ -145,6 +151,15 @@ if [ -n "$OPTS_SEED_VALUE" ]; then
     [ "$RUN_MODE" == "case" ] || echo "****$me****: every case runs once with seed $OPTS_SEED_VALUE - without -seed each run gets a new random seed"
 fi
 [ "$OPTS_TAG_GIVEN" == "0" ] || [[ "$OPTS_TAG" =~ ^[A-Za-z0-9._-]+$ ]] || die "-tag '$OPTS_TAG': expected a name of letters, digits, '.', '_' or '-'"
+if (( ${#INJECTS[@]} )); then
+    [ "$RUN_MODE" == "case" ] || die "+UVM_INJECT needs exactly one case (-c <case>)"
+    [ "$OPTS_COVRPT" == "FALSE" ] || die "+UVM_INJECT with -covrpt: the coverage of a run with a fault means nothing"
+    inject_re='^\+UVM_INJECT=[A-Za-z_][A-Za-z0-9_]*\.(mon:(drop|dup):([1-9][0-9]*|all)|(mon|rsp):field:([1-9][0-9]*|all):[][A-Za-z0-9_.]+:[0-9a-fA-F]+)$'
+    for a in "${INJECTS[@]}"; do
+        [[ "$a" =~ $inject_re ]] || die "cannot read '$a': expected +UVM_INJECT=<mod>.mon:drop|dup:<n> or <mod>.mon|rsp:field:<n>:<field>:<hex>, <n> = 1, 2, ... or all"
+    done
+    [ -n "$OPTS_DUMPWAVE" ] || OPTS_DUMPWAVE="FALSE"
+fi
 if [ -z "$OPTS_DUMPWAVE" ]; then
     if [ "$RUN_MODE" == "case" ]; then OPTS_DUMPWAVE="TRUE"; else OPTS_DUMPWAVE="FALSE"; fi
 fi
@@ -154,6 +169,8 @@ fi
 # this run only.
 time=$(date +"%Y_%m_%d_%H_%M_%S")
 INV_DIR="$wsim_dir_path/uvm_scratch_oeda_${RUN_NAME}"
+# every reader of results looks for uvm_scratch_*: runs with a fault must not count anywhere
+(( ${#INJECTS[@]} )) && INV_DIR="$wsim_dir_path/inject_scratch_${RUN_NAME}"
 [ "$OPTS_TIME_POSTFIX" == "TRUE" ] && INV_DIR+="_${time}"
 [ -n "$OPTS_TAG" ] && INV_DIR+="_${OPTS_TAG}"
 
@@ -466,13 +483,13 @@ function build_case() {
 # appends to one file are not reliable on every filesystem).
 ################################################################################
 function run_one() {
-    local case=$1 iter=$2 seed=$3 rundir=$4 simv=$5 testname=$6 plusargs=$7
+    local case=$1 iter=$2 seed=$3 rundir=$4 simv=$5 testname=$6 plusargs=$7 fault=$8
     local rc=0
     mkdir -p "$rundir"
     (
         cd "$rundir" || exit 1
         "$simv" \
-            "${CMD_PLUSARGS[@]}" \
+            "${CMD_PLUSARGS[@]}" ${fault:+"$fault"} \
             "+UVM_TESTNAME=$testname" \
             +UVM_VERBOSITY=UVM_MEDIUM \
             +ntb_random_seed=$seed \
@@ -491,7 +508,9 @@ function run_one() {
         result="PASS"
     fi
     printf '%s\t\t%s\tseed=%s\n' "$case" "$result" "$seed" > "$rundir/result.line"
-    if [ "$result" == "PASS" ]; then
+    if (( ${#INJECTS[@]} )); then
+        return      # inject_report judges
+    elif [ "$result" == "PASS" ]; then
         echo "****$me****: [$case iter$iter seed$seed] PASS"
     elif [ "$RUN_MODE" == "case" ]; then
         echo "****$me****: [$case iter$iter seed$seed] FAIL - tail of sim.log:"
@@ -499,6 +518,37 @@ function run_one() {
     else
         echo "****$me****: [$case iter$iter seed$seed] FAIL - $rundir/sim.log"
     fi
+}
+
+################################################################################
+# Fault injection: run 0 is the case without a fault, run <i> the one with INJECTS[i-1], all with one seed.
+# caught = the fault was applied and the run did not pass; "by" names the messages, most frequent first: the
+# reader decides whether they come from the check in question. Exit 0 when every fault was caught.
+################################################################################
+function inject_report() {
+    local i log hits errors verdict by bad=0 out="$INV_DIR/inject.txt"
+    if [ "$(awk '{print $2}' "${Q_DIR[0]}/result.line" 2>/dev/null)" != "PASS" ]; then
+        echo "no verdict: the case does not pass without a fault either" > "$out"
+        bad=1
+    else
+        printf '%-12s %-8s %-7s %-55s %s\n' "verdict" "applied" "errors" "fault" "by" > "$out"
+        for ((i = 1; i <= ${#INJECTS[@]}; i++)); do
+            log="${Q_DIR[$i]}/sim.log"
+            hits=$(sed -n 's/.*\[INJECT\] total: *\([0-9]*\).*/\1/p' "$log" 2>/dev/null | tail -1)
+            [ -n "$hits" ] || hits=$(grep -c '\[INJECT\] applied: ' "$log" 2>/dev/null)     # ended before its report phase
+            errors=$(awk '/^UVM_(ERROR|FATAL) :/ {n += $3; s = 1} END {print s ? n : "-"}' "$log" 2>/dev/null)
+            by=$(sed -nE 's#^UVM_(ERROR|FATAL) ([^ ]*/)?([^ /]+\([0-9]+\)) .*#\3#p' "$log" 2>/dev/null | sort | uniq -c | sort -rn \
+                | awk 'NR <= 3 {printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1}')
+            if [ "${hits:-0}" == "0" ]; then verdict="not applied"
+            elif grep -q '[[:space:]]PASS[[:space:]]' "${Q_DIR[$i]}/result.line"; then verdict="not caught"
+            else verdict="caught"; fi
+            [ "$verdict" == "caught" ] || bad=1
+            printf '%-12s %-8s %-7s %-55s %s\n' "$verdict" "${hits:-0}" "${errors:--}" "${INJECTS[$((i-1))]#+UVM_INJECT=}" "${by:--}" >> "$out"
+        done
+    fi
+    echo "****$me****: seed ${Q_SEED[0]}, logs in $INV_DIR/sim_*_iter<line number, 0 = without a fault>/, $out:"
+    cat "$out"
+    return $bad
 }
 
 ################################################################################
@@ -516,7 +566,7 @@ declare -A CASE_SEEN     # case -> 1 once queued (a case listed twice runs once)
 declare -A CASE_BUILT    # case -> 1 when its build succeeded
 declare -A CASE_BUILDS   # case -> its build dir
 declare -A CASE_NOCOV    # case -> 1 when a -covrpt run leaves it out (codecoverage false)
-Q_CASE=(); Q_ITER=(); Q_SEED=(); Q_DIR=(); Q_SIMV=(); Q_TEST=(); Q_ARGS=()
+Q_CASE=(); Q_ITER=(); Q_SEED=(); Q_DIR=(); Q_SIMV=(); Q_TEST=(); Q_ARGS=(); Q_FAULT=()
 
 [ -d "$INV_DIR" ] && rm -rf "$INV_DIR"
 mkdir -p "$INV_DIR" || die "cannot create invocation dir $INV_DIR"
@@ -550,6 +600,10 @@ for line in "${CASE_LINES[@]}"; do
     fi
     iters=$WL_ITER
     [ -n "$OPTS_SEED_VALUE" ] && iters=1
+    if (( ${#INJECTS[@]} )); then      # the same case and seed without a fault, then with each
+        iters=$((1 + ${#INJECTS[@]}))
+        : "${OPTS_SEED_VALUE:=$((RANDOM * 32768 + RANDOM + 1))}"
+    fi
     echo "****$me****: case=$CASE_NAME module=$WL_MODULE test=$WL_TESTNAME iter=$iters"
 
     if build_case; then
@@ -563,6 +617,7 @@ for line in "${CASE_LINES[@]}"; do
             Q_CASE+=("$CASE_NAME"); Q_ITER+=("$iter"); Q_SEED+=("$seed")
             Q_DIR+=("$INV_DIR/sim_${CASE_NAME}_iter${iter}"); Q_SIMV+=("$BUILD_DIR/obj_dir/simv")
             Q_TEST+=("$WL_TESTNAME"); Q_ARGS+=("$WL_PLUSARGS")
+            if (( iter > 0 && ${#INJECTS[@]} )); then Q_FAULT+=("${INJECTS[$((iter-1))]}"); else Q_FAULT+=(""); fi
         done
     else
         echo "****$me****: [$CASE_NAME] not built - $BUILD_ERR"
@@ -579,9 +634,15 @@ done
 for ((i = 0; i < ${#Q_CASE[@]}; i++)); do
     while (( $(jobs -rp | wc -l) >= OPTS_JOBS )); do wait -n; done
     run_one "${Q_CASE[$i]}" "${Q_ITER[$i]}" "${Q_SEED[$i]}" "${Q_DIR[$i]}" \
-            "${Q_SIMV[$i]}" "${Q_TEST[$i]}" "${Q_ARGS[$i]}" &
+            "${Q_SIMV[$i]}" "${Q_TEST[$i]}" "${Q_ARGS[$i]}" "${Q_FAULT[$i]}" &
 done
 wait
+if (( ${#INJECTS[@]} )); then
+    rm -f "$INV_DIR/result.txt"
+    [ ${#Q_CASE[@]} -gt 0 ] || die "no verdict: the case was not built"
+    inject_report
+    exit
+fi
 for ((i = 0; i < ${#Q_CASE[@]}; i++)); do
     if [ -f "${Q_DIR[$i]}/result.line" ]; then
         cat "${Q_DIR[$i]}/result.line"

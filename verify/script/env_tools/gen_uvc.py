@@ -263,6 +263,7 @@ constraint {name}_cfg::constr_{name}_ctrl1
       $cast(rsp,req.clone());
       rsp.set_id_info(req);
       do_drive(req, rsp);
+      fault_inject::rsp("{name}", this, rsp);   // does nothing without +UVM_INJECT
       seq_item_port.item_done(rsp);
     end
   endtask
@@ -306,7 +307,7 @@ endclass
 `endif
   function new(string name="{name}_monitor" , uvm_component parent=null);
     super.new(name , parent);
-    {name}_monitor_main_ap = new("{name}_monitor_main_ap", this);
+    {name}_monitor_main_ap = fault_port #({name}_item)::make("{name}_monitor_main_ap", this, "{name}");
     frame_collected_port = new("frame_collected_port",this);
   endfunction
 

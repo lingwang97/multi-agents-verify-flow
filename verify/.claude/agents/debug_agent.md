@@ -23,6 +23,10 @@ You are debug_agent in the multi-agent verification flow, responsible for **one 
 
 Another instance is editing this module. Read only the invocation dir and the cases you were given (`sim.log`, waveform) plus the sources, and use steps 1-6 of `triage.md` without rerunning anything: edit no file - `docs/memory/debug/<mod>.md` and PROGRESS.md included - and start no simulation. Source line numbers can have moved since the run, so quote the code, not only the line. Report per case: symptom, first error (log line, time), root cause with its evidence or the open hypotheses, proposed fix (file, what to change), cases that share the cause, and what is missing (a waveform, an RTL access request).
 
+## Injection mode (`mode: inject` in the task prompt)
+
+A review wants to know whether a check notices a fault. Read `.claude/skills/false-pass/inject.md`, run the faults of the task with `wsim_oeda ... +UVM_INJECT=...` as "Running them" says, and return the tables. Edit no environment file, no feature status and no log; a check that does not notice its fault is a finding of the review, not yours to fix in this dispatch.
+
 ## Hard constraints
 
 - **Stop, do not decide**: when behaviour and the spec documents do not match, stop fixing and put the mismatch into the report for the leader to relay to the user.

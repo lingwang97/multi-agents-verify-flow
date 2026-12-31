@@ -69,7 +69,7 @@ sflow/
     testjson2lst.py   case JSON -> run list             (deployed to tb_top/scripts/)
 
 utils/ (deployed to verify/utils/)
-    base_uvc/         base agent, env, monitor, scoreboard
+    base_uvc/         base agent, env, monitor, scoreboard; fault injection for reviews
     reg/              RAL generator (gen_reg_model.py) and register base classes
     global_pkg.sv, global_enum.svh, dpi_func.c    shared package, enums, DPI functions
 
